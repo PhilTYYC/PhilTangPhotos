@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin · Phil Tang Photos</title>
+  <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css">
+  <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
+    <nav><a href="/">← Back to site</a> &nbsp; <button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
+  </header>
+
+  <!-- sign in -->
+  <section class="card login-card" id="loginView" hidden>
+    <h2>Admin sign in</h2>
+    <form id="loginForm">
+      <div class="row"><label for="email">Email</label><input type="email" id="email" autocomplete="username" required></div>
+      <div class="row"><label for="password">Password</label><input type="password" id="password" autocomplete="current-password" required></div>
+      <div class="form-actions"><button class="btn primary" type="submit">Sign in</button><span class="error" id="loginError"></span></div>
+    </form>
+  </section>
+
+  <!-- manage links -->
+  <div class="admin-wrap" id="adminView" hidden>
+    <section class="card">
+      <h2 id="formTitle">Add a Dropbox link</h2>
+      <form id="linkForm" autocomplete="off">
+        <div class="form-grid">
+          <div class="row"><label for="alias">Alias (display name) *</label><input type="text" id="alias" required maxlength="200"></div>
+          <div class="row"><label for="date">Date *</label><input type="text" id="date" required placeholder="Pick a date"></div>
+          <div class="full link-row">
+            <div class="row"><label for="url">Dropbox shared link *</label><input type="url" id="url" required placeholder="https://www.dropbox.com/scl/fo/…"></div>
+            <div class="row"><label for="linkPassword">Link password</label>
+              <div class="pw-wrap">
+                <input type="text" id="linkPassword" class="masked" maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Only if it has one"
+                  title="The password set on the shared link in Dropbox, if it has one. The site uses it to load the photos; visitors never see it.">
+                <button type="button" class="pw-eye" id="linkPasswordEye" aria-label="Show password" aria-pressed="false" title="Show password"></button>
+              </div></div>
+          </div>
+          <div class="row"><label for="eventType">Event type *</label><input type="text" id="eventType" required maxlength="200" placeholder="e.g. Football"></div>
+          <div class="row"><label for="eventSubType">Event category</label><input type="text" id="eventSubType" maxlength="200" placeholder="e.g. Senior Boys"></div>
+          <div class="row"><label for="league">League</label><input type="text" id="league" maxlength="200" placeholder="e.g. CSFL"></div>
+          <div class="row full"><label for="teamInput">Teams</label>
+            <div class="chips" id="teamChips"><input type="text" id="teamInput" maxlength="200" placeholder="Add a team, then press Enter"></div></div>
+          <div class="row"><label for="location">Location *</label><input type="text" id="location" required maxlength="200" placeholder="Venue"></div>
+          <div class="row"><label for="city">City *</label><input type="text" id="city" required maxlength="200"></div>
+          <div class="row full"><label for="albumPassword">Album password (optional)</label>
+            <input type="text" id="albumPassword" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Leave blank so anyone verified can see it">
+            <span class="hint" style="margin-top:4px">Visitors must enter this before the photos load. They only need to enter it once per device.</span></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn primary" type="submit" id="saveBtn">Add link</button>
+          <button class="btn" type="button" id="cancelEdit" hidden>Cancel edit</button>
+          <span id="formMsg"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" id="linksCard">
+      <div class="card-head">
+        <button class="collapse-btn" type="button" id="linksToggle" aria-expanded="true" aria-controls="linksBody" title="Hide links">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <h2 id="linksTitle" style="margin:0">Links <span id="linkCount" style="color:var(--muted);font-weight:400"></span></h2>
+        <span style="flex:1"></span>
+        <button class="link-btn" type="button" id="clearLinkFilters" hidden>Clear filters</button>
+      </div>
+      <table id="linksBody">
+        <thead id="linkHead"><tr class="filter-row">
+            <th></th>
+            <th><select data-filter="year" aria-label="Filter by year"></select></th>
+            <th><select data-filter="location" aria-label="Filter by location"></select></th>
+            <th><select data-filter="eventType" aria-label="Filter by event type"></select></th>
+            <th><select data-filter="team" aria-label="Filter by team"></select></th>
+            <th></th></tr>
+          <tr>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="alias">Alias</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="date">Date</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="location">Location</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="eventType">Event type</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="teams">Teams</button></th>
+          <th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <h2 style="margin:0">Visitors <span id="visitorCount" style="color:var(--muted);font-weight:400"></span></h2>
+        <span style="flex:1"></span>
+        <button class="btn" type="button" id="refreshVisitors">Refresh</button>
+      </div>
+      <table>
+        <thead id="visitorHead"><tr>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="blocked">Block</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="email">Email</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="credits">Downloads left</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="unlimited">Unlimited</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="firstSeen">First seen</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="lastSeen">Last seen</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="albums">Albums</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="photos">Photos viewed</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="videos">Videos</button></th>
+          <th aria-sort="none"><button type="button" class="sort-btn" data-sort="downloads">Downloads</button></th>
+          <th></th></tr></thead>
+        <tbody id="visitorRows"></tbody>
+      </table>
+    </section>
+
+    <section class="card collapsed" id="activityCard">
+      <div class="card-head">
+        <button class="collapse-btn" type="button" id="activityToggle" aria-expanded="false" aria-controls="activityBody" title="Show activity">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <h2 id="activityTitle" style="margin:0">Recent activity</h2>
+        <span style="flex:1"></span>
+        <span class="hint" id="activityShown" style="margin:0"></span>
+        <a class="btn" id="activityDownload" href="/api/admin/activity.csv" download>Download all activity (CSV)</a>
+      </div>
+      <table id="activityBody">
+        <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr></thead>
+        <tbody id="activityRows"></tbody>
+      </table>
+    </section>
+
+    <h2 class="settings-heading" id="settings">Settings</h2>
+    <div class="settings-grid">
+      <section class="card">
+        <h2>Change admin password</h2>
+        <form id="pwForm" autocomplete="off">
+          <div class="form-grid" style="grid-template-columns:1fr">
+            <input type="text" autocomplete="username" id="pwUser" hidden>
+            <div class="row"><label for="pwCurrent">Current password</label><input type="password" id="pwCurrent" autocomplete="current-password" required></div>
+            <div class="row"><label for="pwNew">New password (at least 8 characters)</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" required></div>
+            <div class="row"><label for="pwConfirm">Confirm new password</label><input type="password" id="pwConfirm" autocomplete="new-password" minlength="8" required></div>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit" id="pwSave">Change password</button><span id="pwMsg"></span></div>
+          <p class="hint">Changing it signs out the admin page everywhere else.</p>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Email settings <span class="hint" style="font-weight:400">(for visitor verification codes)</span></h2>
+        <form id="mailForm" autocomplete="off">
+          <div class="form-grid">
+            <div class="row"><label for="smtpHost">SMTP server</label><input type="text" id="smtpHost" required placeholder="smtp.gmail.com"></div>
+            <div class="row"><label for="smtpPort">Port</label>
+              <div style="display:flex;gap:10px;align-items:center"><input type="number" id="smtpPort" min="1" max="65535" required style="max-width:110px">
+              <label class="check"><input type="checkbox" id="smtpSecure"> SSL (port 465)</label></div></div>
+            <div class="row"><label for="smtpUser">Username</label><input type="text" id="smtpUser" autocomplete="off" placeholder="you@gmail.com"></div>
+            <div class="row"><label for="smtpPass">Password / App Password</label><input type="password" id="smtpPass" autocomplete="new-password" placeholder="Leave blank to keep the current one"></div>
+            <div class="row"><label for="mailFrom">Send from (email)</label><input type="email" id="mailFrom" required></div>
+            <div class="row"><label for="mailFromName">Send from (name)</label><input type="text" id="mailFromName" placeholder="Phil Tang Photos"></div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" type="submit" id="mailSave">Save email settings</button>
+            <button class="btn" type="button" id="mailTest">Test connection</button>
+            <span id="mailMsg"></span>
+          </div>
+          <p class="hint" id="mailStatus"></p>
+        </form>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:20px">
+      <h2>Paid downloads</h2>
+      <form id="payForm" autocomplete="off">
+        <label class="check" style="font-size:14px;margin-bottom:6px"><input type="checkbox" id="payCharging"> Charge for downloads</label>
+        <p class="hint" style="margin:0 0 16px">When on, downloading an original photo or file uses 1 download credit (downloading the same file again is free). Viewing albums and playing videos stays free.
+          Visitors ticked <b>Unlimited</b> in the Visitors list, and emails on the free list below, never pay.</p>
+        <div class="pay-grid">
+          <div>
+            <h3>Packs visitors can buy</h3>
+            <div id="packRows"></div>
+            <div class="row" style="margin-top:8px;max-width:140px"><label for="payCurrency">Currency</label>
+              <select id="payCurrency"><option value="cad">CAD</option><option value="usd">USD</option></select></div>
+          </div>
+          <div>
+            <h3>Free email domains</h3>
+            <div class="chips" id="domainChips"><input type="text" id="domainInput" placeholder="e.g. @cbe.ab.ca, then Enter" maxlength="200"></div>
+            <p class="hint">Anyone whose email ends in one of these downloads free (subdomains included).</p>
+          </div>
+          <div>
+            <h3>Stripe</h3>
+            <div class="row"><label for="stripeKey">Secret key</label><input type="password" id="stripeKey" autocomplete="new-password" placeholder="sk_test_… or sk_live_…"></div>
+            <div class="row" style="margin-top:8px"><label for="webhookSecret">Webhook signing secret</label><input type="password" id="webhookSecret" autocomplete="new-password" placeholder="whsec_…"></div>
+            <p class="hint" id="stripeStatus"></p>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn primary" type="submit" id="paySave">Save paid downloads</button>
+          <span id="payMsg"></span>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <script src="/vendor/flatpickr/flatpickr.min.js"></script>
+  <script>
+  'use strict';
+  (() => {
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const FIELDS = ['alias', 'url', 'date', 'location', 'city', 'eventType', 'eventSubType', 'league'];
+    let links = [];
+    let editingId = null;
+
+    const datePicker = flatpickr($('date'), { dateFormat: 'Y-m-d', altInput: true, altFormat: 'M j, Y', allowInput: true });
+
+    async function api(method, url, body) {
+      const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && !url.endsWith('/login')) { showLogin(); throw new Error('Session expired — sign in again.'); }
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      return data;
+    }
+
+    async function showLogin() {
+      $('loginView').hidden = false; $('adminView').hidden = true; $('logout').hidden = true;
+      // Pre-fill with the email this browser verified on the photo site, then jump to the password.
+      if (!$('email').value) {
+        try {
+          const me = await fetch('/api/visitor/me').then((r) => r.json());
+          if (me.email && !$('email').value) $('email').value = me.email;
+        } catch { /* leave it blank */ }
+      }
+      ($('email').value ? $('password') : $('email')).focus();
+    }
+    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadActivity(), loadMailSettings(), loadPayments()]); }
+
+    async function loadLinks() {
+      links = await api('GET', '/api/links');
+      render();
+    }
+
+    // ---------------- sortable tables (click a heading; click again to reverse; remembered per browser)
+    // columns: key -> { get: row => value or [values], kind: 'text' | 'num' }. Numbers and dates start biggest/newest first.
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    function makeSortable(headId, storeKey, columns, onChange, tiebreak) {
+      let state = (() => { try { return JSON.parse(localStorage.getItem(storeKey)) || null; } catch { return null; } })();
+      if (state && !columns[state.key]) state = null;
+      const blank = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
+      const cmp = (x, y, kind) => kind === 'num' ? x - y : collator.compare(String(x).trim(), String(y).trim());
+      function sort(rows) {
+        if (!state) return rows;
+        const col = columns[state.key], dir = state.dir === 'desc' ? -1 : 1;
+        const vals = (r) => { const v = col.get(r); return Array.isArray(v) ? v : [v]; };
+        return [...rows].sort((a, b) => {
+          const va = vals(a), vb = vals(b);
+          for (let i = 0; i < va.length; i++) {
+            const x = typeof va[i] === 'string' ? va[i].trim() : va[i], y = typeof vb[i] === 'string' ? vb[i].trim() : vb[i];
+            if (blank(x) !== blank(y)) return blank(x) ? 1 : -1; // blanks always last
+            if (blank(x)) continue;
+            const c = cmp(x, y, col.kind);
+            if (c) return c * dir;
+          }
+          return tiebreak ? tiebreak(a, b) : 0;
+        });
+      }
+      function draw() {
+        document.querySelectorAll(`#${headId} [data-sort]`).forEach((b) => {
+          const on = state && state.key === b.dataset.sort;
+          const name = b.textContent.trim();
+          const num = columns[b.dataset.sort].kind === 'num';
+          b.parentElement.setAttribute('aria-sort', on ? (state.dir === 'desc' ? 'descending' : 'ascending') : 'none');
+          b.title = on
+            ? `${name}: sorted ${state.dir === 'desc' ? (num ? 'highest / newest first' : 'Z→A') : (num ? 'lowest / oldest first' : 'A→Z')} — click to reverse`
+            : `Sort by ${name}`;
+        });
+      }
+      $(headId).addEventListener('click', (e) => {
+        const b = e.target.closest('[data-sort]');
+        if (!b) return;
+        const key = b.dataset.sort;
+        state = state && state.key === key
+          ? { key, dir: state.dir === 'asc' ? 'desc' : 'asc' }
+          : { key, dir: columns[key].kind === 'num' ? 'desc' : 'asc' };
+        localStorage.setItem(storeKey, JSON.stringify(state));
+        onChange();
+      });
+      return { sort, draw };
+    }
+
+    const linkSorter = makeSortable('linkHead', 'ptp_link_sort', {
+      alias: { get: (l) => l.alias, kind: 'text' },
+      date: { get: (l) => (l.date ? Date.parse(l.date) : null), kind: 'num' }, // newest first on the first click
+      location: { get: (l) => [l.location, l.city], kind: 'text' },
+      eventType: { get: (l) => [l.eventType, l.eventSubType, l.league], kind: 'text' },
+      teams: { get: (l) => (l.teams || []).join(', '), kind: 'text' },
+    }, () => render(), (a, b) => collator.compare(a.alias || '', b.alias || ''));
+
+    // ---------------- a dropdown filter under each column of the links table
+    // Each dropdown lists the values in use, with counts; columns showing two or three fields get a labelled group for each.
+    const LINK_FILTERS = {
+      year: { all: 'All years', newestFirst: true, groups: [{ of: (l) => (l.date || '').slice(0, 4) }] },
+      location: { all: 'All', groups: [{ label: 'Venue', of: (l) => l.location }, { label: 'City', of: (l) => l.city }] },
+      eventType: { all: 'All', groups: [{ label: 'Event type', of: (l) => l.eventType }, { label: 'Event category', of: (l) => l.eventSubType }, { label: 'League', of: (l) => l.league }] },
+      team: { all: 'All', groups: [{ of: (l) => l.teams || [] }] },
+    };
+    // key -> "groupIndex|value". Remembered in this browser, so the filters stay set after adding or editing a link and after a reload.
+    const LINK_FILTER_KEY = 'ptp_link_filters';
+    const linkFilter = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(LINK_FILTER_KEY) || '{}');
+        return Object.fromEntries(Object.entries(saved).filter(([k, v]) => LINK_FILTERS[k] && typeof v === 'string' && v.includes('|')));
+      } catch { return {}; }
+    })();
+    const saveLinkFilters = () => { try { localStorage.setItem(LINK_FILTER_KEY, JSON.stringify(linkFilter)); } catch { /* private mode */ } };
+    // A group can give one value or a list (teams).
+    const valuesIn = (group, l) => [].concat(group.of(l) || []).map((v) => String(v).trim()).filter(Boolean);
+    function drawLinkFilters() {
+      document.querySelectorAll('#linkHead [data-filter]').forEach((sel) => {
+        const key = sel.dataset.filter, f = LINK_FILTERS[key];
+        let html = `<option value="">${f.all}</option>`, stillValid = false;
+        f.groups.forEach((g, gi) => {
+          const counts = new Map();
+          for (const l of links) for (const v of new Set(valuesIn(g, l))) counts.set(v, (counts.get(v) || 0) + 1);
+          if (!counts.size) return;
+          const values = [...counts.keys()].sort(collator.compare);
+          if (f.newestFirst) values.reverse();
+          const opts = values.map((v) => {
+            const val = `${gi}|${v}`;
+            if (linkFilter[key] === val) stillValid = true;
+            return `<option value="${esc(val)}">${esc(v)} (${counts.get(v)})</option>`;
+          }).join('');
+          html += g.label ? `<optgroup label="${esc(g.label)}">${opts}</optgroup>` : opts;
+        });
+        if (linkFilter[key] && !stillValid && links.length) { delete linkFilter[key]; saveLinkFilters(); } // that value is no longer used by any link
+        sel.innerHTML = html;
+        sel.value = linkFilter[key] || '';
+        sel.classList.toggle('active', Boolean(linkFilter[key]));
+        sel.title = linkFilter[key] ? `Showing only: ${linkFilter[key].split('|').slice(1).join('|')}` : '';
+      });
+    }
+    const passesFilters = (l) => Object.entries(linkFilter).every(([key, want]) => {
+      const bar = want.indexOf('|');
+      return valuesIn(LINK_FILTERS[key].groups[Number(want.slice(0, bar))], l).includes(want.slice(bar + 1));
+    });
+    $('linkHead').addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-filter]');
+      if (!sel) return;
+      if (sel.value) linkFilter[sel.dataset.filter] = sel.value; else delete linkFilter[sel.dataset.filter];
+      saveLinkFilters();
+      render();
+    });
+    $('clearLinkFilters').addEventListener('click', () => { for (const k of Object.keys(linkFilter)) delete linkFilter[k]; saveLinkFilters(); render(); });
+
+    function render() {
+      drawLinkFilters();
+      const shown = links.filter(passesFilters);
+      const filtering = Object.keys(linkFilter).length > 0;
+      $('linkCount').textContent = filtering ? `(${shown.length} of ${links.length})` : `(${links.length})`;
+      $('clearLinkFilters').hidden = !filtering;
+      linkSorter.draw();
+      $('rows').innerHTML = shown.length ? linkSorter.sort(shown).map((l) => `
+        <tr>
+          <td><div>${l.password ? `<span class="lock-tag" title="Password: ${esc(l.password)}">🔒</span> ` : ''}${esc(l.alias)}</div><div class="url">${esc(l.url)}</div></td>
+          <td>${esc(l.date)}</td>
+          <td>${esc(l.location)}${l.city ? `<div class="sub">${esc(l.city)}</div>` : ''}</td>
+          <td>${esc(l.eventType)}${l.eventSubType || l.league ? `<div class="sub">${esc([l.eventSubType, l.league].filter(Boolean).join(' · '))}</div>` : ''}</td>
+          <td>${esc((l.teams || []).join(', '))}</td>
+          <td class="actions">
+            <a class="btn" href="/#a=${encodeURIComponent(l.id)}" target="_blank">View</a>
+            <button class="btn" type="button" data-edit="${esc(l.id)}">Edit</button>
+            <button class="btn danger" type="button" data-del="${esc(l.id)}">Delete</button>
+          </td>
+        </tr>`).join('') : `<tr><td colspan="6" class="empty">${links.length ? 'No links match these filters.' : 'No links yet — add one above.'}</td></tr>`;
+    }
+
+    // ---------------- suggestions
+    // A dropdown of values used before, shown as soon as a field is clicked and narrowed as you type.
+    const uniq = (vals) => [...new Set(vals.map((v) => (v || '').trim()).filter(Boolean))];
+    const valuesOf = (...keys) => uniq(links.flatMap((l) => keys.flatMap((k) => l[k] || [])));
+    function suggest(input, source, label = esc) {
+      const box = document.createElement('div');
+      box.className = 'suggest';
+      box.hidden = true;
+      box.setAttribute('role', 'listbox');
+      input.parentElement.classList.add('has-suggest');
+      input.parentElement.appendChild(box);
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('aria-autocomplete', 'list');
+      let items = [], active = -1;
+      const hide = () => { box.hidden = true; active = -1; };
+      const draw = () => {
+        box.innerHTML = items.map((v, i) => `<div class="opt${i === active ? ' active' : ''}" role="option" data-i="${i}">${label(v)}</div>`).join('');
+        box.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+      };
+      const show = () => {
+        const q = input.value.trim().toLowerCase();
+        const vals = source().filter((v) => v.toLowerCase() !== q && v.toLowerCase().includes(q));
+        // Matches at the start of the value first, then alphabetical.
+        items = vals.sort((a, b) => (b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q)) || a.localeCompare(b)).slice(0, 12);
+        if (!items.length) return hide();
+        active = Math.min(active, items.length - 1);
+        draw();
+        document.querySelectorAll('.suggest').forEach((b) => { if (b !== box) b.hidden = true; }); // only one list open at a time
+        box.hidden = false;
+      };
+      const pick = (v) => { input.value = v; hide(); input.dispatchEvent(new Event('change', { bubbles: true })); };
+      input.addEventListener('focus', show);
+      input.addEventListener('input', () => { active = -1; show(); });
+      input.addEventListener('click', () => { if (box.hidden) show(); });
+      input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hide(); }, 150));
+      box.addEventListener('mousedown', (e) => { const o = e.target.closest('.opt'); if (o) { e.preventDefault(); pick(items[o.dataset.i]); } });
+      input.addEventListener('keydown', (e) => {
+        if (box.hidden) { if (e.key === 'ArrowDown') { e.preventDefault(); show(); } return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; draw(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); active = active <= 0 ? items.length - 1 : active - 1; draw(); }
+        else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pick(items[active]); }
+        else if (e.key === 'Escape') { e.preventDefault(); hide(); }
+      });
+    }
+    // Event categories: the ones used with the chosen event type first.
+    const subTypes = () => {
+      const t = $('eventType').value.trim().toLowerCase();
+      if (!t) return valuesOf('eventSubType');
+      return uniq(links.filter((l) => (l.eventType || '').trim().toLowerCase() === t).map((l) => l.eventSubType));
+    };
+    suggest($('eventType'), () => valuesOf('eventType'));
+    suggest($('eventSubType'), subTypes);
+    suggest($('league'), () => valuesOf('league'));
+    // Teams: any number, each shown as a tag. Enter or a comma adds what's typed; Backspace in an empty box removes the last.
+    let teams = [];
+    const teamInput = $('teamInput');
+    const hasTeam = (v) => teams.some((t) => t.toLowerCase() === v.toLowerCase());
+    function drawTeams() {
+      $('teamChips').querySelectorAll('.chip').forEach((c) => c.remove());
+      for (const [i, t] of teams.entries()) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.innerHTML = `${esc(t)}<button type="button" data-remove="${i}" aria-label="Remove ${esc(t)}" title="Remove">×</button>`;
+        teamInput.before(chip);
+      }
+      teamInput.placeholder = teams.length ? 'Add another team' : 'Add a team, then press Enter';
+    }
+    function addTeam(raw) {
+      for (const part of String(raw).split(',')) {
+        const v = part.trim();
+        if (v && !hasTeam(v)) teams.push(v);
+      }
+      teamInput.value = '';
+      drawTeams();
+      if (document.activeElement === teamInput) teamInput.dispatchEvent(new Event('input')); // show what's left to pick
+    }
+    suggest(teamInput, () => valuesOf('teams').filter((v) => !hasTeam(v)));
+    teamInput.addEventListener('change', () => { if (teamInput.value.trim()) addTeam(teamInput.value); });
+    teamInput.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented) return; // a suggestion was picked
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault(); // don't submit the form
+        if (teamInput.value.trim()) addTeam(teamInput.value);
+      } else if (e.key === 'Backspace' && !teamInput.value && teams.length) {
+        teams.pop();
+        drawTeams();
+      }
+    });
+    $('teamChips').addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-remove]');
+      if (rm) { teams.splice(Number(rm.dataset.remove), 1); drawTeams(); }
+      teamInput.focus();
+    });
+    // ---------------- Dropbox link password: show/hide, and suggest passwords used on other links
+    // The box is a text field drawn as dots (so browsers don't offer to save it as a site login);
+    // browsers without that style get a real password field instead.
+    const pwInput = $('linkPassword'), pwEye = $('linkPasswordEye');
+    const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.4 3.3M6.6 6.6A17.4 17.4 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M2 2l20 20"/></svg>';
+    const canMask = CSS.supports('-webkit-text-security', 'disc');
+    let pwShown = false;
+    function setPwShown(on) {
+      pwShown = on;
+      if (canMask) pwInput.classList.toggle('masked', !on);
+      else { pwInput.classList.remove('masked'); pwInput.type = on ? 'text' : 'password'; }
+      pwEye.innerHTML = on ? EYE_OFF : EYE;
+      pwEye.setAttribute('aria-pressed', String(on));
+      pwEye.title = on ? 'Hide password' : 'Show password';
+      pwEye.setAttribute('aria-label', pwEye.title);
+    }
+    setPwShown(false);
+    pwEye.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor (and any open list) in the box
+    pwEye.addEventListener('click', () => {
+      setPwShown(!pwShown);
+      pwInput.focus();
+      const list = pwInput.parentElement.querySelector('.suggest');
+      if (list && !list.hidden) pwInput.dispatchEvent(new Event('input')); // redraw the list, dots or passwords
+    });
+    // Each suggestion names the albums it's used on; the password itself shows only while "show" is on.
+    const usedOn = (pw) => links.filter((l) => l.linkPassword === pw).map((l) => l.alias);
+    suggest(pwInput, () => valuesOf('linkPassword'), (pw) => {
+      const albums = usedOn(pw);
+      const names = albums.slice(0, 2).join(', ') + (albums.length > 2 ? ` +${albums.length - 2} more` : '');
+      return `<span class="pw-sugg">${pwShown ? esc(pw) : '••••••••'}</span> <span class="pw-used">used on ${esc(names)}</span>`;
+    });
+
+    suggest($('location'), () => valuesOf('location'));
+    suggest($('city'), () => valuesOf('city'));
+    // Picking a location you've used before fills in its city (if the city is still empty).
+    $('location').addEventListener('change', () => {
+      if ($('city').value.trim()) return;
+      const loc = $('location').value.trim().toLowerCase();
+      const prev = links.find((l) => (l.location || '').trim().toLowerCase() === loc && l.city);
+      if (prev) $('city').value = prev.city;
+    });
+
+    function resetForm() {
+      editingId = null;
+      $('linkForm').reset();
+      teams = []; drawTeams();
+      datePicker.clear();
+      $('formTitle').textContent = 'Add a Dropbox link';
+      $('saveBtn').textContent = 'Add link';
+      $('cancelEdit').hidden = true;
+    }
+
+    function msg(text, ok) { const m = $('formMsg'); m.className = ok ? 'ok' : 'error'; m.textContent = text; }
+
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('loginError').textContent = '';
+      try {
+        await api('POST', '/api/admin/login', { email: $('email').value, password: $('password').value });
+        $('password').value = '';
+        await showAdmin();
+      } catch (err) { $('loginError').textContent = err.message; }
+    });
+
+    $('logout').addEventListener('click', async () => { await api('POST', '/api/admin/logout'); showLogin(); });
+
+    $('linkForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      // Required fields (the browser checks most of these; the date picker's box needs checking here).
+      const REQUIRED = { alias: 'Alias', date: 'Date', url: 'Dropbox shared link', eventType: 'Event type', location: 'Location', city: 'City' };
+      const missing = Object.keys(REQUIRED).filter((f) => !$(f).value.trim());
+      if (missing.length) {
+        msg(`Please fill in: ${missing.map((f) => REQUIRED[f]).join(', ')}.`, false);
+        const first = missing[0];
+        (first === 'date' && datePicker.altInput ? datePicker.altInput : $(first)).focus();
+        return;
+      }
+      const body = Object.fromEntries(FIELDS.map((f) => [f, $(f).value]));
+      body.password = $('albumPassword').value;
+      body.linkPassword = $('linkPassword').value;
+      body.teams = [...teams, teamInput.value].filter((t) => t.trim());
+      try {
+        if (editingId) await api('PUT', `/api/admin/links/${encodeURIComponent(editingId)}`, body);
+        else await api('POST', '/api/admin/links', body);
+        msg(editingId ? 'Saved.' : `Added “${body.alias}”.`, true);
+        resetForm();
+        await loadLinks();
+        $('alias').focus();
+      } catch (err) { msg(err.message, false); }
+    });
+
+    $('cancelEdit').addEventListener('click', () => { resetForm(); msg('', true); });
+
+    $('rows').addEventListener('click', async (e) => {
+      const edit = e.target.closest('[data-edit]');
+      const del = e.target.closest('[data-del]');
+      if (edit) {
+        const l = links.find((x) => x.id === edit.dataset.edit);
+        if (!l) return;
+        editingId = l.id;
+        for (const f of FIELDS) $(f).value = l[f] || '';
+        $('albumPassword').value = l.password || '';
+        $('linkPassword').value = l.linkPassword || '';
+        teams = [...(l.teams || [])]; teamInput.value = ''; drawTeams();
+        datePicker.setDate(l.date || null, false);
+        $('formTitle').textContent = `Edit “${l.alias}”`;
+        $('saveBtn').textContent = 'Save changes';
+        $('cancelEdit').hidden = false;
+        msg('', true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (del) {
+        const l = links.find((x) => x.id === del.dataset.del);
+        if (!l || !confirm(`Delete “${l.alias}”? This only removes it from this site, not from Dropbox.`)) return;
+        try { await api('DELETE', `/api/admin/links/${encodeURIComponent(l.id)}`); if (editingId === l.id) resetForm(); await loadLinks(); }
+        catch (err) { msg(err.message, false); }
+      }
+    });
+
+    // ---------------- settings
+    const say = (id, text, ok) => { const m = $(id); m.className = ok ? 'ok' : 'error'; m.textContent = text; };
+
+    $('pwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if ($('pwNew').value !== $('pwConfirm').value) return say('pwMsg', 'The new passwords don\'t match.', false);
+      $('pwSave').disabled = true;
+      try {
+        await api('POST', '/api/admin/password', { current: $('pwCurrent').value, next: $('pwNew').value });
+        $('pwForm').reset();
+        say('pwMsg', 'Password changed.', true);
+      } catch (err) { say('pwMsg', err.message, false); }
+      finally { $('pwSave').disabled = false; }
+    });
+
+    function showMailStatus(check) {
+      if (!check) return;
+      $('mailStatus').textContent = check.ok ? '✓ ' + check.message : '⚠ ' + check.error;
+      $('mailStatus').className = 'hint ' + (check.ok ? 'ok' : 'error');
+    }
+    async function loadMailSettings() {
+      const s = await api('GET', '/api/admin/email-settings');
+      $('smtpHost').value = s.host || '';
+      $('smtpPort').value = s.port || 465;
+      $('smtpSecure').checked = !!s.secure;
+      $('smtpUser').value = s.user || '';
+      $('smtpPass').value = '';
+      $('smtpPass').placeholder = s.hasPassword ? 'Saved — leave blank to keep it' : 'Not set';
+      $('mailFrom').value = s.from || '';
+      $('mailFromName').value = s.fromName || '';
+    }
+    // Picking the usual ports sets the matching SSL option.
+    $('smtpPort').addEventListener('change', () => {
+      if ($('smtpPort').value === '465') $('smtpSecure').checked = true;
+      if ($('smtpPort').value === '587' || $('smtpPort').value === '25') $('smtpSecure').checked = false;
+    });
+    $('mailForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('mailSave').disabled = true;
+      say('mailMsg', 'Saving and checking…', true);
+      try {
+        const r = await api('PUT', '/api/admin/email-settings', {
+          host: $('smtpHost').value, port: $('smtpPort').value, secure: $('smtpSecure').checked,
+          user: $('smtpUser').value, pass: $('smtpPass').value, from: $('mailFrom').value, fromName: $('mailFromName').value,
+        });
+        say('mailMsg', 'Saved.', true);
+        showMailStatus(r.check);
+        await loadMailSettings();
+      } catch (err) { say('mailMsg', err.message, false); }
+      finally { $('mailSave').disabled = false; }
+    });
+    $('mailTest').addEventListener('click', async () => {
+      $('mailTest').disabled = true;
+      say('mailMsg', 'Checking…', true);
+      try { const r = await api('POST', '/api/admin/email-settings/test'); say('mailMsg', '', true); showMailStatus(r); }
+      catch (err) { say('mailMsg', err.message, false); }
+      finally { $('mailTest').disabled = false; }
+    });
+
+    // ---------------- paid downloads
+    let freeDomains = [];
+    function drawDomains() {
+      $('domainChips').querySelectorAll('.chip').forEach((c) => c.remove());
+      freeDomains.forEach((d, i) => {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.innerHTML = `@${esc(d)}<button type="button" data-rmdomain="${i}" aria-label="Remove @${esc(d)}" title="Remove">×</button>`;
+        $('domainInput').before(chip);
+      });
+    }
+    function addDomain(raw) {
+      for (const part of String(raw).split(/[,\s]+/)) {
+        const d = part.trim().toLowerCase().replace(/^.*@/, '').replace(/^\.+|\.+$/g, '');
+        if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) && !freeDomains.includes(d)) freeDomains.push(d);
+      }
+      $('domainInput').value = '';
+      drawDomains();
+    }
+    $('domainInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addDomain($('domainInput').value); }
+      else if (e.key === 'Backspace' && !$('domainInput').value && freeDomains.length) { freeDomains.pop(); drawDomains(); }
+    });
+    $('domainInput').addEventListener('blur', () => { if ($('domainInput').value.trim()) addDomain($('domainInput').value); });
+    $('domainChips').addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-rmdomain]');
+      if (rm) { freeDomains.splice(Number(rm.dataset.rmdomain), 1); drawDomains(); }
+      $('domainInput').focus();
+    });
+
+    function drawPacks(packs) {
+      const rows = [...packs];
+      while (rows.length < 3) rows.push({ credits: '', price: '' });
+      $('packRows').innerHTML = rows.map((p, i) => `<div class="pack-row">
+          <input type="number" min="1" step="1" class="pack-credits" value="${esc(p.credits)}" placeholder="${i === 0 ? '10' : ''}" aria-label="Downloads in pack ${i + 1}">
+          <span>downloads for $</span>
+          <input type="number" min="0.5" step="0.01" class="pack-price" value="${esc(p.price)}" placeholder="${i === 0 ? '10.00' : ''}" aria-label="Price of pack ${i + 1}">
+        </div>`).join('');
+    }
+    async function loadPayments() {
+      const p = await api('GET', '/api/admin/payments');
+      $('payCharging').checked = p.charging;
+      $('payCurrency').value = p.currency || 'cad';
+      drawPacks(p.packs || []);
+      freeDomains = [...(p.freeDomains || [])];
+      drawDomains();
+      $('stripeKey').value = ''; $('webhookSecret').value = '';
+      $('stripeKey').placeholder = p.hasStripeKey ? `Saved (${p.stripeMode || 'unknown'} mode) — leave blank to keep` : 'sk_test_… or sk_live_…';
+      $('webhookSecret').placeholder = p.hasWebhookSecret ? 'Saved — leave blank to keep' : 'whsec_…';
+      $('stripeStatus').innerHTML = !p.hasStripeKey
+        ? 'Not set up yet: visitors can\'t buy downloads until a key is saved. You can still add downloads by hand.'
+        : `${p.stripeMode === 'test' ? '<b>Test mode</b> — no real money is charged. ' : p.stripeMode === 'live' ? '<b>Live mode</b> — real payments. ' : ''}`
+          + `Webhook address for Stripe: <code>${esc(p.webhookUrl)}</code> (event: checkout.session.completed)`
+          + (p.hasWebhookSecret ? '' : '<br>Without the webhook secret, purchases are still added when the visitor returns to the site after paying.');
+    }
+    $('payForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if ($('domainInput').value.trim()) addDomain($('domainInput').value);
+      const packs = [...$('packRows').children].map((r) => ({ credits: r.querySelector('.pack-credits').value, price: r.querySelector('.pack-price').value }))
+        .filter((p) => p.credits && p.price);
+      $('paySave').disabled = true;
+      try {
+        await api('PUT', '/api/admin/payments', {
+          charging: $('payCharging').checked, currency: $('payCurrency').value, packs, freeDomains,
+          stripeSecret: $('stripeKey').value, webhookSecret: $('webhookSecret').value,
+        });
+        say('payMsg', 'Saved.', true);
+        await Promise.all([loadPayments(), loadVisitors()]);
+      } catch (err) { say('payMsg', err.message, false); }
+      finally { $('paySave').disabled = false; }
+    });
+
+    // ---------------- visitors & activity
+    const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads' };
+    let activityEmail = '';
+
+    // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.
+    let creditInfo = { accounts: {}, unlimited: [], freeDomains: [], charging: false };
+    const freeDomainOf = (email) => { const d = email.split('@')[1] || ''; return creditInfo.freeDomains.find((f) => d === f || d.endsWith('.' + f)); };
+    function creditCell(email) {
+      const a = creditInfo.accounts[email] || { balance: 0, purchased: 0, used: 0, granted: 0 };
+      const dom = freeDomainOf(email);
+      const label = creditInfo.unlimited.includes(email) ? '<span class="free-tag">Unlimited</span>'
+        : dom ? `<span class="free-tag" title="Free: @${esc(dom)} is on the free list">Free</span>`
+        : '';
+      const tip = `Bought ${a.purchased} · added by you ${a.granted} · used ${a.used}`;
+      if (label) return `<span title="${esc(tip)}">${label}</span>`;
+      // Downloads left: type a new number and press Enter (or click away) to set it.
+      return `<input type="number" class="credit-box" min="0" max="100000" step="1" value="${a.balance}" data-balance="${esc(email)}"
+        aria-label="Downloads left for ${esc(email)}" title="Downloads left. ${esc(tip)}">`;
+    }
+
+    // What a visitor can still download, for sorting: unlimited and free-domain visitors count as the most.
+    const creditsLeft = (email) => creditInfo.unlimited.includes(email) ? Infinity
+      : freeDomainOf(email) ? Number.MAX_SAFE_INTEGER : (creditInfo.accounts[email]?.balance || 0);
+    const time = (t) => (t ? Date.parse(t) : null);
+    let visitorList = [];
+    const visitorSorter = makeSortable('visitorHead', 'ptp_visitor_sort', {
+      blocked: { get: (v) => (v.blocked ? 1 : 0), kind: 'num' },
+      email: { get: (v) => v.email, kind: 'text' },
+      credits: { get: (v) => creditsLeft(v.email), kind: 'num' },
+      unlimited: { get: (v) => (creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
+      firstSeen: { get: (v) => time(v.firstSeen), kind: 'num' },
+      lastSeen: { get: (v) => time(v.lastSeen), kind: 'num' },
+      albums: { get: (v) => v.albums, kind: 'num' },
+      photos: { get: (v) => v.photos, kind: 'num' },
+      videos: { get: (v) => v.videos, kind: 'num' },
+      downloads: { get: (v) => v.downloads, kind: 'num' },
+    }, () => renderVisitors(), (a, b) => collator.compare(a.email, b.email));
+
+    async function loadVisitors() {
+      const [rows, ci] = await Promise.all([api('GET', '/api/admin/visitors'), api('GET', '/api/admin/credits')]);
+      creditInfo = ci;
+      visitorList = rows;
+      renderVisitors();
+    }
+    function renderVisitors() {
+      const rows = visitorSorter.sort(visitorList);
+      visitorSorter.draw();
+      $('visitorCount').textContent = `(${rows.length})`;
+      $('visitorRows').innerHTML = rows.length ? rows.map((v) => `
+        <tr class="${v.blocked ? 'blocked' : ''}">
+          <td class="block-cell"><input type="checkbox" data-block="${esc(v.email)}" ${v.blocked ? 'checked' : ''} aria-label="Block ${esc(v.email)}" title="${v.blocked ? `Blocked ${esc(when(v.blockedAt))} — untick to let them back in` : 'Block this visitor'}"></td>
+          <td>${esc(v.email)}${v.blocked ? ' <span class="blocked-tag">Blocked</span>' : ''}</td>
+          <td style="white-space:nowrap">${creditCell(v.email)}</td>
+          <td class="block-cell"><input type="checkbox" class="unlimited-box" data-unlimited="${esc(v.email)}" ${creditInfo.unlimited.includes(v.email) ? 'checked' : ''} aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads"></td>
+          <td>${esc(when(v.firstSeen))}</td><td>${esc(when(v.lastSeen))}</td>
+          <td>${v.albums}</td><td>${v.photos}</td><td>${v.videos}</td><td>${v.downloads}</td>
+          <td class="actions"><button class="btn" type="button" data-activity="${esc(v.email)}">Activity</button></td></tr>`).join('')
+        : '<tr><td colspan="11" class="empty">No visitors yet.</td></tr>';
+    }
+
+    async function loadActivity() {
+      const q = new URLSearchParams({ limit: '100' });
+      if (activityEmail) q.set('email', activityEmail);
+      const res = await fetch('/api/admin/activity?' + q);
+      if (res.status === 401) return showLogin();
+      const events = await res.json();
+      const total = Number(res.headers.get('X-Total-Count')) || events.length;
+      $('activityShown').textContent = total > events.length ? `Latest ${events.length} of ${total.toLocaleString()}` : '';
+      // The download follows the selection: one visitor's full history, or everyone's.
+      $('activityDownload').href = '/api/admin/activity.csv' + (activityEmail ? '?email=' + encodeURIComponent(activityEmail) : '');
+      $('activityDownload').textContent = activityEmail ? `Download all for ${activityEmail} (CSV)` : 'Download all activity (CSV)';
+      $('activityTitle').innerHTML = activityEmail
+        ? `Activity for ${esc(activityEmail)} <button class="link-btn" type="button" id="allActivity">show everyone</button>`
+        : 'Recent activity';
+      $('activityRows').innerHTML = events.length ? events.map((e) => `
+        <tr><td style="white-space:nowrap">${esc(when(e.t))}</td><td>${esc(e.email)}</td><td>${esc(ACTIONS[e.type] || e.type)}</td>
+          <td>${e.linkId ? `<a href="/#a=${encodeURIComponent(e.linkId)}" target="_blank">${esc(e.album)}</a>` : ''}</td>
+          <td class="url">${esc(e.path)}</td></tr>`).join('')
+        : '<tr><td colspan="5" class="empty">No activity yet.</td></tr>';
+    }
+
+    $('visitorRows').addEventListener('change', async (e) => {
+      const ul = e.target.closest('[data-unlimited]');
+      if (ul) {
+        ul.disabled = true;
+        try { await api('PUT', `/api/admin/credits/${encodeURIComponent(ul.dataset.unlimited)}/unlimited`, { unlimited: ul.checked }); }
+        catch (err) { ul.checked = !ul.checked; alert(err.message); }
+        return loadVisitors();
+      }
+      const box = e.target.closest('[data-block]');
+      if (!box) return;
+      const email = box.dataset.block, block = box.checked;
+      if (block && !confirm(`Block ${email}?\n\nThey'll lose access to all photos straight away and can't get a new code for this email. You can untick the box later to let them back in.`)) {
+        box.checked = false;
+        return;
+      }
+      box.disabled = true;
+      try { await api('PUT', `/api/admin/visitors/${encodeURIComponent(email)}/block`, { blocked: block }); }
+      catch (err) { box.checked = !block; alert(err.message); }
+      await loadVisitors();
+    });
+    // Downloads-left box: save when it changes; Enter saves, Escape puts the old number back.
+    $('visitorRows').addEventListener('change', async (e) => {
+      const box = e.target.closest('[data-balance]');
+      if (!box) return;
+      const email = box.dataset.balance, old = creditInfo.accounts[email]?.balance || 0;
+      const want = Number(box.value);
+      if (box.value === '' || !Number.isInteger(want) || want < 0) { box.value = old; return; }
+      if (want === old) return;
+      box.disabled = true;
+      try {
+        await api('PUT', `/api/admin/credits/${encodeURIComponent(email)}/balance`, { balance: want });
+        await loadVisitors();
+      } catch (err) { box.value = old; box.disabled = false; alert(err.message); }
+    });
+    $('visitorRows').addEventListener('keydown', (e) => {
+      const box = e.target.closest('[data-balance]');
+      if (!box) return;
+      if (e.key === 'Enter') { e.preventDefault(); box.blur(); }
+      else if (e.key === 'Escape') { box.value = creditInfo.accounts[box.dataset.balance]?.balance || 0; box.blur(); }
+    });
+    $('visitorRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-activity]');
+      if (!b) return;
+      activityEmail = b.dataset.activity;
+      setActivityOpen(true);
+      loadActivity().then(() => $('activityCard').scrollIntoView({ behavior: 'smooth' }));
+    });
+    function setActivityOpen(open) {
+      $('activityCard').classList.toggle('collapsed', !open);
+      $('activityToggle').setAttribute('aria-expanded', String(open));
+      $('activityToggle').title = open ? 'Hide activity' : 'Show activity';
+    }
+    $('activityToggle').addEventListener('click', () => setActivityOpen($('activityCard').classList.contains('collapsed')));
+    // Links card: open or closed, remembered in this browser (open the first time).
+    function setLinksOpen(open, remember) {
+      $('linksCard').classList.toggle('collapsed', !open);
+      $('linksToggle').setAttribute('aria-expanded', String(open));
+      $('linksToggle').title = open ? 'Hide links' : 'Show links';
+      if (remember) try { localStorage.setItem('ptp_links_open', open ? '1' : '0'); } catch { /* private mode */ }
+    }
+    try { setLinksOpen(localStorage.getItem('ptp_links_open') !== '0', false); } catch { setLinksOpen(true, false); }
+    const toggleLinks = () => setLinksOpen($('linksCard').classList.contains('collapsed'), true);
+    $('linksToggle').addEventListener('click', toggleLinks);
+    $('linksTitle').addEventListener('click', toggleLinks);
+
+    $('activityTitle').addEventListener('click', (e) => {
+      if (e.target.id !== 'allActivity') return setActivityOpen($('activityCard').classList.contains('collapsed'));
+      if (e.target.id === 'allActivity') { activityEmail = ''; loadActivity(); }
+    });
+    $('refreshVisitors').addEventListener('click', () => { loadVisitors(); loadActivity(); });
+
+    api('GET', '/api/admin/me').then((r) => (r.signedIn ? showAdmin() : showLogin())).catch(showLogin);
+  })();
+  </script>
+</body>
+</html>
