@@ -1,0 +1,839 @@
+// Phil Tang Photos — Cloudflare Worker.
+//  * Pages and static files (public/) are served by Workers static assets: / is index.html, /admin is admin.html.
+//  * /api/* is handled here. Data lives in D1 (binding DB); previews are watermarked with Cloudflare Images (binding IMAGES).
+//  * Dropbox proxy: /api/dropbox/* shows album folders and files without exposing the token.
+import { Hono } from 'hono';
+import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { loadSettings } from './settings.js';
+import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
+import { testMail } from './visitors.js';
+import setupCredits from './credits.js';
+import { addWatermark, WM_VERSION } from './watermark.js';
+import * as previews from './previews.js';
+import { sendBackup, runScheduled } from './backup.js';
+import * as dbxBackup from './dropbox-backup.js';
+
+const app = new Hono();
+const body = (c) => c.req.json().catch(() => ({}));
+
+// ---------------------------------------------------------------- signing (SESSION_SECRET)
+let signer = { secret: null, sign: null };
+function signFor(env) {
+  if (signer.secret !== env.SESSION_SECRET) {
+    if (!env.SESSION_SECRET) throw new Error('SESSION_SECRET is not set.');
+    const secret = env.SESSION_SECRET;
+    signer = { secret, sign: (value) => crypto.createHmac('sha256', secret).update(value).digest('base64url') };
+  }
+  return signer.sign;
+}
+// Routes are registered once, but the secret comes from env per request: sign through the current one.
+let currentSign = null;
+const sign = (v) => currentSign(v);
+
+function readCookie(c, name) {
+  for (const part of (c.req.header('cookie') || '').split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return '';
+}
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+// ---------------------------------------------------------------- admin auth
+const COOKIE = 'ptp_admin';
+const SESSION_MS = 12 * 60 * 60 * 1000;
+// The signature includes the password "version", so changing the password signs out every other session.
+const sessionSig = (settings, exp) => { const v = settings.sessionVersion(); return v ? sign(`admin:${exp}:v${v}`) : sign(exp); };
+function makeSession(settings) {
+  const exp = String(Date.now() + SESSION_MS);
+  return `${exp}.${sessionSig(settings, exp)}`;
+}
+function validSession(settings, token) {
+  if (!token) return false;
+  const [exp, sig] = token.split('.');
+  if (!exp || !sig) return false;
+  const a = Buffer.from(sig), b = Buffer.from(sessionSig(settings, exp));
+  return a.length === b.length && crypto.timingSafeEqual(a, b) && Number(exp) > Date.now();
+}
+function setAdminCookie(c) {
+  c.header('Set-Cookie', `${COOKIE}=${encodeURIComponent(makeSession(c.get('settings')))}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secureFlag(c)}`);
+}
+async function requireAdmin(c, next) {
+  if (c.get('isAdmin')) return next();
+  return c.json({ error: 'Not signed in.' }, 401);
+}
+
+// Every API request: settings (one D1 read) and who is asking.
+app.use('/api/*', async (c, next) => {
+  currentSign = signFor(c.env);
+  const settings = await loadSettings(c.env);
+  c.set('settings', settings);
+  currentDbx = settings.getDropboxPhotos();
+  c.set('isAdmin', validSession(settings, readCookie(c, COOKIE)));
+  await next();
+});
+
+// ---------------------------------------------------------------- links (albums)
+// eventName is no longer edited or shown; albums that have one keep it.
+const FIELDS = ['alias', 'folder', 'date', 'location', 'city', 'eventType', 'eventSubType', 'league'];
+
+// Every request (each thumbnail too) needs the album list, so each Worker instance keeps it in memory.
+// A one-row version stamp in docs says when it changed: any save or delete writes a new stamp, and every
+// instance reloads the list when the stamp it sees differs (reading all albums each time used up D1's daily reads).
+const LINKS_VERSION = 'links_version';
+const LINKS_MAX_AGE = 10 * 60 * 1000; // reload now and then anyway (e.g. after a change made straight in the database)
+let linksMem = { version: null, links: null, at: 0 };
+
+async function getLinks(c) {
+  if (!c.get('links')) {
+    const db = c.env.DB;
+    const version = (await db.prepare('SELECT value FROM docs WHERE name = ?1').bind(LINKS_VERSION).first('value')) || '';
+    if (!linksMem.links || linksMem.version !== version || Date.now() - linksMem.at > LINKS_MAX_AGE) {
+      const { results } = await db.prepare('SELECT data FROM links').all();
+      const links = results.map((r) => JSON.parse(r.data));
+      links.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (a.alias || '').localeCompare(b.alias || ''));
+      linksMem = { version, links, at: Date.now() };
+    }
+    c.set('links', structuredClone(linksMem.links)); // a copy: routes change the objects before saving them
+  }
+  return c.get('links');
+}
+const bumpLinksVersion = (db) => db.prepare('INSERT INTO docs (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value')
+  .bind(LINKS_VERSION, crypto.randomUUID());
+async function saveLink(c, link) {
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare('INSERT INTO links (id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data').bind(link.id, JSON.stringify(link)),
+    bumpLinksVersion(db),
+  ]);
+  linksMem.links = null;
+}
+
+// Any number of teams; blanks and repeats (ignoring case) are dropped.
+function cleanTeams(list) {
+  const seen = new Set(), out = [];
+  for (const t of Array.isArray(list) ? list : []) {
+    const v = typeof t === 'string' ? t.trim().slice(0, 200) : '';
+    if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); }
+  }
+  return out.slice(0, 50);
+}
+
+function cleanLink(b) {
+  const out = {};
+  for (const f of FIELDS) out[f] = typeof b?.[f] === 'string' ? b[f].trim() : '';
+  out.teams = cleanTeams(b?.teams);
+  const errors = [];
+  if (!out.alias) errors.push('Alias is required.');
+  if (!out.date) errors.push('Date is required.');
+  if (!out.eventType) errors.push('Event type is required.');
+  if (!out.league) errors.push('League is required.');
+  if (!out.location) errors.push('Location is required.');
+  if (!out.city) errors.push('City is required.');
+  // An album is a folder in the connected Dropbox account.
+  out.folder = '/' + out.folder.replace(/\\/g, '/').split('/').map((s) => s.trim()).filter(Boolean).join('/');
+  if (out.folder === '/') errors.push('A Dropbox folder is required.');
+  if (out.folder.split('/').some((s) => s === '..' || s === '.')) errors.push('That folder path is not valid.');
+  if (out.date && !/^\d{4}-\d{2}-\d{2}$/.test(out.date)) errors.push('Date must be YYYY-MM-DD.');
+  return { link: out, errors };
+}
+
+// ---------------------------------------------------------------- Dropbox
+// The Dropbox app connected from the admin page (set per request by the /api middleware from settings) wins over
+// the DROPBOX_* secrets.
+let currentDbx = null;
+const dbxConfig = (env) => (currentDbx?.appKey && currentDbx.appSecret && currentDbx.refreshToken
+  ? { appKey: currentDbx.appKey, appSecret: currentDbx.appSecret, refreshToken: currentDbx.refreshToken, staticToken: '', fromAdmin: true }
+  : {
+    appKey: env.DROPBOX_APP_KEY || '',
+    appSecret: env.DROPBOX_APP_SECRET || '',
+    refreshToken: env.DROPBOX_REFRESH_TOKEN || '',
+    staticToken: env.DROPBOX_ACCESS_TOKEN || '',
+  });
+const dropboxApiEnabled = (env) => { const d = dbxConfig(env); return Boolean(d.staticToken || (d.appKey && d.appSecret && d.refreshToken)); };
+
+class DropboxError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+let cachedToken = { value: '', exp: 0, for: '' }; // per Worker instance
+async function dropboxToken(env) {
+  const DBX = dbxConfig(env);
+  if (DBX.staticToken) return DBX.staticToken;
+  if (cachedToken.value && cachedToken.for === DBX.refreshToken && cachedToken.exp > Date.now() + 60_000) return cachedToken.value;
+  const res = await fetch('https://api.dropboxapi.com/oauth2/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: DBX.refreshToken, client_id: DBX.appKey, client_secret: DBX.appSecret }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    console.error(`Dropbox sign-in failed (${res.status}): ${text}`);
+    throw new DropboxError(502, /app is disabled/.test(text)
+      ? 'Dropbox has disabled the app this site uses. Connect a new Dropbox app in the admin page.'
+      : `Dropbox sign-in failed (${res.status}).`);
+  }
+  const json = await res.json();
+  cachedToken = { value: json.access_token, exp: Date.now() + json.expires_in * 1000, for: DBX.refreshToken };
+  return cachedToken.value;
+}
+
+const dbxStatus = (status) => (status === 409 ? 404 : 502);
+
+async function dbxRpc(env, endpoint, payload) {
+  const res = await fetch(`https://api.dropboxapi.com/2/${endpoint}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await dropboxToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`);
+  return JSON.parse(text);
+}
+
+// The Dropbox-API-Arg header must be ASCII; escape everything else as \uXXXX.
+const apiArg = (obj) => JSON.stringify(obj).replace(/[\u007f-￿]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+
+async function dbxContent(env, endpoint, arg, extraHeaders = {}) {
+  const res = await fetch(`https://content.dropboxapi.com/2/${endpoint}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await dropboxToken(env)}`, 'Dropbox-API-Arg': apiArg(arg), ...extraHeaders },
+  });
+  if (!res.ok && res.status !== 206) {
+    const text = await res.text();
+    throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`);
+  }
+  return res;
+}
+
+// Small per-instance cache for folder listings.
+const listCache = new Map();
+const LIST_TTL = 5 * 60 * 1000;
+
+function normPath(p) {
+  p = typeof p === 'string' ? p.trim() : '';
+  if (!p || p === '/') return '';
+  if (p.split('/').some((seg) => seg === '..')) throw new DropboxError(400, 'Bad path.');
+  return p.startsWith('/') ? p : '/' + p;
+}
+
+async function linkById(c, id) {
+  const link = (await getLinks(c)).find((l) => l.id === id);
+  if (!link) throw new DropboxError(404, 'Unknown link.');
+  return link;
+}
+
+const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|tiff?|heic|heif|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i;
+const kindOf = (name) => (IMAGE_EXT.test(name) ? 'image' : VIDEO_EXT.test(name) ? 'video' : 'file');
+
+function shapeEntry(e, parentPath) {
+  const p = `${parentPath}/${e.name}`;
+  return e['.tag'] === 'folder'
+    ? { type: 'folder', name: e.name, path: p }
+    : { type: 'file', kind: kindOf(e.name), name: e.name, path: p, size: e.size, rev: e.rev, modified: e.client_modified || e.server_modified };
+}
+
+// An album's files live in a folder of the connected Dropbox account. linkSource is part of the preview keys.
+const linkSource = (link) => `folder:${link.folder}`;
+const inFolder = (link, p) => `${link.folder}${p}`; // p is '' or starts with '/'
+
+async function listFolder(c, link, folderPath) {
+  const env = c.env;
+  const key = `${link.id}|${linkSource(link)}|${folderPath}`;
+  const hit = listCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  if (listCache.size > 500) listCache.clear();
+
+  let page = await dbxRpc(env, 'files/list_folder', { path: inFolder(link, folderPath), limit: 2000 });
+  const raw = [...page.entries];
+  while (page.has_more && raw.length < 10000) {
+    page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
+    raw.push(...page.entries);
+  }
+  const entries = raw
+    .filter((e) => e['.tag'] === 'folder' || e['.tag'] === 'file')
+    .map((e) => shapeEntry(e, folderPath))
+    .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'folder' ? -1 : 1));
+  const value = { root: 'folder', entries };
+  listCache.set(key, { value, exp: Date.now() + LIST_TTL });
+  return value;
+}
+
+// ---------------------------------------------------------------- visitors & credits
+// `credits` is set up just below; the visitor code only calls this after a sign-in, by which time it exists.
+const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email) });
+const credits = setupCredits(app, { requireVisitor, requireAdmin, track });
+
+// ---------------------------------------------------------------- album passwords
+// An album with a password stays listed, but its photos only load for visitors who have entered it.
+// The password is stored encrypted (so the admin can see it to pass it on); visitors who unlocked an album
+// get it remembered in a signed cookie, tied to the password, so changing the password locks them out again.
+const UNLOCK_COOKIE = 'ptp_albums';
+const UNLOCK_MS = 180 * 24 * 60 * 60 * 1000;
+const albumPassword = (c, link) => (link.passwordEnc ? c.get('settings').decrypt(link.passwordEnc) : '');
+const unlockToken = (c, link) => `${link.id}:${sign(`album:${link.id}:${albumPassword(c, link)}`).slice(0, 12)}`;
+
+function readUnlocked(c) {
+  const raw = readCookie(c, UNLOCK_COOKIE);
+  const dot = raw.lastIndexOf('.');
+  if (dot < 0) return [];
+  const b = raw.slice(0, dot), sig = raw.slice(dot + 1);
+  const x = Buffer.from(sig), y = Buffer.from(sign(`albums:${b}`));
+  if (x.length !== y.length || !crypto.timingSafeEqual(x, y)) return [];
+  return b.split(',').filter(Boolean);
+}
+const isUnlocked = (c, link) => !link.passwordEnc || c.get('isAdmin') || readUnlocked(c).includes(unlockToken(c, link));
+
+async function requireUnlocked(c, next) {
+  const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
+  if (!link || isUnlocked(c, link)) return next(); // unknown ids are handled (404) by the route
+  return c.json({ error: 'This album needs a password.', locked: true }, 403);
+}
+
+// ---------------------------------------------------------------- hidden folders and files
+// The admin can hide a folder or file inside an album from visitors (link.hidden: paths inside the album).
+// A hidden folder hides everything in it. Visitors don't see hidden items listed and can't open them by address.
+const hiddenSet = (link) => new Set((link.hidden || []).map((h) => h.toLowerCase()));
+function isHidden(link, p) {
+  if (!link.hidden?.length || !p) return false;
+  const lp = p.toLowerCase();
+  return link.hidden.some((h) => { const lh = h.toLowerCase(); return lp === lh || lp.startsWith(lh + '/'); });
+}
+async function requireShown(c, next) {
+  if (c.get('isAdmin')) return next();
+  const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
+  let p = '';
+  try { p = normPath(c.req.query('path')); } catch { return next(); } // the route rejects a bad path
+  if (link && isHidden(link, p)) return c.json({ error: 'Not found.' }, 404);
+  return next();
+}
+
+// Visitors never receive the Dropbox folder (they browse through /api/dropbox/*); only the admin does.
+const publicLink = (c) => ({ id, alias, date, location, city, eventType, eventSubType, league, teams, passwordEnc }) =>
+  ({ id, alias, date, location, city, eventType, eventSubType, league, teams: teams || [], ...(passwordEnc ? { locked: true, unlocked: isUnlocked(c, { id, passwordEnc }) } : {}) });
+const adminLink = (c) => ({ passwordEnc, ...l }) => ({
+  ...l,
+  password: passwordEnc ? c.get('settings').decrypt(passwordEnc) : '',
+});
+
+app.get('/api/config', (c) => {
+  return c.json({ dropboxApi: dropboxApiEnabled(c.env) });
+});
+
+app.get('/api/links', requireVisitor, async (c) => {
+  const links = await getLinks(c);
+  return c.json(c.get('isAdmin') ? links.map(adminLink(c)) : links.map(publicLink(c)));
+});
+
+app.post('/api/links/:id/unlock', requireVisitor, async (c) => {
+  const db = c.env.DB;
+  const link = (await getLinks(c)).find((l) => l.id === c.req.param('id'));
+  if (!link) return c.json({ error: 'Unknown album.' }, 404);
+  if (!link.passwordEnc) return c.json({ ok: true });
+  const bucket = `unlock:${clientIp(c)}|${link.id}`;
+  if (await hitCount(db, bucket, 10 * 60 * 1000) >= 10) return c.json({ error: 'Too many tries. Please wait a few minutes and try again.' }, 429);
+  const b = await body(c);
+  const given = typeof b.password === 'string' ? b.password.trim() : '';
+  const expected = albumPassword(c, link); // '' only if it can't be decrypted (SESSION_SECRET changed): then nothing unlocks it
+  if (!given || !expected || !safeEqual(given, expected)) {
+    await addHit(db, bucket);
+    return c.json({ error: 'That password is not right.' }, 400);
+  }
+  await clearHits(db, bucket);
+  const tokens = readUnlocked(c).filter((t) => !t.startsWith(link.id + ':'));
+  tokens.push(unlockToken(c, link));
+  const val = tokens.slice(-60).join(',');
+  c.header('Set-Cookie', `${UNLOCK_COOKIE}=${encodeURIComponent(`${val}.${sign(`albums:${val}`)}`)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${UNLOCK_MS / 1000}${secureFlag(c)}`);
+  track(c, 'unlock_album', link, '');
+  return c.json({ ok: true });
+});
+
+// --- admin
+app.post('/api/admin/login', async (c) => {
+  const b = await body(c);
+  const ADMIN_EMAIL = (c.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+  const pw = typeof b.password === 'string' ? b.password : '';
+  const emailOk = safeEqual(email, ADMIN_EMAIL);
+  const pwOk = c.get('settings').verifyPassword(pw, c.env.ADMIN_PASSWORD || '');
+  if (!ADMIN_EMAIL || !emailOk || !pwOk) return c.json({ error: 'Wrong email or password.' }, 401);
+  setAdminCookie(c);
+  return c.json({ ok: true });
+});
+app.post('/api/admin/logout', (c) => {
+  c.header('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+  return c.json({ ok: true });
+});
+app.get('/api/admin/me', (c) => c.json({ signedIn: c.get('isAdmin') }));
+
+// --- admin settings
+app.post('/api/admin/password', requireAdmin, async (c) => {
+  const b = await body(c);
+  const settings = c.get('settings');
+  const current = typeof b.current === 'string' ? b.current : '';
+  const next = typeof b.next === 'string' ? b.next : '';
+  if (!settings.verifyPassword(current, c.env.ADMIN_PASSWORD || '')) return c.json({ error: 'Current password is wrong.' }, 400);
+  if (next.length < 8) return c.json({ error: 'New password must be at least 8 characters.' }, 400);
+  if (next === current) return c.json({ error: 'New password must be different from the current one.' }, 400);
+  await settings.setAdminPassword(next);
+  setAdminCookie(c); // keep this browser signed in; other sessions are signed out
+  return c.json({ ok: true });
+});
+
+app.get('/api/admin/email-settings', requireAdmin, (c) => c.json(c.get('settings').getSmtpPublic()));
+
+app.put('/api/admin/email-settings', requireAdmin, async (c) => {
+  const b = await body(c);
+  const errors = [];
+  if (!String(b.host || '').trim()) errors.push('SMTP server is required.');
+  const port = Number(b.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('Port must be a number from 1 to 65535.');
+  else if (port === 25) errors.push('Port 25 is blocked on Cloudflare. Use 465 (secure) or 587.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.from || '').trim())) errors.push('"Send from" must be an email address.');
+  if (String(b.inbox || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.inbox).trim())) errors.push('"Your inbox" must be an email address.');
+  if (errors.length) return c.json({ error: errors.join(' ') }, 400);
+  const settings = c.get('settings');
+  await settings.setSmtp(b);
+  const check = await testMail(settings);
+  return c.json({ ok: true, settings: settings.getSmtpPublic(), check });
+});
+
+// Email a backup of all the data to the configured address now (it also goes every night at midnight).
+app.post('/api/admin/backup/send', requireAdmin, async (c) => {
+  try {
+    const r = await sendBackup(c.env, c.get('settings'));
+    return c.json({ ok: true, ...r });
+  } catch (e) {
+    console.error('backup email failed', e);
+    return c.json({ error: e.status === 503 ? e.message : `The backup couldn't be sent: ${e.message}` }, e.status || 502);
+  }
+});
+
+// The Dropbox app that reads the photos: status (checks it can sign in), connect a new one, go back to the secrets.
+const DBX_TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
+app.get('/api/admin/dropbox', requireAdmin, async (c) => {
+  const d = dbxConfig(c.env);
+  const out = { source: d.fromAdmin ? 'admin' : (d.appKey || d.staticToken ? 'secrets' : 'none'), connectedAt: currentDbx?.connectedAt || null };
+  if (out.source === 'none') return c.json({ ...out, ok: false, error: 'No Dropbox app is connected.' });
+  try {
+    cachedToken = { value: '', exp: 0, for: '' }; // really sign in, so this shows the current state
+    await dbxRpc(c.env, 'files/list_folder', { path: '', limit: 1 });
+    return c.json({ ...out, ok: true });
+  } catch (e) { return c.json({ ...out, ok: false, error: e.message }); }
+});
+// Folder picker: the subfolders of a folder in the connected Dropbox, plus how many photos/videos sit directly in it.
+// "Fully used" folders, for the folder picker: a folder an album uses, or one whose subfolders are all fully used
+// (so there is nothing left to pick inside it). Only folders that contain an album are looked into, one level at a
+// time; their subfolder lists are cached for a couple of minutes.
+const subfolderCache = new Map();
+const SUBFOLDER_TTL = 2 * 60 * 1000;
+async function subfoldersOf(env, pathLower) {
+  const hit = subfolderCache.get(pathLower);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  if (subfolderCache.size > 2000) subfolderCache.clear();
+  let page = await dbxRpc(env, 'files/list_folder', { path: pathLower, limit: 2000 });
+  const raw = [...page.entries];
+  while (page.has_more && raw.length < 10000) {
+    page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
+    raw.push(...page.entries);
+  }
+  const value = raw.filter((e) => e['.tag'] === 'folder').map((e) => e.path_lower);
+  subfolderCache.set(pathLower, { value, exp: Date.now() + SUBFOLDER_TTL });
+  return value;
+}
+function fullyUsedChecker(env, used) {
+  const usedPaths = [...used.keys()];
+  const memo = new Map();
+  let lookups = 0; // safety limit on Dropbox calls per request; past it, folders are just shown
+  const check = (p) => {
+    if (used.has(p)) return Promise.resolve(true);
+    if (!usedPaths.some((u) => u.startsWith(p + '/'))) return Promise.resolve(false);
+    if (!memo.has(p)) memo.set(p, (async () => {
+      if (++lookups > 80) return false;
+      const subs = await subfoldersOf(env, p);
+      return subs.length > 0 && (await Promise.all(subs.map(check))).every(Boolean);
+    })().catch(() => false));
+    return memo.get(p);
+  };
+  return check;
+}
+
+app.get('/api/admin/dropbox/folders', requireAdmin, requireDropbox, async (c) => {
+  let path;
+  try { path = normPath(c.req.query('path')); } catch { return c.json({ error: 'That folder path is not valid.' }, 400); }
+  try {
+    let page = await dbxRpc(c.env, 'files/list_folder', { path, limit: 2000 });
+    const raw = [...page.entries];
+    while (page.has_more && raw.length < 10000) {
+      page = await dbxRpc(c.env, 'files/list_folder/continue', { cursor: page.cursor });
+      raw.push(...page.entries);
+    }
+    // Folders already used by an album (Dropbox paths ignore case), so the picker can leave them out. The album
+    // being edited (?self=id) doesn't count, so its own folder stays pickable.
+    const self = c.req.query('self') || '';
+    const used = new Map();
+    for (const l of await getLinks(c)) if (l.folder && l.id !== self) used.set(l.folder.toLowerCase(), { id: l.id, alias: l.alias });
+    const fullyUsed = fullyUsedChecker(c.env, used);
+    const folders = await Promise.all(raw.filter((e) => e['.tag'] === 'folder').map(async (e) => ({
+      name: e.name, path: e.path_display, usedBy: used.get(e.path_lower) || null, done: await fullyUsed(e.path_lower),
+    })));
+    folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const files = raw.filter((e) => e['.tag'] === 'file');
+    const media = files.filter((e) => IMAGE_EXT.test(e.name) || VIDEO_EXT.test(e.name)).length;
+    // Dropbox's own spelling of this folder's path (list_folder entries carry their parent's path).
+    const display = raw[0]?.path_display ? raw[0].path_display.slice(0, raw[0].path_display.lastIndexOf('/')) : path;
+    const here = path.toLowerCase();
+    return c.json({ path: display || path, folders, media, files: files.length, usedBy: path ? used.get(here) || null : null,
+      done: path ? folders.length > 0 && folders.every((f) => f.done) : false });
+  } catch (e) {
+    const msg = String(e.message || '');
+    if (/missing_scope/.test(msg)) return c.json({ error: 'The Dropbox app needs the files.metadata.read permission. Tick it on the app\'s Permissions tab in the Dropbox developer console, then reconnect it under "Dropbox for the photos".' }, 409);
+    if (e instanceof DropboxError && e.status === 404) return c.json({ error: 'That folder was not found in Dropbox.' }, 404);
+    console.error('Folder picker:', msg);
+    return c.json({ error: e instanceof DropboxError && e.status === 502 && /disabled/.test(msg) ? msg : 'Dropbox could not list that folder.' }, 502);
+  }
+});
+/** Check the app can read file contents (needed for folder albums' previews and downloads). */
+app.get('/api/admin/dropbox/folder-check', requireAdmin, requireDropbox, async (c) => {
+  let path;
+  try { path = normPath(c.req.query('path')); } catch { return c.json({ error: 'That folder path is not valid.' }, 400); }
+  try {
+    const page = await dbxRpc(c.env, 'files/list_folder', { path, limit: 200 });
+    const img = page.entries.find((e) => e['.tag'] === 'file' && IMAGE_EXT.test(e.name));
+    if (!img) return c.json({ ok: true, checked: false });
+    await (await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path: img.path_lower }, format: 'jpeg', size: 'w32h32' })).arrayBuffer();
+    return c.json({ ok: true, checked: true });
+  } catch (e) {
+    const msg = String(e.message || '');
+    if (/missing_scope/.test(msg)) return c.json({ ok: false, error: 'The Dropbox app needs the files.content.read permission to show photos from a folder. Tick it on the app\'s Permissions tab in the Dropbox developer console, then reconnect it under "Dropbox for the photos".' });
+    return c.json({ ok: false, error: 'Dropbox could not open a photo in that folder.' });
+  }
+});
+app.get('/api/admin/dropbox/authorize-url', requireAdmin, (c) => {
+  const key = String(c.req.query('appKey') || '').trim();
+  if (!/^[a-z0-9]{5,40}$/i.test(key)) return c.json({ error: 'Enter the app key first.' }, 400);
+  return c.json({ url: `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams({ client_id: key, response_type: 'code', token_access_type: 'offline' })}` });
+});
+app.put('/api/admin/dropbox', requireAdmin, async (c) => {
+  const b = await body(c);
+  const appKey = String(b.appKey || '').trim(), appSecret = String(b.appSecret || '').trim(), code = String(b.code || '').trim();
+  if (!appKey || !appSecret || !code) return c.json({ error: 'Enter the app key, app secret and the code from Dropbox.' }, 400);
+  const res = await fetch(DBX_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: appKey, client_secret: appSecret }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.refresh_token) return c.json({ error: j.error_description || j.error || 'Dropbox didn\'t accept that code. Get a new code and try again.' }, 400);
+  // Check the listing permission (files.metadata.read) before switching the site over. files.content.read is checked
+  // when a folder is picked for an album.
+  for (const [ep, payload, perm] of [['files/list_folder', { path: '', limit: 1 }, 'files.metadata.read']]) {
+    const r = await fetch(`https://api.dropboxapi.com/2/${ep}`, { method: 'POST', headers: { Authorization: `Bearer ${j.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!r.ok) {
+      const t = await r.text();
+      return c.json({ error: /missing_scope/.test(t)
+        ? `The app is missing the ${perm} permission. Tick files.metadata.read and files.content.read on its Permissions tab, Submit, then get a new code.`
+        : /path\/not_found|app_folder/.test(t) && ep === 'files/list_folder' ? 'This looks like an "App folder" app. The photo app needs "Full Dropbox" access.'
+        : `Dropbox check failed: ${t.slice(0, 200)}` }, 400);
+    }
+  }
+  await c.get('settings').setDropboxPhotos({ appKey, appSecret, refreshToken: j.refresh_token });
+  currentDbx = c.get('settings').getDropboxPhotos();
+  cachedToken = { value: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, for: j.refresh_token };
+  listCache.clear();
+  return c.json({ ok: true });
+});
+app.delete('/api/admin/dropbox', requireAdmin, async (c) => {
+  await c.get('settings').setDropboxPhotos(null);
+  currentDbx = null;
+  cachedToken = { value: '', exp: 0, for: '' };
+  return c.json({ ok: true });
+});
+
+// Hourly Dropbox backup: status, connect (app key + secret + one-time code), back up now, disconnect.
+const backupErr = (c, e) => { console.error('dropbox backup', e); return c.json({ error: e.message }, e.status || 502); };
+app.get('/api/admin/backup/dropbox', requireAdmin, async (c) => c.json(await dbxBackup.status(c.env)));
+app.get('/api/admin/backup/dropbox/authorize-url', requireAdmin, (c) => {
+  const key = String(c.req.query('appKey') || '').trim();
+  if (!/^[a-z0-9]{5,40}$/i.test(key)) return c.json({ error: 'Enter the app key first.' }, 400);
+  return c.json({ url: dbxBackup.authorizeUrl(key) });
+});
+app.put('/api/admin/backup/dropbox', requireAdmin, async (c) => {
+  try {
+    await dbxBackup.connect(c.env, c.get('settings'), await body(c));
+    const first = await dbxBackup.runDropboxBackup(c.env, c.get('settings')).catch((e) => ({ ok: false, error: e.message }));
+    return c.json({ ok: true, first });
+  } catch (e) { return backupErr(c, e); }
+});
+app.post('/api/admin/backup/dropbox/run', requireAdmin, async (c) => {
+  try { return c.json(await dbxBackup.runDropboxBackup(c.env, c.get('settings'))); } catch (e) { return backupErr(c, e); }
+});
+app.delete('/api/admin/backup/dropbox', requireAdmin, async (c) => {
+  await dbxBackup.disconnect(c.env, c.get('settings'));
+  return c.json({ ok: true });
+});
+
+// How many watermarked previews are kept in R2, and how much space they use.
+app.get('/api/admin/previews', requireAdmin, async (c) => c.json(await previews.stats(c.env)));
+
+app.post('/api/admin/email-settings/test', requireAdmin, async (c) => c.json(await testMail(c.get('settings'))));
+
+// What's in the admin form's password box is the album's password; blank means no password.
+function setLinkPassword(c, record, pw) {
+  const value = typeof pw === 'string' ? pw.trim().slice(0, 200) : '';
+  if (value) record.passwordEnc = c.get('settings').encrypt(value);
+  else delete record.passwordEnc;
+}
+
+/** Another album already using this Dropbox folder (paths ignore case), or undefined. */
+const folderTakenBy = (links, folder, selfId) =>
+  folder ? links.find((l) => l.id !== selfId && l.folder && l.folder.toLowerCase() === folder.toLowerCase()) : undefined;
+
+app.post('/api/admin/links', requireAdmin, async (c) => {
+  const b = await body(c);
+  const { link, errors } = cleanLink(b);
+  if (errors.length) return c.json({ error: errors.join(' ') }, 400);
+  const taken = folderTakenBy(await getLinks(c), link.folder, null);
+  if (taken) return c.json({ error: `That Dropbox folder is already used by “${taken.alias}”.` }, 400);
+  const record = { id: crypto.randomUUID(), ...link, createdAt: new Date().toISOString() };
+  setLinkPassword(c, record, b.password);
+  await saveLink(c, record);
+  return c.json(adminLink(c)(record), 201);
+});
+
+app.put('/api/admin/links/:id', requireAdmin, async (c) => {
+  const b = await body(c);
+  const existing = (await getLinks(c)).find((l) => l.id === c.req.param('id'));
+  if (!existing) return c.json({ error: 'Not found.' }, 404);
+  const { link, errors } = cleanLink(b);
+  if (errors.length) return c.json({ error: errors.join(' ') }, 400);
+  const taken = folderTakenBy(await getLinks(c), link.folder, existing.id);
+  if (taken) return c.json({ error: `That Dropbox folder is already used by “${taken.alias}”.` }, 400);
+  Object.assign(existing, link, { updatedAt: new Date().toISOString() });
+  delete existing.url; delete existing.linkPasswordEnc; // left over from shared-link albums
+  setLinkPassword(c, existing, b.password);
+  await saveLink(c, existing);
+  return c.json(adminLink(c)(existing));
+});
+
+app.delete('/api/admin/links/:id', requireAdmin, async (c) => {
+  const db = c.env.DB;
+  const [r] = await db.batch([db.prepare('DELETE FROM links WHERE id = ?1').bind(c.req.param('id')), bumpLinksVersion(db)]);
+  linksMem.links = null;
+  if (!r.meta.changes) return c.json({ error: 'Not found.' }, 404);
+  return c.json({ ok: true });
+});
+
+// --- Dropbox proxy (only for links stored in our list)
+const wrap = (fn) => (c) => fn(c).catch((err) => {
+  const status = err instanceof DropboxError ? err.status : 500;
+  if (status >= 500) console.error(err);
+  const message = status === 404 ? 'Not found in Dropbox (the folder may have been moved or removed).'
+    : status === 400 ? 'Bad request.'
+    : 'Dropbox request failed.';
+  return c.json({ error: message }, status);
+});
+
+async function requireDropbox(c, next) {
+  if (dropboxApiEnabled(c.env)) return next();
+  return c.json({ error: 'Dropbox API is not configured on the server.' }, 503);
+}
+
+app.get('/api/dropbox/list', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const p = normPath(c.req.query('path'));
+  const result = await listFolder(c, link, p);
+  track(c, p ? 'open_folder' : 'open_album', link, p);
+  const hidden = hiddenSet(link);
+  if (!c.get('isAdmin')) return c.json({ ...result, entries: result.entries.filter((e) => !hidden.has(e.path.toLowerCase())) });
+  // The admin sees everything, with hidden items marked.
+  const entries = result.entries.map((e) => (hidden.has(e.path.toLowerCase()) ? { ...e, hidden: true } : e));
+  return c.json({ ...result, entries, admin: true, insideHidden: isHidden(link, p) });
+}));
+
+// Hide (or show again) a folder or file inside an album.
+app.put('/api/admin/links/:id/hidden', requireAdmin, async (c) => {
+  const b = await body(c);
+  const link = (await getLinks(c)).find((l) => l.id === c.req.param('id'));
+  if (!link) return c.json({ error: 'Not found.' }, 404);
+  let p;
+  try { p = normPath(b.path); } catch { return c.json({ error: 'Bad path.' }, 400); }
+  if (!p) return c.json({ error: 'Pick a folder or file inside the album.' }, 400);
+  const list = (link.hidden || []).filter((h) => h.toLowerCase() !== p.toLowerCase());
+  if (b.hidden) list.push(p);
+  if (list.length > 5000) return c.json({ error: 'Too many hidden items in this album.' }, 400);
+  if (list.length) link.hidden = list; else delete link.hidden;
+  link.updatedAt = new Date().toISOString();
+  await saveLink(c, link);
+  return c.json({ ok: true, path: p, hidden: Boolean(b.hidden) });
+});
+
+const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
+// Sizes big enough to be worth taking: never served without the watermark.
+const LARGE_SIZES = new Set(['w960h640', 'w1024h768', 'w2048h1536']);
+
+app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const q = c.req.query();
+  const size = THUMB_SIZES.includes(q.size) ? q.size : 'w480h320';
+  const p = normPath(q.path);
+  // The large size is what the full-screen viewer shows, so each one counts as a photo view.
+  const isView = size === 'w2048h1536' && !q.pre;
+  if (isView) track(c, 'view_photo', link, p);
+  const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };
+
+  // Where a preview comes from, fastest first: this data centre's edge cache, then R2 (kept for good, up to the cap),
+  // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
+  // gets a new preview.
+  const rev = typeof q.v === 'string' ? q.v.slice(0, 64) : '';
+  const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${WM_VERSION}`).digest('hex');
+  const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
+  const cache = caches.default;
+  const edgeCopy = (bytes) => cache.put(cacheKey, new Response(bytes, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' } }));
+  const hit = await cache.match(cacheKey);
+  if (hit) {
+    c.executionCtx.waitUntil(previews.noteView(c.env, key));
+    return new Response(hit.body, { headers });
+  }
+  const stored = await previews.getStored(c.env, key).catch(() => null);
+  if (stored) {
+    c.executionCtx.waitUntil(Promise.all([previews.noteView(c.env, key), edgeCopy(stored)]));
+    return new Response(stored, { headers });
+  }
+
+  const resource = { '.tag': 'path', path: inFolder(link, p) };
+  const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', size, mode: 'fitone_bestfit' });
+  const plain = await upstream.arrayBuffer();
+  let marked;
+  try {
+    marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin)).arrayBuffer();
+  } catch (err) {
+    console.warn('Watermark failed:', err.message);
+    // Small grid thumbnails may go out plain; the big viewer image never does.
+    if (LARGE_SIZES.has(size)) return c.json({ error: 'This preview is not available right now.' }, 503);
+    return new Response(plain, { headers: { ...headers, 'Cache-Control': 'private, no-cache' } });
+  }
+  c.executionCtx.waitUntil(Promise.all([edgeCopy(marked), previews.store(c.env, key, marked)]));
+  return new Response(marked, { headers });
+}));
+
+const MIME = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', pdf: 'application/pdf',
+};
+
+// Would downloading this file use a credit? (The visitor page asks before starting a download.)
+app.get('/api/credits/check', requireVisitor, requireUnlocked, requireShown, wrap(async (c) => {
+  return c.json(await credits.checkDownload(c, await linkById(c, c.req.query('id')), normPath(c.req.query('path'))));
+}));
+
+app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const p = normPath(c.req.query('path'));
+  const download = Boolean(c.req.query('download'));
+  const range = c.req.header('range') || '';
+  // Paid downloads: an original file costs a credit unless it's a video being played (streamed) in the viewer.
+  const isOriginal = download || !VIDEO_EXT.test(p);
+  let check = null;
+  if (isOriginal) {
+    check = await credits.checkDownload(c, link, p);
+    if (!check.allowed) return c.json({ error: 'You have no downloads left. Buy more to download this file.', needCredits: true }, 402);
+  }
+  // (A download is logged further down, only once Dropbox is actually sending the file.)
+  if (download) { /* logged below */ } else if (VIDEO_EXT.test(p)) { if (!range || /^bytes=0-/.test(range)) track(c, 'play_video', link, p); } // videos fetch in many ranged parts
+  else track(c, 'open_file', link, p);
+  const upstream = await dbxContent(c.env, 'files/download', { path: inFolder(link, p) }, range ? { Range: range } : {});
+  if (isOriginal && upstream.ok) { // only once Dropbox is actually sending it
+    const how = await credits.chargeDownload(c, link, p, check.mode);
+    if (download) track(c, how === 'again' ? 'download_again' : 'download', link, p);
+  }
+
+  let name = p.split('/').pop();
+  try { name = JSON.parse(upstream.headers.get('dropbox-api-result') || '{}').name || name; } catch { /* ignore */ }
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  const headers = new Headers({
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'private, max-age=3600',
+    'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+  });
+  for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+    const v = upstream.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
+}));
+
+// ---------------------------------------------------------------- About me and FAQ pages
+// Each page is HTML written in the admin's editor, kept in docs (so it's in the nightly backup).
+// Their pictures are kept in R2 under about/ (separate from the previews, which are under previews/).
+const PAGE_DOCS = { about: 'about_page', faq: 'faq_page' };
+const ABOUT_MAX = 500_000;
+const ABOUT_IMG_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const ABOUT_IMG_MAX = 10 * 1024 * 1024;
+const ABOUT_IMG_NAME = /^[a-f0-9-]{36}\.(jpg|png|webp|gif)$/;
+
+async function readPage(c, key) {
+  const v = await c.env.DB.prepare('SELECT value FROM docs WHERE name = ?1').bind(PAGE_DOCS[key]).first('value');
+  let d = {};
+  try { d = JSON.parse(v || '{}'); } catch { /* treat as empty */ }
+  return c.json({ html: d.html || '', updatedAt: d.updatedAt || '' });
+}
+app.get('/api/about', (c) => readPage(c, 'about'));
+app.get('/api/page/:key', (c) => (PAGE_DOCS[c.req.param('key')] ? readPage(c, c.req.param('key')) : c.json({ error: 'Not found.' }, 404)));
+
+app.put('/api/admin/page/:key', requireAdmin, async (c) => {
+  const doc = PAGE_DOCS[c.req.param('key')];
+  if (!doc) return c.json({ error: 'Not found.' }, 404);
+  const b = await body(c);
+  if (typeof b.html !== 'string') return c.json({ error: 'Nothing to save.' }, 400);
+  if (b.html.length > ABOUT_MAX) return c.json({ error: 'The page is too long to save.' }, 400);
+  const updatedAt = new Date().toISOString();
+  await c.env.DB.prepare('INSERT INTO docs (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value')
+    .bind(doc, JSON.stringify({ html: b.html, updatedAt })).run();
+  return c.json({ ok: true, updatedAt });
+});
+
+// Takes pictures as a form upload (the editor sends one or more) or a single raw picture body.
+app.post('/api/admin/about/images', requireAdmin, async (c) => {
+  if (!c.env.THUMBS) return c.json({ ok: false, error: 'Picture storage is not set up.' }, 503);
+  const ctype = (c.req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+  let pics = [];
+  if (ctype === 'multipart/form-data') {
+    const form = await c.req.formData();
+    for (const v of form.values()) if (typeof v === 'object' && v && 'arrayBuffer' in v) pics.push({ type: (v.type || '').toLowerCase(), bytes: await v.arrayBuffer() });
+  } else pics = [{ type: ctype, bytes: await c.req.arrayBuffer() }];
+  if (!pics.length) return c.json({ ok: false, error: 'No picture was sent.' }, 400);
+  if (pics.length > 20) return c.json({ ok: false, error: 'Add at most 20 pictures at a time.' }, 400);
+  for (const p of pics) {
+    if (!ABOUT_IMG_TYPES[p.type]) return c.json({ ok: false, error: 'Use a JPEG, PNG, WebP or GIF picture.' }, 400);
+    if (!p.bytes.byteLength) return c.json({ ok: false, error: 'The picture is empty.' }, 400);
+    if (p.bytes.byteLength > ABOUT_IMG_MAX) return c.json({ ok: false, error: 'The picture is too big (10 MB at most).' }, 400);
+  }
+  const urls = [];
+  for (const p of pics) {
+    const name = `${crypto.randomUUID()}.${ABOUT_IMG_TYPES[p.type]}`;
+    await c.env.THUMBS.put(`about/${name}`, p.bytes, { httpMetadata: { contentType: p.type } });
+    urls.push(`/api/about/images/${name}`);
+  }
+  return c.json({ ok: true, url: urls[0], urls });
+});
+
+app.get('/api/about/images/:name', async (c) => {
+  const name = c.req.param('name');
+  if (!ABOUT_IMG_NAME.test(name) || !c.env.THUMBS) return c.json({ error: 'Not found.' }, 404);
+  const obj = await c.env.THUMBS.get(`about/${name}`);
+  if (!obj) return c.json({ error: 'Not found.' }, 404);
+  return new Response(obj.body, { headers: { 'Content-Type': obj.httpMetadata?.contentType || 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' } });
+});
+
+app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
+app.onError((err, c) => {
+  console.error(err);
+  return c.json({ error: 'Something went wrong.' }, 500);
+});
+
+// `scheduled` runs from the cron triggers in wrangler.jsonc (the nightly backup email).
+export default { fetch: app.fetch, scheduled: runScheduled };

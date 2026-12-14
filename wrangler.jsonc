@@ -1,0 +1,27 @@
+// Cloudflare Worker for Phil Tang Photos. See README.md › "Cloudflare".
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "philtangphotos",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Pages, scripts, styles, the date picker and the watermark images. /admin serves admin.html.
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // Albums, settings, visitors, activity and the download-credits ledger.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "phil-tang-photos",
+      "database_id": "d13eeeed-f225-4c3d-9bcc-286f145e4a2e",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Watermarked previews kept for good (up to THUMB_CAP, least-viewed removed first). See src/previews.js.
+  "r2_buckets": [{ "binding": "THUMBS", "bucket_name": "phil-tang-photos-previews" }],
+  "vars": { "THUMB_CAP": "40000" },
+  // Draws the watermark on previews.
+  "images": { "binding": "IMAGES" },
+  // Every hour: Dropbox backup (if connected). The run that is midnight in America/Edmonton also emails a backup.
+  "triggers": { "crons": ["0 * * * *"] },
+  "observability": { "enabled": true }
+}

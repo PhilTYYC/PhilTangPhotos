@@ -1,11 +1,23 @@
 'use strict';
 (() => {
+  // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection: the request fails with a network error
+  // (ERR_HTTP2_PROTOCOL_ERROR) before the server saw it. Try it again on a fresh connection, up to 3 times.
+  const rawFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    for (let i = 0; ; i++) {
+      try { return await rawFetch(input, init); }
+      catch (err) {
+        if (i >= 3 || err?.name === 'AbortError' || init?.signal?.aborted) throw err;
+        await new Promise((r) => setTimeout(r, 300 * (i + 1) * (0.75 + Math.random() / 2)));
+      }
+    }
+  };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
   const fmtSize = (n) => (n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
 
-  let config = { dropboxApi: false, embedderKey: '' };
+  let config = { dropboxApi: false };
   let links = [];
   // Dropdown filters. `of` gives an album's value(s) for it; Team matches the home or the away team.
   const FACETS = {
@@ -20,6 +32,14 @@
   const filters = { q: '', from: '', to: '', ...Object.fromEntries(Object.keys(FACETS).map((k) => [k, ''])) };
   const selects = Object.fromEntries(Object.entries(FACETS).map(([k, f]) => [k, f.sel]));
   let current = null;     // { link, path }
+  let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
+  let pageKey = '';       // which one
+  const PAGES = {
+    about: { title: 'About me', icon: '👤', placeholder: 'Write about yourself…' },
+    faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
+  };
+  const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
+  let isAdmin = false;
   let mediaItems = [];    // image/video entries in current folder, for the lightbox
   let lbIndex = -1;
   let loadToken = 0;
@@ -56,7 +76,10 @@
     }
   }
 
-  // Tree: Year › Event type › albums. `userOpen` remembers what the user expanded/collapsed.
+  // Tree: Year › Event type › "League - Event category" › albums.
+  // Albums with neither a league nor a category sit right under the event type.
+  const groupLabel = (l) => [l.league, l.eventSubType].map((v) => (v || '').trim()).filter(Boolean).join(' - ');
+  // `userOpen` remembers what the user expanded/collapsed.
   const userOpen = new Map();
   const groupBy = (arr, fn) => arr.reduce((m, x) => { const k = fn(x); (m.get(k) || m.set(k, []).get(k)).push(x); return m; }, new Map());
 
@@ -68,8 +91,11 @@
     const active = Object.values(filters).filter(Boolean).length - (filters.from && filters.to ? 1 : 0); // a date range counts once
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
+    // The About me and FAQ pages: always the last nodes of the tree.
+    const aboutNode = Object.entries(PAGES).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
+        <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
     if (!shown.length) {
-      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>`;
+      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + aboutNode;
       return;
     }
 
@@ -77,8 +103,8 @@
     const yearKeys = [...years.keys()].sort((a, b) => (a === 'Undated') - (b === 'Undated') || b.localeCompare(a));
     const cur = current?.link;
     const curKeys = cur ? (() => {
-      const y = cur.date ? cur.date.slice(0, 4) : 'Undated', t = cur.eventType || 'Other';
-      return new Set([`y:${y}`, `t:${y}|${t}`]);
+      const y = cur.date ? cur.date.slice(0, 4) : 'Undated', t = cur.eventType || 'Other', c = groupLabel(cur);
+      return new Set([`y:${y}`, `t:${y}|${t}`, `c:${y}|${t}|${c}`]);
     })() : new Set();
     // Default: newest year open when browsing; everything open when filtering; always open the path to the selected album.
     const isOpen = (key, defaultOpen) => (userOpen.has(key) ? userOpen.get(key) : defaultOpen || filtering || curKeys.has(key));
@@ -87,24 +113,32 @@
         <summary><span class="caret" aria-hidden="true"></span><span class="node-label">${label}</span><span class="node-count">${count}</span></summary>
         <ul>${inner}</ul></details></li>`;
 
+    const albumItems = (albums) => albums
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.alias.localeCompare(b.alias))
+      .map((l) => `
+          <li><button type="button" class="album" data-id="${esc(l.id)}" aria-current="${cur?.id === l.id}">
+            <div class="alias">${lockIcon(l)}${esc(l.alias)}</div>
+            ${l.date || l.location ? `<div class="meta">
+              ${l.date ? `<span>📅 ${esc(fmtDate(l.date))}</span>` : ''}
+              ${l.location ? `<span>📍 ${esc(l.location)}</span>` : ''}
+            </div>` : ''}
+          </button></li>`).join('');
+
     list.innerHTML = yearKeys.map((y, yi) => {
       const types = groupBy(years.get(y), (l) => l.eventType || 'Other');
       const typeKeys = [...types.keys()].sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
       const yKey = `y:${y}`;
       return node(yKey, isOpen(yKey, yi === 0), esc(y), years.get(y).length, 'n-year', typeKeys.map((t) => {
-        const albums = types.get(t).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.alias.localeCompare(b.alias));
+        const inType = types.get(t);
         const tKey = `t:${y}|${t}`;
-        return node(tKey, isOpen(tKey, false), esc(t), albums.length, 'n-type', albums.map((l) => `
-          <li><button type="button" class="album" data-id="${esc(l.id)}" aria-current="${cur?.id === l.id}">
-            <div class="alias">${lockIcon(l)}${esc(l.alias)}</div>
-            ${l.date || l.location || l.eventSubType ? `<div class="meta">
-              ${l.eventSubType ? `<span>🏷️ ${esc(l.eventSubType)}</span>` : ''}
-              ${l.date ? `<span>📅 ${esc(fmtDate(l.date))}</span>` : ''}
-              ${l.location ? `<span>📍 ${esc(l.location)}</span>` : ''}
-            </div>` : ''}
-          </button></li>`).join(''));
+        const cats = groupBy(inType.filter((l) => groupLabel(l)), groupLabel);
+        const catNodes = [...cats.keys()].sort((a, b) => a.localeCompare(b)).map((c) => {
+          const cKey = `c:${y}|${t}|${c}`;
+          return node(cKey, isOpen(cKey, false), esc(c), cats.get(c).length, 'n-cat', albumItems(cats.get(c)));
+        }).join('');
+        return node(tKey, isOpen(tKey, false), esc(t), inType.length, 'n-type', catNodes + albumItems(inType.filter((l) => !groupLabel(l))));
       }).join(''));
-    }).join('');
+    }).join('') + aboutNode;
   }
 
   // Remember the user's own expand/collapse choices (click fires before the details element toggles).
@@ -150,9 +184,10 @@
     else history.replaceState(null, '', hash);
   }
   let lbPushed = false; // the open photo added a history step (so closing it = going Back)
-  let pendingFile = ''; // file to open once its folder has loaded (from a shared link)
+  let pendingFile = ''; // file to open once its folder has loaded (from a link to a photo)
 
   function openLink(link, path = '', file = '', push = false) {
+    leaveAbout();
     current = { link, path };
     pendingFile = file;
     setHash(link, path, '', push);
@@ -160,7 +195,7 @@
     $('viewerBar').hidden = false;
     $('viewerTitle').innerHTML = lockIcon(link) + esc(link.alias);
     if (config.dropboxApi) loadFolder();
-    else renderFallback(link);
+    else renderUnavailable();
     updatePaneBar();
     setFiltersOpen(false, false); // fold the filters away once an album is picked (doesn't change the saved preference)
     // On phones, tuck the pane away once an album is picked so the photos get the screen.
@@ -173,12 +208,12 @@
 
   function updatePaneBar() {
     const l = current?.link;
-    $('paneBarText').textContent = l ? `${l.alias}${l.date ? ' · ' + fmtDate(l.date) : ''}` : '';
-    $('hidePane').hidden = !l; // the pane can only be hidden once an album is selected
-    if (!l) setPaneCollapsed(false);
+    $('paneBarText').textContent = l ? `${l.alias}${l.date ? ' · ' + fmtDate(l.date) : ''}` : aboutOpen ? PAGES[pageKey].title : '';
+    $('hidePane').hidden = !l && !aboutOpen; // the pane can only be hidden once something is selected
+    if (!l && !aboutOpen) setPaneCollapsed(false);
   }
   function setPaneCollapsed(on) {
-    if (on && !current) return;
+    if (on && !current && !aboutOpen) return;
     leftPane.classList.toggle('collapsed', on);
     $('paneBar').setAttribute('aria-expanded', String(!on));
     $('hidePane').setAttribute('aria-expanded', String(!on));
@@ -192,6 +227,88 @@
   }
   $('paneBar').addEventListener('click', () => setPaneCollapsed(false));
   $('hidePane').addEventListener('click', () => setPaneCollapsed(true));
+
+  // Phones: swipe up on the pane hides it (unless the swipe was scrolling the album list); swipe down on the album
+  // name (the slim bar, or the title above the photos) shows it again.
+  function onSwipe(el, handler) {
+    let start = null;
+    const listTop = () => $('linkList').scrollTop;
+    el.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), list: listTop(), inList: !!e.target.closest('.link-list') } : null;
+    }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      if (!start || !isPhone.matches) return;
+      const t = e.changedTouches[0], s = start;
+      start = null;
+      const dx = t.clientX - s.x, dy = t.clientY - s.y;
+      if (Date.now() - s.at > 800 || Math.abs(dy) < 50 || Math.abs(dy) < Math.abs(dx) * 1.5) return; // not a quick up/down swipe
+      handler(dy < 0 ? 'up' : 'down', s.inList && Math.abs(listTop() - s.list) > 4);
+    }, { passive: true });
+    el.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+  }
+  onSwipe(leftPane, (dir, scrolledList) => {
+    if (dir === 'up' && !leftPane.classList.contains('collapsed') && !scrolledList) setPaneCollapsed(true);
+  });
+
+  // Phones: the pane follows the finger. With it hidden, pulling down draws it out (in place of the browser's
+  // pull-to-refresh, switched off in styles.css): on the photos once they're scrolled to the top, or on the slim album
+  // bar at any time. With it open, moving the finger up on the photos folds it away, anywhere in the album.
+  // Let go past a short distance and it finishes the move; otherwise it springs back.
+  (() => {
+    let pull = null;
+    const atTop = () => scrollY <= 1 && (document.querySelector('.viewer-body')?.scrollTop || 0) <= 0;
+    const start = (e, fromBar) => {
+      pull = null;
+      if (!isPhone.matches || e.touches.length !== 1 || lbIndex >= 0) return;
+      const collapsed = leftPane.classList.contains('collapsed');
+      if (!collapsed && (fromBar || !current && !aboutOpen)) return; // nothing picked yet: the pane can't be hidden
+      if (collapsed && !fromBar && !atTop()) return; // pulling down further into the album just scrolls back up
+      pull = { x: e.touches[0].clientX, y: e.touches[0].clientY, opening: collapsed, active: false };
+    };
+    const move = (e) => {
+      if (!pull) return;
+      const dx = e.touches[0].clientX - pull.x;
+      const dy = (e.touches[0].clientY - pull.y) * (pull.opening ? 1 : -1); // distance in the direction that counts
+      if (!pull.active) {
+        if (dy < 8 && Math.abs(dx) < 8) return; // not moved enough to tell yet
+        if (dy < 8 || Math.abs(dx) > dy) { pull = null; return; } // the other way, or sideways: leave it alone
+        pull.active = true;
+        leftPane.classList.add('pulling');
+        // Heights of the slim bar and of the open pane (its own CSS limit applies).
+        leftPane.classList.add('collapsed');
+        pull.bar = leftPane.getBoundingClientRect().height;
+        leftPane.classList.remove('collapsed');
+        pull.full = leftPane.getBoundingClientRect().height;
+      }
+      e.preventDefault();
+      const h = pull.opening ? pull.bar + dy : pull.full - dy;
+      leftPane.style.maxHeight = Math.max(pull.bar, Math.min(pull.full, h)) + 'px';
+    };
+    const end = () => {
+      const p = pull;
+      pull = null;
+      if (!p?.active) return;
+      const h = leftPane.getBoundingClientRect().height;
+      const moved = p.opening ? h - p.bar : p.full - h;
+      const finish = moved > Math.min(90, p.full * 0.25);
+      const open = p.opening ? finish : !finish;
+      leftPane.classList.remove('pulling');
+      leftPane.classList.add('settling');
+      requestAnimationFrame(() => { leftPane.style.maxHeight = (open ? p.full : p.bar) + 'px'; });
+      setTimeout(() => {
+        leftPane.classList.remove('settling');
+        leftPane.style.maxHeight = '';
+        setPaneCollapsed(!open);
+      }, 240);
+    };
+    for (const [el, fromBar] of [[document.querySelector('.right'), false], [$('paneBar'), true]]) {
+      el.addEventListener('touchstart', (e) => start(e, fromBar), { passive: true });
+      el.addEventListener('touchmove', move, { passive: false }); // passive: false so the page doesn't move as well
+      el.addEventListener('touchend', end, { passive: true });
+      el.addEventListener('touchcancel', end, { passive: true });
+    }
+  })();
 
   function renderCrumbs() {
     const crumbs = $('crumbs');
@@ -223,7 +340,7 @@
       if (res.status === 403 && data.blocked) { viewer.innerHTML = ''; return showBlocked(data); }
       if (res.status === 403 && data.locked) return renderLocked();
       if (!res.ok) throw new Error(data.error || 'Could not load this album.');
-      renderEntries(data.entries);
+      renderEntries(data.entries, data);
       if (pendingFile) {
         const want = pendingFile.toLowerCase();
         pendingFile = '';
@@ -282,68 +399,282 @@
     });
   }
 
-  function renderEntries(entries) {
+  // Admin only: a crossed-out eye on each folder and file; when on, visitors don't see that item.
+  const EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.9 3.9"/><path d="M6.6 6.6C3.6 8.5 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m2 2 20 20"/></svg>';
+  const hideBtn = (e) => `<button type="button" class="tile-hide" data-hide="${esc(e.path)}" aria-pressed="${Boolean(e.hidden)}" title="${e.hidden ? 'Hidden from visitors (click to show)' : 'Hide from visitors'}" aria-label="Hide ${esc(e.name)} from visitors">${EYE_OFF}</button>`;
+
+  // ---- pictures per row (desktop): Auto, or a fixed 1–10, remembered per browser.
+  // Fewer per row means bigger tiles, so those get a bigger preview to stay sharp.
+  const desktopGrid = matchMedia('(min-width: 761px) and (hover: hover) and (pointer: fine)');
+  let perRow = 0;
+  try { const n = Number(localStorage.getItem('ptp_per_row')); if (n >= 1 && n <= 10) perRow = n; } catch {}
+  let lastRender = null;
+  const fixedRow = () => (desktopGrid.matches ? perRow : 0);
+  const gridThumbSize = () => { const n = fixedRow(); return !n || n >= 5 ? 'w480h320' : n >= 3 ? 'w640h480' : 'w1024h768'; };
+  function applyPerRow() {
+    $('perRow').value = perRow ? String(perRow) : '';
+    $('viewer').classList.toggle('fixed-cols', Boolean(perRow));
+    $('viewer').style.setProperty('--per-row', String(perRow || 1));
+  }
+  $('perRow').addEventListener('change', (e) => {
+    const before = gridThumbSize();
+    perRow = Number(e.target.value) || 0;
+    try { localStorage.setItem('ptp_per_row', String(perRow)); } catch {}
+    applyPerRow();
+    // A different preview size is needed: draw the folder again, keeping the top tile in view.
+    if (lastRender && gridThumbSize() !== before) {
+      const viewer = $('viewer');
+      const top = [...viewer.querySelectorAll('.tile[data-file]')].find((t) => t.getBoundingClientRect().bottom > viewer.getBoundingClientRect().top);
+      const keep = top?.dataset.file;
+      renderEntries(lastRender.entries, lastRender.info);
+      if (keep) [...viewer.querySelectorAll('.tile[data-file]')].find((t) => t.dataset.file === keep)?.scrollIntoView({ block: 'start' });
+    }
+  });
+  applyPerRow();
+
+  function renderEntries(entries, info = {}) {
+    lastRender = { entries, info };
     const viewer = $('viewer');
+    const admin = Boolean(info.admin);
+    const hiddenNote = admin && info.insideHidden ? '<div class="hidden-note">This folder is hidden from visitors.</div>' : '';
     const folders = entries.filter((e) => e.type === 'folder');
     const files = entries.filter((e) => e.type === 'file');
     mediaItems = files.filter((f) => f.kind === 'image' || f.kind === 'video');
     if (!entries.length) {
-      viewer.innerHTML = '<div class="notice"><p>This folder is empty.</p></div>';
+      viewer.innerHTML = hiddenNote + '<div class="notice"><p>This folder is empty.</p></div>';
       return;
     }
     const icon = { video: '🎬', file: '📄' };
-    let html = '';
+    let html = hiddenNote;
     if (folders.length) {
       html += `<div class="section-title">Folders · ${folders.length}</div><div class="grid">` +
-        folders.map((f) => `<button type="button" class="tile folder" data-folder="${esc(f.path)}">
-          <div class="thumb"><span class="icon">📁</span></div><div class="name">${esc(f.name)}</div></button>`).join('') + '</div>';
+        folders.map((f) => `<div role="button" tabindex="0" class="tile folder${f.hidden ? ' is-hidden' : ''}" data-folder="${esc(f.path)}">
+          <div class="thumb"><span class="icon">📁</span></div>${admin ? hideBtn(f) : ''}<div class="name">${esc(f.name)}</div></div>`).join('') + '</div>';
     }
     if (files.length) {
-      html += `<div class="section-title">Files · ${files.length}</div><div class="grid">` +
+      const thumbSize = gridThumbSize();
+      html += `<div class="section-title">Files · ${files.length}</div><div class="grid files">` +
         files.map((f) => {
           const thumb = f.kind === 'image' || f.kind === 'video'
-            ? `<img loading="lazy" alt="" draggable="false" src="${esc(apiUrl('thumb', { path: f.path, size: 'w480h320', v: f.rev || '' }))}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'icon',textContent:'${f.kind === 'video' ? '🎬' : '🖼'}'}))">`
+            ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '' }))}">`
             : `<span class="icon">${icon.file}</span>`;
           // A div, not a <button>: it holds its own download button.
-          return `<div role="button" tabindex="0" class="tile" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
+          return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
             <div class="thumb">${thumb}</div>
             ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
             <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
+            ${admin ? hideBtn(f) : ''}
             <div class="name">${esc(f.name)}</div></div>`;
         }).join('') + '</div>';
     }
     viewer.innerHTML = html;
+    watchGrid();
   }
 
-  // Without API credentials: Dropbox Embedder (needs an app key + allowed domain), else a link card.
-  let embedderLoading = null;
-  function loadEmbedder() {
-    if (window.Dropbox?.embed) return Promise.resolve();
-    embedderLoading ??= new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'https://www.dropbox.com/static/api/2/dropins.js';
-      s.id = 'dropboxjs';
-      s.dataset.appKey = config.embedderKey;
-      s.onload = resolve; s.onerror = reject;
-      document.head.appendChild(s);
-    });
-    return embedderLoading;
-  }
-
-  async function renderFallback(link) {
+  // The server has no Dropbox connected: nothing can be shown.
+  function renderUnavailable() {
     $('crumbs').hidden = true;
-    const viewer = $('viewer');
-    const card = `<div class="notice"><p>Open this album in Dropbox to browse it.</p>
-      <a class="btn primary" href="${esc(link.url)}" target="_blank" rel="noopener">Open in Dropbox ↗</a></div>`;
-    if (!link.url || !config.embedderKey) { viewer.innerHTML = '<div class="notice"><p>This album isn\'t available right now.</p></div>'; return; }
-    viewer.innerHTML = '<div class="embed-host" id="embedHost"></div>';
-    try {
-      await loadEmbedder();
-      window.Dropbox.embed({ link: link.url, file: { zoom: 'best' }, folder: { view: 'grid', headerSize: 'small' } }, $('embedHost'));
-    } catch {
-      viewer.innerHTML = card;
+    $('viewer').innerHTML = '<div class="notice"><p>This album isn\'t available right now.</p></div>';
+  }
+
+  // ------------------------------------------------------------ retry previews that fail to load
+  // A preview that fails (Dropbox busy, a network blip) is retried a few times, waiting longer each time.
+  // Retries go through a small queue so a whole grid of failures doesn't hit the server at once.
+  // After the last try a grid tile shows an icon instead; the full-screen image shows a message.
+  const RETRY_DELAYS = [1500, 4000, 10000, 25000];
+  const RETRY_PARALLEL = 2;
+  const retryQueue = [];
+  let retriesRunning = 0;
+  const isPreview = (el) => el instanceof HTMLImageElement && Boolean(el.closest('#viewer, #lbStage'));
+
+  function pumpRetries() {
+    while (retriesRunning < RETRY_PARALLEL && retryQueue.length) {
+      const img = retryQueue.shift();
+      if (!img.isConnected) continue; // the visitor moved on
+      retriesRunning++;
+      // Released when this attempt ends, even if the image was removed meanwhile (then no document event fires).
+      let released = false;
+      const release = () => { if (released) return; released = true; retriesRunning--; pumpRetries(); };
+      img.addEventListener('load', release, { once: true });
+      img.addEventListener('error', release, { once: true });
+      setTimeout(release, 60000);
+      const u = new URL(img.src, location.href);
+      u.searchParams.set('retry', img.dataset.tries);
+      img.src = u.pathname + u.search;
     }
   }
+  function giveUpPreview(img) {
+    img.classList.remove('retrying');
+    if (img.closest('#lbStage')) {
+      const msg = document.createElement('div');
+      msg.className = 'lb-failed';
+      msg.textContent = "This photo couldn't be loaded. Try again in a moment.";
+      img.replaceWith(msg);
+    } else {
+      img.replaceWith(Object.assign(document.createElement('span'), { className: 'icon', textContent: img.dataset.fallback || '🖼' }));
+    }
+  }
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!isPreview(img)) return;
+    const n = Number(img.dataset.tries || 0);
+    if (n >= RETRY_DELAYS.length) return giveUpPreview(img);
+    img.dataset.tries = String(n + 1);
+    img.classList.add('retrying');
+    const wait = RETRY_DELAYS[n] * (0.75 + Math.random() * 0.5); // spread out, so they don't all come back together
+    if (img._grid) {
+      // Usually Dropbox saying "too many requests": hold back new previews for a moment too.
+      gridPauseUntil = Date.now() + GRID_PAUSE;
+      setTimeout(() => { img._due = true; pumpGrid(); }, wait);
+      return;
+    }
+    setTimeout(() => { retryQueue.push(img); pumpRetries(); }, wait);
+  }, true);
+
+  // ------------------------------------------------------------ grid previews: a few at a time, nearest first
+  // An album can hold thousands of photos, and a preview not made before has to come from Dropbox, which turns
+  // away too many at once. So the grid asks for at most GRID_PARALLEL previews at a time, only for tiles on or
+  // near the screen, the ones nearest the middle of the screen first; tiles scrolled past before their turn
+  // are skipped until they come back into view. Failed ones are retried the same way.
+  const GRID_PARALLEL = 4;
+  const GRID_PAUSE = 2000;
+  const gridNear = new Set(); // previews on or near the screen
+  let gridObserver = null, gridActive = 0, gridGen = 0, gridPauseUntil = 0, gridTimer = null;
+
+  function watchGrid() {
+    gridObserver?.disconnect();
+    gridNear.clear();
+    gridActive = 0;
+    gridGen++;
+    const viewer = $('viewer');
+    const imgs = viewer.querySelectorAll('img[data-src]');
+    if (!imgs.length) return;
+    // On phones the page scrolls; on wider screens the photo pane scrolls by itself.
+    const root = viewer.scrollHeight > viewer.clientHeight + 1 ? viewer : null;
+    gridObserver = new IntersectionObserver((entries) => {
+      for (const en of entries) (en.isIntersecting ? gridNear.add(en.target) : gridNear.delete(en.target));
+      pumpGrid();
+    }, { root, rootMargin: '400px 0px' });
+    for (const img of imgs) { img._grid = true; img._due = true; gridObserver.observe(img); }
+  }
+
+  function pumpGrid() {
+    const wait = gridPauseUntil - Date.now();
+    if (wait > 0) { clearTimeout(gridTimer); gridTimer = setTimeout(pumpGrid, wait + 20); return; }
+    while (gridActive < GRID_PARALLEL) {
+      let best = null, bestDist = Infinity;
+      const mid = innerHeight / 2;
+      for (const img of gridNear) {
+        if (!img._due) continue;
+        if (!img.isConnected) { gridNear.delete(img); continue; }
+        const r = img.getBoundingClientRect();
+        const d = Math.abs((r.top + r.bottom) / 2 - mid);
+        if (d < bestDist) { best = img; bestDist = d; }
+      }
+      if (!best) return;
+      startGrid(best);
+    }
+  }
+
+  function startGrid(img) {
+    img._due = false;
+    gridActive++;
+    const gen = gridGen;
+    let done = false;
+    const release = () => {
+      if (done) return;
+      done = true;
+      if (gen !== gridGen) return; // a different folder is on screen now
+      gridActive--;
+      pumpGrid();
+    };
+    img.addEventListener('load', release, { once: true });
+    img.addEventListener('error', release, { once: true });
+    setTimeout(release, 30000);
+    const u = new URL(img.dataset.src, location.href);
+    if (img.dataset.tries) u.searchParams.set('retry', img.dataset.tries);
+    img.src = u.pathname + u.search;
+  }
+  document.addEventListener('load', (e) => { if (isPreview(e.target)) e.target.classList.remove('retrying'); }, true);
+
+  // ------------------------------------------------------------ fast scroll (touch screens)
+  // Phone scroll bars are thin and can't be dragged. In a long album a large handle appears on the right edge
+  // while scrolling; dragging it jumps through the photos, showing the name of the file it is at.
+  const touchScreen = matchMedia('(pointer: coarse)');
+  const fs = document.createElement('div');
+  fs.className = 'fast-scroll';
+  fs.innerHTML = '<div class="fs-label" aria-hidden="true"></div><div class="fs-thumb" role="scrollbar" aria-label="Drag to scroll through the album" aria-orientation="vertical"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/></svg></div>';
+  document.body.append(fs);
+  const fsThumb = fs.querySelector('.fs-thumb');
+  const fsLabel = fs.querySelector('.fs-label');
+  const viewerEl = $('viewer');
+  let fsDrag = null, fsTimer = null;
+  // On phones the whole page scrolls; on wider screens the photo pane scrolls by itself.
+  const pageScrolls = () => viewerEl.scrollHeight <= viewerEl.clientHeight + 1;
+  function fsGeom() {
+    if (pageScrolls()) {
+      const pinned = Math.max(0, ...[document.querySelector('.site-header'), leftPane].map((el) => el.getBoundingClientRect().bottom));
+      const min = Math.max(0, document.querySelector('.right').getBoundingClientRect().top + scrollY - pinned);
+      const max = document.scrollingElement.scrollHeight - innerHeight;
+      return { top: pinned + 8, bottom: innerHeight - 8, min: Math.min(min, max), max, get: () => scrollY, set: (y) => scrollTo(0, y) };
+    }
+    const r = viewerEl.getBoundingClientRect();
+    return { top: r.top + 8, bottom: r.bottom - 8, min: 0, max: viewerEl.scrollHeight - viewerEl.clientHeight, get: () => viewerEl.scrollTop, set: (y) => { viewerEl.scrollTop = y; } };
+  }
+  function fsPlace() {
+    const g = fsGeom();
+    const span = g.max - g.min;
+    // Only worth it when there's a lot to scroll through (about four screens or more).
+    if (!touchScreen.matches || !current || span < innerHeight * 3 || $('lightbox').classList.contains('open')) { fs.classList.remove('show'); return null; }
+    const h = fsThumb.offsetHeight || 56;
+    const frac = Math.min(1, Math.max(0, (g.get() - g.min) / span));
+    fs.style.top = g.top + 'px';
+    fs.style.height = (g.bottom - g.top) + 'px';
+    fsThumb.style.transform = `translateY(${frac * (g.bottom - g.top - h)}px)`;
+    return g;
+  }
+  function fsShow() {
+    if (!fsPlace()) return;
+    fs.classList.add('show');
+    clearTimeout(fsTimer);
+    if (!fsDrag) fsTimer = setTimeout(() => fs.classList.remove('show'), 2500);
+  }
+  // The name of the file at the top of the photos, shown beside the handle while dragging.
+  function fsUpdateLabel(g) {
+    const r = viewerEl.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width / 2, Math.max(g.top, r.top) + 40);
+    const tile = el && el.closest('#viewer .tile');
+    const name = tile?.querySelector('.name')?.textContent || '';
+    fsLabel.textContent = name;
+    fsLabel.hidden = !name;
+    const t = fsThumb.getBoundingClientRect();
+    fsLabel.style.top = (t.top + t.height / 2 - fs.getBoundingClientRect().top) + 'px';
+  }
+  addEventListener('scroll', () => { if (!fsDrag) fsShow(); }, { passive: true });
+  viewerEl.addEventListener('scroll', () => { if (!fsDrag) fsShow(); }, { passive: true });
+  addEventListener('resize', () => { if (fs.classList.contains('show')) fsPlace(); });
+  fsThumb.addEventListener('pointerdown', (e) => {
+    const g = fsPlace();
+    if (!g) return;
+    e.preventDefault();
+    try { fsThumb.setPointerCapture(e.pointerId); } catch { /* keeps working without capture */ }
+    fsDrag = { offset: e.clientY - fsThumb.getBoundingClientRect().top };
+    fs.classList.add('show', 'dragging');
+    clearTimeout(fsTimer);
+    fsUpdateLabel(g);
+  });
+  fsThumb.addEventListener('pointermove', (e) => {
+    if (!fsDrag) return;
+    const g = fsGeom();
+    const h = fsThumb.offsetHeight;
+    const frac = Math.min(1, Math.max(0, (e.clientY - fsDrag.offset - g.top) / (g.bottom - g.top - h)));
+    g.set(g.min + frac * (g.max - g.min));
+    fsPlace();
+    fsUpdateLabel(g);
+  });
+  const fsEnd = () => { if (!fsDrag) return; fsDrag = null; fs.classList.remove('dragging'); fsShow(); };
+  fsThumb.addEventListener('pointerup', fsEnd);
+  fsThumb.addEventListener('pointercancel', fsEnd);
 
   // ------------------------------------------------------------ discourage saving previews
   // Not foolproof (screenshots, developer tools), but stops right-click "Save image", long-press save and drag-out.
@@ -472,10 +803,12 @@
 
   // ------------------------------------------------------------ events
   $('linkList').addEventListener('click', (e) => {
+    const pg = e.target.closest('button[data-page]');
+    if (pg) { if (!aboutOpen || pageKey !== pg.dataset.page) openAbout(true, pg.dataset.page); return; }
     const btn = e.target.closest('button[data-id]');
     if (!btn) return;
     const link = links.find((l) => l.id === btn.dataset.id);
-    if (link) openLink(link, '', '', true);
+    if (link && aboutCanLeave()) openLink(link, '', '', true);
   });
 
   // Download straight from a preview tile (uses a credit when paid downloads are on).
@@ -484,13 +817,35 @@
     location.href = apiUrl('file', { path: p, download: '1' });
     setTimeout(refreshCredits, 2500);
   }
+  async function toggleHidden(btn) {
+    const on = btn.getAttribute('aria-pressed') !== 'true';
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/admin/links/${encodeURIComponent(current.link.id)}/hidden`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: btn.dataset.hide, hidden: on }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not change this.');
+      btn.setAttribute('aria-pressed', String(on));
+      btn.title = on ? 'Hidden from visitors (click to show)' : 'Hide from visitors';
+      btn.closest('.tile').classList.toggle('is-hidden', on);
+      const item = mediaItems.find((m) => m.path === btn.dataset.hide);
+      if (item) item.hidden = on;
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
   $('viewer').addEventListener('keydown', (e) => {
-    const tile = e.target.closest('div.tile[data-file]');
+    const tile = e.target.closest('div.tile[data-file], div.tile[data-folder]');
     if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tile.click(); }
   });
   $('viewer').addEventListener('click', (e) => {
     const dl = e.target.closest('[data-download]');
     if (dl) { e.stopPropagation(); downloadFile(dl.dataset.download); return; }
+    const hide = e.target.closest('[data-hide]');
+    if (hide) { e.stopPropagation(); toggleHidden(hide); return; }
     const folder = e.target.closest('[data-folder]');
     if (folder) { current.path = folder.dataset.folder; setHash(current.link, current.path, '', true); loadFolder(); return; }
     const file = e.target.closest('[data-file]');
@@ -518,9 +873,29 @@
   });
 
   for (const [key, sel] of Object.entries(selects)) {
-    sel.addEventListener('change', () => { filters[key] = sel.value; refresh(); });
+    sel.addEventListener('change', () => { filters[key] = sel.value; refresh(); noteFilters(); });
   }
-  $('fSearch').addEventListener('input', (e) => { filters.q = e.target.value.trim(); refresh(); });
+  $('fSearch').addEventListener('input', (e) => { filters.q = e.target.value.trim(); refresh(); noteFilters(); });
+
+  // Activity log: what the visitor filtered by. Sent once the choices settle (so typing a search
+  // is one entry, not one per letter), and only when they differ from the last one sent.
+  const FILTER_LABELS = { q: 'Search', from: 'From', to: 'To', eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City' };
+  let filterTimer = null;
+  let filterSent = '';
+  const filterSummary = () => Object.entries(FILTER_LABELS).filter(([k]) => filters[k])
+    .map(([k, label]) => `${label}: ${k === 'from' || k === 'to' ? monthLabel(filters[k]) : k === 'q' ? '"' + filters[k] + '"' : filters[k]}`).join(' · ');
+  function sendFilters() {
+    clearTimeout(filterTimer); filterTimer = null;
+    const s = filterSummary();
+    if (s === filterSent) return;
+    filterSent = s;
+    fetch('/api/visitor/filters', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filters: s }) }).catch(() => {});
+  }
+  function noteFilters(now = false) {
+    clearTimeout(filterTimer);
+    if (now) sendFilters(); else filterTimer = setTimeout(sendFilters, 1500);
+  }
+  addEventListener('pagehide', () => { if (filterTimer) sendFilters(); });
 
   // Date range: "from" and "to" month lists, holding only the months that have albums (newest first).
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -533,8 +908,8 @@
     $('fFrom').value = filters.from;
     $('fTo').value = filters.to;
   }
-  $('fFrom').addEventListener('change', (e) => { filters.from = e.target.value; refresh(); });
-  $('fTo').addEventListener('change', (e) => { filters.to = e.target.value; refresh(); });
+  $('fFrom').addEventListener('change', (e) => { filters.from = e.target.value; refresh(); noteFilters(); });
+  $('fTo').addEventListener('change', (e) => { filters.to = e.target.value; refresh(); noteFilters(); });
 
   // Collapsible filter panel. Remembers your choice; starts closed on phones, open elsewhere.
   function setFiltersOpen(open, remember) {
@@ -548,12 +923,341 @@
     setFiltersOpen(saved === null ? !matchMedia('(max-width: 760px)').matches : saved === '1', false);
   }
   $('filtersToggle').addEventListener('click', () => setFiltersOpen($('filtersPanel').classList.contains('closed'), true));
+  // The rest of the Filters bar toggles too; its own buttons (Clear all, Hide) keep their job.
+  document.querySelector('.filters-head').addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    setFiltersOpen($('filtersPanel').classList.contains('closed'), true);
+  });
 
   $('clearFilters').addEventListener('click', () => {
     Object.keys(filters).forEach((k) => { filters[k] = ''; });
     $('fSearch').value = '';
     $('fFrom').value = ''; $('fTo').value = '';
     refresh();
+    noteFilters(true);
+  });
+
+  // ------------------------------------------------------------ About me page
+  // Everyone sees the page. The admin also gets a bar with View / Edit; Edit opens the page in the Jodit
+  // editor (public/vendor/jodit, loaded only when needed): styles, fonts, colours, lists, tables, links,
+  // and pictures that can be resized by dragging their corners. Saved HTML is cleaned before it is shown.
+  let about = { html: '', updatedAt: '' };
+  let aboutMode = 'view';
+  let aboutDirty = false;
+  let editor = null; // the Jodit editor while in Edit mode
+  const ABOUT_TAGS = new Set(['P', 'H2', 'H3', 'H4', 'H5', 'H6', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'SUB', 'SUP', 'A', 'UL', 'OL', 'LI',
+    'BLOCKQUOTE', 'PRE', 'CODE', 'BR', 'HR', 'IMG', 'FIGURE', 'FIGCAPTION', 'DIV', 'SPAN', 'FONT',
+    'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION', 'COLGROUP', 'COL']);
+  const ABOUT_DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'NOSCRIPT', 'SVG', 'MATH', 'LINK', 'META', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'VIDEO', 'AUDIO', 'FRAME', 'FRAMESET', 'BASE']);
+  // Inline styles the editor writes (sizes, alignment, colours, fonts) are kept; anything else is dropped.
+  const ABOUT_CSS = new Set(['text-align', 'width', 'height', 'max-width', 'min-width', 'float', 'margin', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom',
+    'display', 'vertical-align', 'color', 'background-color', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line',
+    'line-height', 'padding', 'padding-left', 'padding-right', 'padding-top', 'padding-bottom', 'border', 'border-width', 'border-style', 'border-color',
+    'border-collapse', 'text-indent', 'list-style-type', 'white-space']);
+  function cleanAbout(html) {
+    const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+    (function walk(node) {
+      for (const el of [...node.children]) {
+        if (ABOUT_DROP.has(el.tagName)) { el.remove(); continue; }
+        if (el.tagName === 'H1') { const h = doc.createElement('h2'); h.append(...el.childNodes); for (const a of el.attributes) h.setAttribute(a.name, a.value); el.replaceWith(h); walk({ children: [h] }); continue; }
+        if (!ABOUT_TAGS.has(el.tagName)) { walk(el); el.replaceWith(...el.childNodes); continue; }
+        for (const a of [...el.attributes]) {
+          const v = a.value.trim();
+          if (a.name === 'style') {
+            const kept = [];
+            // Write "border: 2px dashed …" (and margin/padding) as one line where the browser can, not twelve.
+            const covered = new Set();
+            for (const [sh, re] of [['border', /^border-(top|right|bottom|left)-(width|style|color)$/], ['border-width', /^border-\w+-width$/],
+              ['border-style', /^border-\w+-style$/], ['border-color', /^border-\w+-color$/], ['margin', /^margin-/], ['padding', /^padding-/]]) {
+              const val = el.style.getPropertyValue(sh);
+              if (!val || /url\(|expression|javascript:/i.test(val)) continue;
+              const longs = [...el.style].filter((p) => re.test(p) && !covered.has(p));
+              if (!longs.length) continue;
+              kept.push(`${sh}: ${val}`);
+              longs.forEach((p) => covered.add(p));
+            }
+            for (let i = 0; i < el.style.length; i++) {
+              const p = el.style[i], val = el.style.getPropertyValue(p);
+              if (covered.has(p)) continue;
+              const allowed = ABOUT_CSS.has(p) || /^border(-(top|right|bottom|left))?(-(width|style|color))?$/.test(p) || /^text-decoration-(style|color|thickness)$/.test(p);
+              if (allowed && !/url\(|expression|javascript:/i.test(val)) kept.push(`${p}: ${val}`);
+            }
+            if (kept.length) el.setAttribute('style', kept.join('; ')); else el.removeAttribute('style');
+            continue;
+          }
+          const keep = (el.tagName === 'A' && a.name === 'href' && /^(https?:|mailto:|tel:|\/|#)/i.test(v))
+            || (el.tagName === 'IMG' && a.name === 'src' && /^(https:|\/api\/about\/images\/)/i.test(v))
+            || (el.tagName === 'IMG' && ['alt', 'title'].includes(a.name))
+            || (['IMG', 'TABLE', 'TD', 'TH', 'COL'].includes(el.tagName) && ['width', 'height'].includes(a.name) && /^\d+(\.\d+)?%?$/.test(v))
+            || (['TD', 'TH'].includes(el.tagName) && ['colspan', 'rowspan'].includes(a.name) && /^\d+$/.test(v))
+            || (el.tagName === 'FONT' && ['color', 'size', 'face'].includes(a.name) && !/[<>"]/.test(v));
+          if (!keep) el.removeAttribute(a.name);
+        }
+        if (el.tagName === 'A') { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }
+        walk(el);
+      }
+    })(doc.body);
+    return doc.body.innerHTML;
+  }
+  const aboutCanLeave = () => !aboutOpen || !aboutDirty || confirm(`You have unsaved changes on the ${PAGES[pageKey].title} page. Leave without saving?`);
+  window.addEventListener('beforeunload', (e) => { if (aboutOpen && aboutDirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  function closeEditor() {
+    if (editor) { try { editor.destruct(); } catch { /* already gone */ } editor = null; }
+  }
+  function leaveAbout() {
+    if (!aboutOpen) return;
+    closeEditor();
+    aboutOpen = false; aboutDirty = false; aboutMode = 'view';
+    $('viewerBar').classList.remove('about-mode');
+  }
+  async function openAbout(push = false, key = 'about') {
+    if (!aboutCanLeave()) return;
+    if (lbIndex >= 0) closeLightbox();
+    closeEditor();
+    loadToken++; // ignore a folder still loading
+    current = null; pendingFile = ''; mediaItems = []; lastRender = null;
+    aboutOpen = true; pageKey = key; aboutMode = 'view'; aboutDirty = false;
+    about = { html: '', updatedAt: '' };
+    const hash = '#' + key;
+    if (location.hash !== hash) { if (push) history.pushState(null, '', hash); else history.replaceState(null, '', hash); }
+    renderList();
+    $('viewerBar').hidden = false;
+    $('viewerBar').classList.add('about-mode');
+    $('viewerTitle').textContent = PAGES[key].title;
+    $('crumbs').hidden = true;
+    $('viewer').innerHTML = '<div class="spinner"></div>';
+    updatePaneBar();
+    setFiltersOpen(false, false);
+    if (isPhone.matches) { setPaneCollapsed(true); scrollToViewer(); }
+    try {
+      const res = await fetch('/api/page/' + key);
+      if (!res.ok) throw new Error();
+      const d = await res.json();
+      if (!aboutOpen || pageKey !== key) return; // moved on while it loaded
+      about = d;
+    } catch { if (aboutOpen && pageKey === key) $('viewer').innerHTML = '<div class="notice"><p>Could not load this page.</p></div>'; return; }
+    renderAbout();
+  }
+
+  // ---- "Borders" in the table cell toolbar: thickness, line style and colour for the selected cells or the whole table.
+  const BORDER_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 12h18M12 3v18" stroke-dasharray="2 2.5"/></svg>';
+  const BORDER_WIDTHS = [['0', 'None'], ['1', 'Thin'], ['2', 'Medium'], ['4', 'Thick']];
+  const BORDER_STYLES = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['double', 'Double']];
+  const BORDER_COLOURS = ['#3a3a3f', '#7a7a80', '#ffffff', '#000000', '#d9a55b', '#c0392b', '#2e86de', '#27ae60'];
+  const toHex = (c) => { const m = String(c).match(/\d+/g); return m && m.length >= 3 ? '#' + m.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#7a7a80'; };
+  const BORDERS_CONTROL = {
+    name: 'tableBorders',
+    tooltip: 'Borders',
+    popup: (ed, _current, close) => {
+      const cells = ed.getInstance('Table', ed.o).getAllSelectedCells();
+      if (!cells.length) return false;
+      const table = cells[0].closest('table');
+      // Start from what the first selected cell has now.
+      const own = cells[0].style;
+      const w = own.borderTopStyle === 'none' ? 0 : parseInt(own.borderTopWidth, 10);
+      const st = {
+        scope: cells.length > 1 ? 'cells' : 'table',
+        width: own.borderTopStyle === 'none' ? '0' : ['1', '2', '4'].includes(String(w)) ? String(w) : '1',
+        style: ['solid', 'dashed', 'dotted', 'double'].includes(own.borderTopStyle) ? own.borderTopStyle : 'solid',
+        colour: own.borderTopColor ? toHex(own.borderTopColor) : '#3a3a3f',
+      };
+      const box = document.createElement('div');
+      box.className = 'tb-pop';
+      const seg = (key, opts) => `<div class="tb-seg" data-key="${key}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${st[key] === v}">${l}</button>`).join('')}</div>`;
+      box.innerHTML = `
+        <div class="tb-row"><span class="tb-label">Apply to</span>${seg('scope', [['cells', `Selected cell${cells.length === 1 ? '' : 's'}`], ['table', 'Whole table']])}</div>
+        <div class="tb-row"><span class="tb-label">Thickness</span>${seg('width', BORDER_WIDTHS)}</div>
+        <div class="tb-row"><span class="tb-label">Line</span>${seg('style', BORDER_STYLES)}</div>
+        <div class="tb-row"><span class="tb-label">Colour</span><div class="tb-swatches">${BORDER_COLOURS.map((c) => `<button type="button" class="tb-sw" data-c="${c}" style="background:${c}" title="${c}" aria-pressed="${st.colour === c}"></button>`).join('')}<input type="color" class="tb-custom" value="${st.colour}" title="Other colour"></div></div>
+        <div class="tb-actions"><button type="button" class="tb-reset">Default borders</button><button type="button" class="tb-apply">Apply</button></div>`;
+      const press = () => {
+        box.querySelectorAll('.tb-seg').forEach((s) => s.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(st[s.dataset.key] === b.dataset.v))));
+        box.querySelectorAll('.tb-sw').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === st.colour)));
+        box.querySelector('.tb-custom').value = st.colour;
+        const none = st.width === '0';
+        box.querySelectorAll('[data-key="style"] button, .tb-sw, .tb-custom').forEach((b) => { b.disabled = none; });
+      };
+      const targets = () => (st.scope === 'table' && table ? [...table.querySelectorAll('td, th')] : cells);
+      const done = () => { ed.synchronizeValues(); markAboutDirty(); close(); };
+      box.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); }); // keep the cell selection
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.v) { st[b.closest('.tb-seg').dataset.key] = b.dataset.v; press(); }
+        else if (b.dataset.c) { st.colour = b.dataset.c; press(); }
+        else if (b.classList.contains('tb-apply')) {
+          for (const cell of targets()) cell.style.border = st.width === '0' ? 'none' : `${st.width}px ${st.style} ${st.colour}`;
+          if (table && st.scope === 'table') table.style.borderCollapse = 'collapse';
+          done();
+        } else if (b.classList.contains('tb-reset')) {
+          for (const cell of targets()) { for (const p of ['border', 'border-color', 'border-width', 'border-style']) cell.style.removeProperty(p); if (!cell.getAttribute('style')) cell.removeAttribute('style'); }
+          done();
+        }
+      });
+      box.querySelector('.tb-custom').addEventListener('input', (e) => { st.colour = e.target.value; press(); });
+      press();
+      return box;
+    },
+  };
+
+  // The editor's files are loaded the first time Edit is used.
+  let joditLoading = null;
+  function loadJodit() {
+    if (window.Jodit) return Promise.resolve();
+    if (!joditLoading) {
+      joditLoading = new Promise((resolve, reject) => {
+        // A dropped connection (see the fetch note at the top) gets up to 4 more tries.
+        const css = document.createElement('link');
+        css.rel = 'stylesheet'; css.href = '/vendor/jodit/jodit.min.css';
+        css.setAttribute('onerror', 'ptpRetry(this)');
+        document.head.append(css);
+        const addJs = (n) => {
+          const js = document.createElement('script');
+          js.src = '/vendor/jodit/jodit.min.js' + (n ? '?try=' + n : '');
+          js.onload = () => resolve();
+          js.onerror = () => {
+            js.remove();
+            if (n < 4) setTimeout(() => addJs(n + 1), 300 * (n + 1));
+            else { joditLoading = null; reject(new Error('Could not load the editor.')); }
+          };
+          document.head.append(js);
+        };
+        addJs(0);
+      });
+    }
+    return joditLoading;
+  }
+
+  // Pictures are made no wider than 1600 px in the browser before they're uploaded.
+  async function shrinkImage(file) {
+    if (file.type === 'image/gif' || !file.type.startsWith('image/')) return file;
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / bmp.width);
+      if (scale === 1 && file.size <= 2 * 1024 * 1024) return file;
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * scale); cv.height = Math.round(bmp.height * scale);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const blob = await new Promise((r) => cv.toBlob(r, type, 0.88));
+      return new File([blob], file.name.replace(/\.\w+$/, '') + (type === 'image/png' ? '.png' : '.jpg'), { type });
+    } catch { return file; }
+  }
+
+  function renderAbout() {
+    closeEditor();
+    const v = $('viewer');
+    const bar = isAdmin ? `<div class="about-admin" role="toolbar" aria-label="Page mode">
+        <span class="about-admin-label">Admin</span>
+        <div class="seg" role="group" aria-label="Mode">
+          <button type="button" data-about-mode="view" aria-pressed="${aboutMode === 'view'}">View</button>
+          <button type="button" data-about-mode="edit" aria-pressed="${aboutMode === 'edit'}">Edit</button>
+        </div>
+        <span class="about-status" id="aboutStatus">${about.updatedAt ? 'Last saved ' + esc(new Date(about.updatedAt).toLocaleString()) : 'Not saved yet'}</span>
+        ${aboutMode === 'edit' ? '<button type="button" class="btn" id="aboutCancel">Cancel</button><button type="button" class="btn primary" id="aboutSave" disabled>Save</button>' : ''}
+      </div>` : '';
+    const html = cleanAbout(about.html || '');
+    if (aboutMode === 'edit') {
+      v.innerHTML = bar + '<div class="about-editor" id="aboutEditor"><div class="spinner"></div></div>';
+      startEditor(html);
+    } else {
+      v.innerHTML = bar + (html.trim()
+        ? `<article class="about-page">${html}</article>`
+        : `<div class="notice"><p>${isAdmin ? 'This page is empty. Switch to <b>Edit</b> to write it.' : 'Nothing here yet.'}</p></div>`);
+    }
+  }
+  async function startEditor(html) {
+    try { await loadJodit(); } catch (err) { setAboutStatus(err.message, true); return; }
+    if (!aboutOpen || aboutMode !== 'edit' || !$('aboutEditor')) return;
+    try { window.Jodit.modules.Icon.set('tableBorders', BORDER_ICON); } catch { /* the button shows its name instead */ }
+    $('aboutEditor').innerHTML = '<textarea id="aboutDoc"></textarea>';
+    editor = window.Jodit.make('#aboutDoc', {
+      theme: 'dark',
+      height: Math.max(480, Math.round(innerHeight * 0.7)),
+      toolbarSticky: true,
+      toolbarStickyOffset: 0,
+      toolbarAdaptive: false,
+      showCharsCounter: false,
+      showWordsCounter: false,
+      showXPathInStatusbar: false,
+      askBeforePasteHTML: false,
+      askBeforePasteFromWord: false,
+      defaultActionOnPaste: 'insert_clear_html',
+      language: 'en',
+      placeholder: PAGES[pageKey].placeholder,
+      buttons: ['paragraph', 'font', 'fontsize', 'brush', '|', 'bold', 'italic', 'underline', 'strikethrough', 'eraser', '|',
+        'ul', 'ol', 'indent', 'outdent', 'align', 'lineHeight', '|', 'image', 'link', 'table', 'hr', 'symbols', '|',
+        'undo', 'redo', '|', 'source', 'fullsize', 'preview'],
+      controls: { paragraph: { list: { p: 'Normal', h2: 'Heading 1', h3: 'Heading 2', h4: 'Heading 3', blockquote: 'Quote', pre: 'Code' } } },
+      // Pictures: drag a corner to resize; double-click one for size, alignment, margins and alt text.
+      allowResizeX: false,
+      allowResizeY: true,
+      image: { editSrc: false, editLink: true, editClass: false, editId: false, editStyle: false, useImageEditor: false },
+      uploader: {
+        url: '/api/admin/about/images',
+        insertImageAsBase64URI: false,
+        imagesExtensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+        filesVariableName: (i) => `file${i}`,
+        withCredentials: true,
+        format: 'json',
+        beforeUpload: (files) => Promise.all(files.map(shrinkImage)),
+        isSuccess: (r) => Boolean(r && r.ok),
+        getMessage: (r) => (r && r.error) || '',
+        process: (r) => ({ files: (r && r.urls) || [], isImages: ((r && r.urls) || []).map(() => true), baseurl: '', messages: r && r.error ? [r.error] : [] }),
+      },
+      filebrowser: { ajax: { url: '' } },
+      popup: { cells: ['brushCell', BORDERS_CONTROL, ...(window.Jodit.defaultOptions.popup.cells || []).filter((c) => c !== 'brushCell')] },
+    });
+    editor.value = html;
+    editor.events.on('change', () => markAboutDirty());
+    aboutDirty = false;
+    setTimeout(() => { if (editor) editor.s.focus(); }, 0);
+  }
+  function setAboutStatus(text, error = false) {
+    const s = $('aboutStatus');
+    if (s) { s.textContent = text; s.classList.toggle('error', error); }
+  }
+  function markAboutDirty() {
+    if (!editor || aboutDirty) return;
+    if (cleanAbout(editor.value) === cleanAbout(about.html || '')) return; // e.g. just placing the cursor
+    aboutDirty = true;
+    setAboutStatus('Unsaved changes');
+    if ($('aboutSave')) $('aboutSave').disabled = false;
+  }
+  async function saveAbout() {
+    const btn = $('aboutSave');
+    if (!editor || !btn) return;
+    const html = cleanAbout(editor.value);
+    btn.disabled = true; setAboutStatus('Saving…');
+    try {
+      const res = await fetch('/api/admin/page/' + pageKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not save.');
+      about = { html, updatedAt: d.updatedAt };
+      aboutDirty = false;
+      setAboutStatus('Saved ' + new Date(d.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+    } catch (err) { setAboutStatus(err.message, true); btn.disabled = false; }
+  }
+
+  $('viewer').addEventListener('click', (e) => {
+    if (!aboutOpen) return;
+    const m = e.target.closest('[data-about-mode]');
+    if (m) {
+      const want = m.dataset.aboutMode;
+      if (want === aboutMode) return;
+      if (want === 'view' && aboutDirty && !confirm('Discard your unsaved changes?')) return;
+      aboutMode = want; aboutDirty = false; renderAbout(); return;
+    }
+    if (e.target.closest('#aboutSave')) { saveAbout(); return; }
+    if (e.target.closest('#aboutCancel')) {
+      if (aboutDirty && !confirm('Discard your unsaved changes?')) return;
+      aboutMode = 'view'; aboutDirty = false; renderAbout();
+    }
+  });
+  // Ctrl+S (Cmd+S) saves while editing.
+  document.addEventListener('keydown', (e) => {
+    if (aboutOpen && aboutMode === 'edit' && editor && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (aboutDirty) saveAbout(); }
   });
 
   // ------------------------------------------------------------ boot
@@ -577,6 +1281,8 @@
 
   // Show whatever the address describes (page load, Back/Forward, or a link pasted into the tab).
   function openFromHash() {
+    const pk = pageFromHash();
+    if (pk) { if (!aboutOpen || pageKey !== pk) openAbout(false, pk); return; }
     const h = new URLSearchParams(location.hash.slice(1));
     const link = links.find((l) => l.id === h.get('a'));
     if (!link) return showHome();
@@ -594,6 +1300,7 @@
   const homeHtml = $('viewer').innerHTML;
   function showHome() {
     if (lbIndex >= 0) closeLightbox();
+    if (aboutOpen) { leaveAbout(); $('viewerBar').hidden = true; $('viewer').innerHTML = homeHtml; renderList(); updatePaneBar(); return; }
     if (!current) return;
     current = null;
     loadToken++; // ignore a folder still loading
@@ -741,13 +1448,15 @@
     if (lbIndex >= 0) updateDownloadHint(mediaItems[lbIndex].path);
   }
   // Ask the server whether this file would use a credit; if none left, offer to buy.
+  // Always asked (not only when the page thinks downloads cost something): charging may have been
+  // switched on, or downloads added, since this page loaded.
   async function guardDownload(p) {
-    if (credits.mode !== 'credits') return true;
+    let c;
     try {
-      const r = await fetch(checkUrl(p));
-      const c = await r.json();
-      if (c.allowed) return true;
+      c = await (await fetch(checkUrl(p))).json();
     } catch { return true; } // let the server decide
+    if (c.mode && c.mode !== credits.mode) await refreshCredits();
+    if (c.allowed !== false) return true;
     openBuy('You have no downloads left. Buy a pack to download this file.');
     return false;
   }
@@ -761,7 +1470,6 @@
     } catch { b.title = 'Download'; }
   }
   $('lbDownload').addEventListener('click', async (e) => {
-    if (credits.mode !== 'credits') return; // free: just let the link download
     e.preventDefault();
     const href = $('lbDownload').href;
     if (await guardDownload(mediaItems[lbIndex].path)) {
@@ -829,7 +1537,40 @@
   function setVisitor(email) {
     $('visitorEmail').textContent = email || '';
     $('visitorBox').hidden = !email;
+    $('helpOpen').hidden = !email;
   }
+
+  // ------------------------------------------------------------ help form (emails the site owner)
+  function openHelp() {
+    $('helpFrom').textContent = $('visitorEmail').textContent;
+    $('helpError').textContent = '';
+    $('helpModal').hidden = false;
+    $('helpSubject').focus();
+  }
+  const closeHelp = () => { $('helpModal').hidden = true; };
+  $('helpOpen').addEventListener('click', openHelp);
+  $('helpClose').addEventListener('click', closeHelp);
+  $('helpModal').addEventListener('click', (e) => { if (e.target === $('helpModal')) closeHelp(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('helpModal').hidden) closeHelp(); });
+  $('helpForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('helpSend');
+    $('helpError').textContent = '';
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      const r = await fetch('/api/help', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subject: $('helpSubject').value, message: $('helpMessage').value }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Your message could not be sent. Please try again.');
+      $('helpForm').reset();
+      closeHelp();
+      notice("Thanks! Your message was sent. We'll reply by email.");
+    } catch (err) {
+      $('helpError').textContent = err.message;
+    } finally {
+      btn.disabled = false; btn.textContent = 'Send';
+    }
+  });
   $('visitorLogout').addEventListener('click', async () => {
     await fetch('/api/visitor/logout', { method: 'POST' });
     location.hash = '';
@@ -842,6 +1583,7 @@
     try { me = await fetch('/api/visitor/me').then((r) => r.json()); } catch { /* treat as not verified */ }
     if (me.blocked) { setVisitor(me.email); return showBlocked(me); }
     if (!me.verified) return showGate();
+    isAdmin = Boolean(me.admin);
     setVisitor(me.email);
     loadSite();
   })();

@@ -1,0 +1,334 @@
+// Visitor email verification, visitor cookie, and activity tracking.
+//
+//  POST /api/visitor/start   { email }        -> emails a 6-digit code
+//  POST /api/visitor/verify  { email, code }  -> sets the visitor cookie
+//  GET  /api/visitor/me                       -> { verified, email }
+//  POST /api/visitor/logout
+//  Admin: GET /api/admin/visitors, /api/admin/activity, /api/admin/activity.csv
+import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { sendMail, verify as smtpVerify } from './smtp.js';
+
+const VISITOR_COOKIE = 'ptp_visitor';
+const VISITOR_DAYS = 180;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const RESEND_AFTER_MS = 45 * 1000;
+const MAX_ATTEMPTS = 5;
+const SENDS_PER_IP_PER_HOUR = 10;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
+const BLOCKED_MSG = 'Access to the photos has been turned off for this email.';
+
+export const clientIp = (c) => c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '';
+export const secureFlag = (c) => (new URL(c.req.url).protocol === 'https:' ? '; Secure' : '');
+const normEmail = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+const body = (c) => c.req.json().catch(() => ({}));
+
+// ------------------------------------------------------------ email
+export const mailConfigured = (s) => Boolean(s.host && s.from && (!s.user || s.pass));
+const NOT_SET_UP = 'Email is not fully set up (server, send-from address and password are needed).';
+const smtpError = (e) => (/auth|535|534|credentials|username|password/i.test(e.message)
+  ? 'Login was rejected. For Gmail, use an App Password (not your normal password).'
+  : `Could not connect: ${e.message}`);
+
+export async function testMail(settings) {
+  const s = settings.getSmtp();
+  if (!mailConfigured(s)) return { ok: false, error: NOT_SET_UP };
+  try {
+    await smtpVerify(s);
+    return { ok: true, message: `Signed in to ${s.host} as ${s.user || s.from}.` };
+  } catch (e) {
+    console.warn(`SMTP login failed (${e.message}).`);
+    return { ok: false, error: smtpError(e) };
+  }
+}
+
+async function sendCode(settings, email, code) {
+  const s = settings.getSmtp();
+  if (!mailConfigured(s)) {
+    console.log(`[dev] Verification code for ${email}: ${code}`);
+    return;
+  }
+  await sendMail(s, {
+    fromName: s.fromName, from: s.from, to: email,
+    subject: `${code} is your Phil Tang Photos code`,
+    text: `Your verification code is ${code}\n\nEnter it on the Phil Tang Photos site to view the photos. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`,
+    html: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:420px;margin:auto;padding:24px;color:#222">
+        <div style="font-size:18px;letter-spacing:.15em;text-transform:uppercase">Phil Tang <span style="color:#b9873d">Photos</span></div>
+        <p>Your verification code is</p>
+        <div style="font-size:34px;font-weight:700;letter-spacing:.3em;margin:8px 0 16px">${code}</div>
+        <p style="color:#555">Enter it on the site to view the photos. It expires in 10 minutes.</p>
+        <p style="color:#999;font-size:12px">If you didn't ask for this, you can ignore this email.</p></div>`,
+  });
+}
+
+// ------------------------------------------------------------ rate limits (shared by all Worker instances)
+/** Attempts in `bucket` within the last `windowMs`. */
+export async function hitCount(db, bucket, windowMs) {
+  const r = await db.prepare('SELECT COUNT(*) AS n FROM hits WHERE bucket = ?1 AND t > ?2').bind(bucket, Date.now() - windowMs).first();
+  return r?.n || 0;
+}
+export const addHit = (db, bucket) => db.prepare('INSERT INTO hits (bucket, t) VALUES (?1, ?2)').bind(bucket, Date.now()).run();
+export const clearHits = (db, bucket) => db.prepare('DELETE FROM hits WHERE bucket = ?1').bind(bucket).run();
+
+/** Housekeeping, run now and then: old rate-limit rows and expired codes. */
+export async function sweep(db) {
+  await db.batch([
+    db.prepare('DELETE FROM hits WHERE t < ?1').bind(Date.now() - 24 * 3600e3),
+    db.prepare('DELETE FROM codes WHERE exp < ?1').bind(Date.now() - 3600e3),
+  ]);
+}
+
+// ------------------------------------------------------------ cookie
+/** The organizations column (a JSON list) as an array. */
+const parseOrgs = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+
+export function visitorTokens(sign) {
+  const b64u = (s) => Buffer.from(s).toString('base64url');
+  return {
+    make(email) {
+      const b = `${b64u(email)}.${Date.now() + VISITOR_DAYS * 864e5}`;
+      return `${b}.${sign('visitor:' + b)}`;
+    },
+    read(token) {
+      const [e, exp, sig] = String(token || '').split('.');
+      if (!e || !exp || !sig) return '';
+      const a = Buffer.from(sig), b = Buffer.from(sign(`visitor:${e}.${exp}`));
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || Number(exp) < Date.now()) return '';
+      return Buffer.from(e, 'base64url').toString();
+    },
+  };
+}
+
+export default function setupVisitors(app, { sign, readCookie, requireAdmin, onFirstSignIn }) {
+  const tokens = visitorTokens(sign);
+  const hashCode = (email, code) => sign(`code:${email}:${code}`);
+  const blockedReply = (c) => ({ error: BLOCKED_MSG, blocked: true, contact: c.get('settings').getSmtp().from || '' });
+
+  // Identify every request (admin or verified visitor).
+  // A blocked visitor keeps their cookie but is treated as having no access (and is not tracked).
+  app.use('/api/*', async (c, next) => {
+    let visitor = tokens.read(readCookie(c, VISITOR_COOKIE));
+    if (visitor && !c.get('isAdmin')) {
+      const row = await c.env.DB.prepare('SELECT blocked FROM visitors WHERE email = ?1').bind(visitor).first();
+      if (row?.blocked) { c.set('blockedEmail', visitor); visitor = ''; }
+    }
+    c.set('visitor', visitor);
+    await next();
+  });
+
+  async function requireVisitor(c, next) {
+    if (c.get('isAdmin') || c.get('visitor')) return next();
+    if (c.get('blockedEmail')) return c.json(blockedReply(c), 403);
+    return c.json({ error: 'Email verification required.', needsVerification: true }, 401);
+  }
+
+  /** Record one visitor action. Admin sessions are not tracked. Runs after the response is sent.
+   *  forEmail: record it against this visitor even though the admin did it (e.g. the admin changing their downloads). */
+  function track(c, type, link, filePath = '', forEmail = '') {
+    if (!forEmail && (c.get('isAdmin') || !c.get('visitor'))) return;
+    const email = forEmail || c.get('visitor');
+    const t = new Date().toISOString();
+    const db = c.env.DB;
+    c.executionCtx.waitUntil(db.batch([
+      db.prepare('INSERT INTO activity (t, email, type, link_id, album, path, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+        .bind(t, email, type, link?.id || '', link?.alias || '', filePath || '', clientIp(c)),
+      db.prepare(`INSERT INTO visitors (email, first_seen, last_seen) VALUES (?1, ?2, ?2)
+                  ON CONFLICT(email) DO UPDATE SET last_seen = excluded.last_seen`).bind(email, t),
+    ]).catch((e) => console.error('activity write failed', e)));
+  }
+
+  const isBlocked = async (db, email) => Boolean((await db.prepare('SELECT blocked FROM visitors WHERE email = ?1').bind(email).first())?.blocked);
+
+  // ------------------------------------------------------------ verification flow
+  app.get('/api/visitor/me', (c) => {
+    const blocked = c.get('blockedEmail');
+    return c.json({ verified: Boolean(c.get('isAdmin') || c.get('visitor')), email: c.get('visitor') || blocked || '', admin: c.get('isAdmin'),
+      ...(blocked ? { ...blockedReply(c), message: BLOCKED_MSG } : {}) });
+  });
+
+  app.post('/api/visitor/start', async (c) => {
+    const db = c.env.DB;
+    const email = normEmail((await body(c)).email);
+    if (!EMAIL_RE.test(email) || email.length > 254) return c.json({ error: 'Please enter a valid email address.' }, 400);
+    if (await isBlocked(db, email)) return c.json(blockedReply(c), 403);
+
+    const prev = await db.prepare('SELECT sent_at FROM codes WHERE email = ?1').bind(email).first();
+    if (prev && Date.now() - prev.sent_at < RESEND_AFTER_MS) {
+      const wait = Math.ceil((RESEND_AFTER_MS - (Date.now() - prev.sent_at)) / 1000);
+      return c.json({ error: `Please wait ${wait}s before asking for another code.`, retryAfter: wait }, 429);
+    }
+    const bucket = `code:${clientIp(c)}`;
+    if (await hitCount(db, bucket, 3600e3) >= SENDS_PER_IP_PER_HOUR) return c.json({ error: 'Too many codes requested. Please try again later.' }, 429);
+
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    try {
+      await sendCode(c.get('settings'), email, code);
+    } catch (e) {
+      console.error('Sending verification email failed:', e.message);
+      return c.json({ error: "We couldn't send an email to that address. Please check it and try again." }, 502);
+    }
+    const now = Date.now();
+    await db.batch([
+      db.prepare(`INSERT INTO codes (email, hash, exp, attempts, sent_at) VALUES (?1, ?2, ?3, 0, ?4)
+                  ON CONFLICT(email) DO UPDATE SET hash = excluded.hash, exp = excluded.exp, attempts = 0, sent_at = excluded.sent_at`)
+        .bind(email, hashCode(email, code), now + CODE_TTL_MS, now),
+      db.prepare('INSERT INTO hits (bucket, t) VALUES (?1, ?2)').bind(bucket, now),
+    ]);
+    if (Math.random() < 0.05) c.executionCtx.waitUntil(sweep(db));
+    return c.json({ ok: true, resendAfter: RESEND_AFTER_MS / 1000 });
+  });
+
+  app.post('/api/visitor/verify', async (c) => {
+    const db = c.env.DB;
+    const b = await body(c);
+    const email = normEmail(b.email);
+    const code = typeof b.code === 'string' ? b.code.replace(/\D/g, '') : '';
+    const p = await db.prepare('SELECT hash, exp, attempts FROM codes WHERE email = ?1').bind(email).first();
+    if (!p || p.exp < Date.now()) return c.json({ error: 'That code has expired. Please request a new one.', expired: true }, 400);
+    const forget = () => db.prepare('DELETE FROM codes WHERE email = ?1').bind(email).run();
+    if (p.attempts >= MAX_ATTEMPTS) { await forget(); return c.json({ error: 'Too many wrong tries. Please request a new code.', expired: true }, 429); }
+    const x = Buffer.from(hashCode(email, code)), y = Buffer.from(p.hash);
+    if (code.length !== 6 || x.length !== y.length || !crypto.timingSafeEqual(x, y)) {
+      await db.prepare('UPDATE codes SET attempts = attempts + 1 WHERE email = ?1').bind(email).run();
+      const left = MAX_ATTEMPTS - p.attempts - 1;
+      return c.json({ error: left > 0 ? `That code isn't right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Please request a new code.', expired: left <= 0 }, 400);
+    }
+    await forget();
+    if (await isBlocked(db, email)) return c.json(blockedReply(c), 403); // blocked after the code went out
+    const now = new Date().toISOString();
+    const v = await db.prepare(`INSERT INTO visitors (email, first_seen, last_seen, last_verified, verified_count) VALUES (?1, ?2, ?2, ?2, 1)
+                      ON CONFLICT(email) DO UPDATE SET last_seen = ?2, last_verified = ?2, verified_count = verified_count + 1
+                      RETURNING verified_count`).bind(email, now).first();
+    if (v?.verified_count === 1 && onFirstSignIn) await onFirstSignIn(c, email); // welcome downloads / admin-set allowance
+    c.set('visitor', email);
+    track(c, 'verified', null);
+    c.header('Set-Cookie', `${VISITOR_COOKIE}=${tokens.make(email)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${VISITOR_DAYS * 86400}${secureFlag(c)}`);
+    return c.json({ ok: true, email });
+  });
+
+  app.post('/api/visitor/logout', (c) => {
+    c.header('Set-Cookie', `${VISITOR_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------ help messages
+  // A verified visitor writes to the site owner. The email goes to "Your inbox" in Settings › Email (or the
+  // Send from address). It comes from the Send from address with Reply-To set to the visitor: pressing Reply
+  // answers the visitor.
+  const HELP_PER_HOUR = 5;
+  const escHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  // The gallery reports a visitor's filter choices (a short summary), so they show in Activity.
+  app.post('/api/visitor/filters', requireVisitor, async (c) => {
+    const b = await body(c);
+    const summary = typeof b.filters === 'string' ? b.filters.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : '';
+    track(c, 'filter', null, summary || 'No filters');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/help', requireVisitor, async (c) => {
+    const email = c.get('visitor');
+    if (!email) return c.json({ error: 'Sign in with your email (not as admin) to send a message.' }, 400);
+    const b = await body(c);
+    const subject = typeof b.subject === 'string' ? b.subject.replace(/[\r\n]+/g, ' ').trim().slice(0, 150) : '';
+    const message = typeof b.message === 'string' ? b.message.trim().slice(0, 5000) : '';
+    if (!subject || !message) return c.json({ error: 'Please fill in a subject and a message.' }, 400);
+    const db = c.env.DB;
+    const bucket = `help:${email}`;
+    if (await hitCount(db, bucket, 3600e3) >= HELP_PER_HOUR) return c.json({ error: 'You have sent several messages already. Please try again later.' }, 429);
+    const s = c.get('settings').getSmtp();
+    if (!mailConfigured(s)) return c.json({ error: "Messages can't be sent right now. Please try again later." }, 503);
+    try {
+      await sendMail(s, {
+        fromName: `${email} via Phil Tang Photos`, from: s.from, to: s.inbox, replyTo: email,
+        subject: `[Help] ${subject}`,
+        text: `From: ${email}\n\n${message}\n\n--\nSent with the help form on Phil Tang Photos. Reply to this email to answer ${email}.`,
+        html: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px;color:#222">
+          <p style="color:#555">From <a href="mailto:${escHtml(email)}">${escHtml(email)}</a></p>
+          <p style="white-space:pre-wrap">${escHtml(message)}</p>
+          <p style="color:#999;font-size:12px">Sent with the help form on Phil Tang Photos. Reply to this email to answer ${escHtml(email)}.</p></div>`,
+      });
+    } catch (e) {
+      console.error('Sending help message failed:', e.message);
+      return c.json({ error: 'Your message could not be sent. Please try again later.' }, 502);
+    }
+    await addHit(db, bucket);
+    track(c, 'help_message', null, subject);
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------ admin reports
+  app.get('/api/admin/visitors', requireAdmin, async (c) => {
+    const db = c.env.DB;
+    const [vis, counts, albums] = await db.batch([
+      db.prepare('SELECT * FROM visitors'),
+      db.prepare('SELECT email, type, COUNT(*) AS n FROM activity GROUP BY email, type'),
+      db.prepare("SELECT email, COUNT(DISTINCT album) AS n FROM activity WHERE type = 'open_album' AND link_id != '' GROUP BY email"),
+    ]);
+    const n = {};
+    for (const r of counts.results) (n[r.email] ||= {})[r.type] = r.n;
+    const al = Object.fromEntries(albums.results.map((r) => [r.email, r.n]));
+    const rows = vis.results.map((v) => ({
+      email: v.email, firstSeen: v.first_seen, lastSeen: v.last_seen, verifiedCount: v.verified_count || 0,
+      albums: al[v.email] || 0,
+      photos: n[v.email]?.view_photo || 0, videos: n[v.email]?.play_video || 0,
+      downloads: n[v.email]?.download || 0, files: n[v.email]?.open_file || 0,
+      blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', organizations: parseOrgs(v.organizations),
+    })).sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
+    return c.json(rows);
+  });
+
+  // Block or unblock a visitor. Takes effect on their next request; they can't get a new code for that email either.
+  app.put('/api/admin/visitors/:email/block', requireAdmin, async (c) => {
+    const email = normEmail(c.req.param('email'));
+    const on = Boolean((await body(c)).blocked);
+    const r = await c.env.DB.prepare('UPDATE visitors SET blocked = ?2, blocked_at = ?3 WHERE email = ?1')
+      .bind(email, on ? 1 : 0, on ? new Date().toISOString() : null).run();
+    if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
+    return c.json({ ok: true, email, blocked: on });
+  });
+
+  // Organizations (schools, teams, clubs…): a list set by the admin, kept as JSON. An empty list clears it.
+  app.put('/api/admin/visitors/:email/organizations', requireAdmin, async (c) => {
+    const email = normEmail(c.req.param('email'));
+    const b = await body(c);
+    if (!Array.isArray(b.organizations)) return c.json({ error: 'Send a list of organizations.' }, 400);
+    const seen = new Set(), list = [];
+    for (const o of b.organizations) {
+      const v = typeof o === 'string' ? o.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); list.push(v); }
+    }
+    if (list.length > 30) return c.json({ error: 'At most 30 organizations per visitor.' }, 400);
+    const r = await c.env.DB.prepare('UPDATE visitors SET organizations = ?2 WHERE email = ?1').bind(email, list.length ? JSON.stringify(list) : null).run();
+    if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
+    return c.json({ ok: true, email, organizations: list });
+  });
+
+  const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip });
+
+  app.get('/api/admin/activity', requireAdmin, async (c) => {
+    const db = c.env.DB;
+    const email = normEmail(c.req.query('email'));
+    const limit = Math.min(Number(c.req.query('limit')) || 500, 5000);
+    const where = email ? 'WHERE email = ?1' : '';
+    const bind = (s) => (email ? s.bind(email) : s);
+    const [total, rows] = await db.batch([
+      bind(db.prepare(`SELECT COUNT(*) AS n FROM activity ${where}`)),
+      bind(db.prepare(`SELECT * FROM activity ${where} ORDER BY id DESC LIMIT ${limit}`)),
+    ]);
+    c.header('X-Total-Count', String(total.results[0]?.n || 0)); // so the page can say "latest 100 of N"
+    return c.json(rows.results.map(eventRow));
+  });
+
+  // Full activity as a spreadsheet; ?email=… limits it to one visitor.
+  app.get('/api/admin/activity.csv', requireAdmin, async (c) => {
+    const email = normEmail(c.req.query('email'));
+    const stmt = c.env.DB.prepare(`SELECT * FROM activity ${email ? 'WHERE email = ?1' : ''} ORDER BY id`);
+    const { results } = await (email ? stmt.bind(email) : stmt).all();
+    const name = email ? `photo-activity-${email.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv` : 'photo-activity.csv';
+    const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = ['time,email,action,album,path,ip', ...results.map((e) => [e.t, e.email, e.type, e.album, e.path, e.ip].map(cell).join(','))].join('\r\n');
+    return new Response('﻿' + csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
+  });
+
+  return { requireVisitor, track };
+}

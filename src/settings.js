@@ -1,0 +1,184 @@
+// Settings changed from the admin page, stored in the D1 `docs` table under 'settings'.
+// Anything set here overrides the matching Worker variable / secret.
+//  * Admin password: stored only as a salted scrypt hash.
+//  * SMTP password and Stripe keys: stored encrypted (AES-256-GCM, key derived from SESSION_SECRET).
+import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
+
+export async function loadSettings(env) {
+  const row = await env.DB.prepare("SELECT value FROM docs WHERE name = 'settings'").first();
+  let data = {};
+  try { data = JSON.parse(row?.value || '{}') || {}; } catch { data = {}; }
+  return createSettings(env, data);
+}
+
+export function createSettings(env, data) {
+  const key = crypto.createHash('sha256').update('ptp-settings:' + (env.SESSION_SECRET || '')).digest();
+  const save = () => env.DB.prepare(
+    "INSERT INTO docs (name, value) VALUES ('settings', ?1) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+  ).bind(JSON.stringify(data)).run();
+
+  // ---------------------------------------------------------------- secrets
+  function encrypt(plain) {
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const body = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64');
+  }
+  function decrypt(b64) {
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      const d = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
+      d.setAuthTag(buf.subarray(12, 28));
+      return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString('utf8');
+    } catch {
+      return ''; // e.g. SESSION_SECRET changed
+    }
+  }
+
+  // ---------------------------------------------------------------- admin password
+  const hashPassword = (pw) => {
+    const salt = crypto.randomBytes(16);
+    return `${salt.toString('hex')}:${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
+  };
+  function verifyPassword(pw, envPassword) {
+    if (data.adminPasswordHash) {
+      const [salt, hash] = data.adminPasswordHash.split(':');
+      const actual = crypto.scryptSync(String(pw), Buffer.from(salt, 'hex'), 32);
+      const expected = Buffer.from(hash, 'hex');
+      return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+    }
+    if (!envPassword) return false;
+    const a = crypto.createHash('sha256').update(String(pw)).digest();
+    const b = crypto.createHash('sha256').update(envPassword).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+  async function setAdminPassword(pw) {
+    data.adminPasswordHash = hashPassword(pw);
+    data.sessionVersion = (data.sessionVersion || 0) + 1; // signs out every other admin session
+    data.adminPasswordChangedAt = new Date().toISOString();
+    await save();
+  }
+  const sessionVersion = () => data.sessionVersion || 0;
+
+  // ---------------------------------------------------------------- email (SMTP)
+  const envSmtp = () => ({
+    host: env.SMTP_HOST || '',
+    port: Number(env.SMTP_PORT) || 465,
+    secure: (env.SMTP_SECURE || 'true') !== 'false',
+    user: env.SMTP_USER || '',
+    pass: env.SMTP_PASS || '',
+    from: env.MAIL_FROM || env.SMTP_USER || '',
+    fromName: env.MAIL_FROM_NAME || 'Phil Tang Photos',
+  });
+  /** Effective SMTP settings (saved settings over Worker secrets), including the password. Server-side only. */
+  function getSmtp() {
+    const s = { ...envSmtp(), ...(data.smtp || {}) };
+    if (data.smtp?.passEncrypted) s.pass = decrypt(data.smtp.passEncrypted);
+    delete s.passEncrypted;
+    s.inbox ||= s.from; // where backups and Help messages go (blank = the Send from address)
+    return s;
+  }
+  /** Same, safe to send to the admin page: no password. */
+  function getSmtpPublic() {
+    const { pass, ...rest } = getSmtp();
+    return { ...rest, hasPassword: Boolean(pass), savedInSettings: Boolean(data.smtp) };
+  }
+  async function setSmtp(input) {
+    const cur = data.smtp || {};
+    const next = {
+      host: String(input.host || '').trim(),
+      port: Number(input.port) || 465,
+      secure: Boolean(input.secure),
+      user: String(input.user || '').trim(),
+      from: String(input.from || '').trim(),
+      inbox: String(input.inbox || '').trim(),
+      fromName: String(input.fromName || '').trim() || 'Phil Tang Photos',
+    };
+    if (typeof input.pass === 'string' && input.pass !== '') next.passEncrypted = encrypt(input.pass.replace(/\s+/g, ''));
+    else if (input.clearPass) next.passEncrypted = undefined;
+    else next.passEncrypted = cur.passEncrypted || (envSmtp().pass ? encrypt(envSmtp().pass) : undefined);
+    if (!next.passEncrypted) delete next.passEncrypted;
+    data.smtp = next;
+    await save();
+  }
+
+  // ---------------------------------------------------------------- paid downloads
+  // Stripe keys: saved here (encrypted) or STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET secrets.
+  const DEFAULT_PACKS = [{ id: 'p10', credits: 10, priceCents: 1000 }, { id: 'p30', credits: 30, priceCents: 2500 }];
+  const normDomain = (d) => String(d || '').trim().toLowerCase().replace(/^.*@/, '').replace(/^\.+|\.+$/g, '');
+  const validDomain = (d) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d);
+  /** Email domain rules: [{ domain, unlimited, downloads }]. Old saves kept a plain list of free domains (= unlimited). */
+  function domainRulesOf(p) {
+    if (Array.isArray(p.domainRules)) return p.domainRules;
+    return (Array.isArray(p.freeDomains) ? p.freeDomains : []).map((domain) => ({ domain, unlimited: true, downloads: 0 }));
+  }
+  function cleanDomainRules(list) {
+    const seen = new Set(), out = [];
+    for (const r of Array.isArray(list) ? list : []) {
+      const domain = normDomain(typeof r === 'string' ? r : r?.domain);
+      if (!validDomain(domain) || seen.has(domain)) continue;
+      seen.add(domain);
+      const unlimited = typeof r === 'string' ? true : Boolean(r.unlimited);
+      out.push({ domain, unlimited, downloads: unlimited ? 0 : Math.max(0, Math.min(10000, Math.round(Number(r.downloads)) || 0)) });
+    }
+    return out.slice(0, 500);
+  }
+  function getPayments() {
+    const p = data.payments || {};
+    return {
+      charging: Boolean(p.charging),
+      currency: p.currency || 'cad',
+      packs: Array.isArray(p.packs) ? p.packs : DEFAULT_PACKS,
+      domainRules: domainRulesOf(p),
+      // Downloads every new visitor gets when they first sign in (unless a domain rule or an allowance says otherwise).
+      welcomeDownloads: Number.isInteger(p.welcomeDownloads) ? p.welcomeDownloads : 5,
+      stripeSecret: p.stripeSecretEnc ? decrypt(p.stripeSecretEnc) : (env.STRIPE_SECRET_KEY || ''),
+      webhookSecret: p.webhookSecretEnc ? decrypt(p.webhookSecretEnc) : (env.STRIPE_WEBHOOK_SECRET || ''),
+    };
+  }
+  /** Safe for the admin page: no secrets, just whether they are set and test/live. */
+  function getPaymentsPublic() {
+    const { stripeSecret, webhookSecret, ...rest } = getPayments();
+    const mode = /^(sk|rk)_live_/.test(stripeSecret) ? 'live' : /^(sk|rk)_test_/.test(stripeSecret) ? 'test' : '';
+    return { ...rest, hasStripeKey: Boolean(stripeSecret), stripeMode: mode, hasWebhookSecret: Boolean(webhookSecret) };
+  }
+  async function setPayments(input) {
+    const cur = data.payments || {};
+    const next = {
+      ...cur,
+      charging: Boolean(input.charging),
+      currency: /^[a-z]{3}$/i.test(input.currency || '') ? input.currency.toLowerCase() : 'cad',
+      packs: (Array.isArray(input.packs) ? input.packs : [])
+        .map((p, i) => ({ id: `p${i + 1}`, credits: Math.round(Number(p.credits)), priceCents: Math.round(Number(p.price) * 100) }))
+        .filter((p) => p.credits > 0 && p.credits <= 10000 && p.priceCents >= 50 && p.priceCents <= 1000000)
+        .slice(0, 5),
+      welcomeDownloads: input.welcomeDownloads === undefined ? cur.welcomeDownloads
+        : Math.max(0, Math.min(1000, Math.round(Number(input.welcomeDownloads)) || 0)),
+      domainRules: input.domainRules === undefined ? domainRulesOf(cur) : cleanDomainRules(input.domainRules),
+    };
+    delete next.freeDomains;
+    if (typeof input.stripeSecret === 'string' && input.stripeSecret.trim()) next.stripeSecretEnc = encrypt(input.stripeSecret.trim());
+    if (input.clearStripeSecret) delete next.stripeSecretEnc;
+    if (typeof input.webhookSecret === 'string' && input.webhookSecret.trim()) next.webhookSecretEnc = encrypt(input.webhookSecret.trim());
+    if (input.clearWebhookSecret) delete next.webhookSecretEnc;
+    data.payments = next;
+    await save();
+  }
+
+  // ---------------------------------------------------------------- Dropbox app for the photos
+  // Connected from the admin page; overrides the DROPBOX_APP_KEY / _SECRET / _REFRESH_TOKEN secrets.
+  function getDropboxPhotos() {
+    const d = data.dropboxPhotos;
+    if (!d?.refreshEnc) return null;
+    return { appKey: d.appKey, appSecret: decrypt(d.appSecretEnc), refreshToken: decrypt(d.refreshEnc), connectedAt: d.connectedAt };
+  }
+  async function setDropboxPhotos(v) {
+    if (v) data.dropboxPhotos = { appKey: v.appKey, appSecretEnc: encrypt(v.appSecret), refreshEnc: encrypt(v.refreshToken), connectedAt: new Date().toISOString() };
+    else delete data.dropboxPhotos;
+    await save();
+  }
+
+  return { getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
+    getPayments, getPaymentsPublic, setPayments, normDomain };
+}

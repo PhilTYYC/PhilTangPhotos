@@ -4,14 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phil Tang Photos</title>
-  <link rel="stylesheet" href="/styles.css">
+  <script>
+  // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
+  // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
+  window.ptpRetry = function (el) {
+    var n = Number(el.getAttribute('data-try') || 0);
+    if (n >= 5 || !el.parentNode) return;
+    var attr = el.tagName === 'LINK' ? 'href' : 'src';
+    var url = el.getAttribute(attr).replace(/[?&]try=\d+/, '');
+    setTimeout(function () {
+      var c = document.createElement(el.tagName);
+      for (var i = 0; i < el.attributes.length; i++) c.setAttribute(el.attributes[i].name, el.attributes[i].value);
+      c.setAttribute('data-try', String(n + 1));
+      c.setAttribute(attr, url + (url.indexOf('?') < 0 ? '?' : '&') + 'try=' + (n + 1));
+      if (c.tagName === 'SCRIPT') c.async = false;
+      el.parentNode.replaceChild(c, el);
+    }, 250 * (n + 1) * (0.75 + Math.random() / 2));
+  };
+  // The same safety net for everything else, opening other pages included (public/sw.js).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=6ea16d7d62" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
     <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
     <nav>
-      <button id="creditsChip" class="credits-chip" type="button" hidden></button>
-      <span id="visitorBox" class="visitor" hidden><span id="visitorEmail"></span> · <button class="link-btn" id="visitorLogout" type="button">Not you?</button></span>
+      <span id="visitorBox" class="visitor" hidden>
+        <span class="visitor-line"><span id="visitorEmail"></span> · <button class="link-btn" id="visitorLogout" type="button">Not you?</button></span>
+        <button id="creditsChip" class="credits-chip" type="button" hidden></button>
+      </span>
+      <button id="helpOpen" class="settings-link help-link" type="button" aria-label="Help" title="Help" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4.1"/><path d="M12 17.6h.01"/></svg></button>
       <a href="/admin" class="settings-link" aria-label="Admin settings" title="Admin settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
     </nav>
   </header>
@@ -81,6 +104,7 @@
       <div class="viewer-bar" id="viewerBar" hidden>
         <h2 id="viewerTitle"></h2>
         <div class="spacer"></div>
+        <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
       </div>
       <nav class="crumbs" id="crumbs" hidden></nav>
       <div class="viewer-body" id="viewer">
@@ -119,12 +143,13 @@
       </div>
       <div id="gateCodeStep" hidden>
         <h2>Check your email</h2>
-        <p>We sent a code to <strong id="gateSentTo"></strong>. It expires in 10 minutes. Check your spam folder if it isn't there.</p>
+        <p>We sent a code to <strong id="gateSentTo"></strong>. It expires in 10 minutes.</p>
         <form id="gateCodeForm">
           <label for="gateCode">6-digit code</label>
           <input type="text" id="gateCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="••••••">
           <button class="btn primary" type="submit" id="gateVerify">View photos</button>
         </form>
+        <p class="gate-junk">Didn't get it? It can take a minute. Check your <b>Junk</b> or <b>Spam</b> folder, then try sending it again.</p>
         <div class="gate-links">
           <button class="link-btn" type="button" id="gateResend">Resend code</button>
           <button class="link-btn" type="button" id="gateChange">Use a different email</button>
@@ -149,8 +174,25 @@
       <div class="error" id="buyError" role="alert"></div>
     </div>
   </div>
+  <!-- help: a visitor writes to the site owner -->
+  <div class="gate buy help" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
+    <div class="gate-card">
+      <button class="buy-close" id="helpClose" type="button" aria-label="Close" title="Close">×</button>
+      <div class="gate-brand">Phil Tang <span>Photos</span></div>
+      <h2 id="helpTitle">Need help?</h2>
+      <p>Send a message and we'll reply to <strong id="helpFrom"></strong>.</p>
+      <form id="helpForm">
+        <label for="helpSubject">Subject</label>
+        <input type="text" id="helpSubject" maxlength="150" required>
+        <label for="helpMessage">Message</label>
+        <textarea id="helpMessage" rows="7" maxlength="5000" required></textarea>
+        <button class="btn primary" type="submit" id="helpSend">Send</button>
+      </form>
+      <div class="error" id="helpError" role="alert"></div>
+    </div>
+  </div>
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=a03e662444" onerror="ptpRetry(this)"></script>
 </body>
 </html>

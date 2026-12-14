@@ -1,3 +1,7 @@
 node_modules/
 .env
 data/
+.wrangler/
+.dev.vars
+d1-import.sql
+rm-share-*.json

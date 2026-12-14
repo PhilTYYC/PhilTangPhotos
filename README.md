@@ -27,14 +27,32 @@ Email goes out through Gmail SMTP, the same account as the Photo Booth app. Set 
 to a Gmail **App Password** (Google Account → Security → 2-Step Verification → App passwords).
 While `SMTP_PASS` is empty, codes are printed to the server console instead.
 
-## Run
+## Run it on your PC
 
 ```powershell
 npm install
-npm start
+npm run dev
 ```
 
-Settings live in `.env` (copy `.env.example`). Links are stored in `data/links.json`.
+This runs the Cloudflare Worker locally at http://localhost:8787 with its own test copy of the database
+(in `.wrangler/`). Settings come from `.dev.vars` if it exists, otherwise `.env`. First time only, set up the
+local database: `npm run db:migrate:local`, then `npx wrangler d1 execute phil-tang-photos --local --file d1-import.sql`
+(after `npm run export-data`). The watermark isn't drawn locally; Cloudflare's image service only does that once deployed.
+
+The old Node server (`server.js`, data in `data/`) still runs with `npm run start:node`, but the site now lives on Cloudflare.
+
+## Cloudflare (philtangphotos.ca)
+
+The site is a Cloudflare Worker (`wrangler.jsonc`, code in `src/`):
+
+- **Pages and files** in `public/` are served as static assets. `/admin` serves `admin.html`.
+- **`/api/*`** runs `src/index.js`.
+- **Data** is in the D1 database `phil-tang-photos`: albums, settings, visitors, activity, download credits, pending codes. The tables are in `migrations/`.
+- **Email** goes out through Gmail SMTP over Cloudflare's TCP sockets (`src/smtp.js`). Port 25 is blocked on Cloudflare; use 465.
+- **Watermark** previews are drawn with the Cloudflare Images binding, using the MV Boli PNGs in `public/wm/`. The free plan includes 5,000 new previews a month; each is cached at the edge. If drawing fails, small grid thumbnails go out plain, but the large viewer image is refused rather than shown without the mark. To change the text, run `npm run watermarks` on Windows and bump `WM_VERSION` in `src/watermark.js`.
+- **Secrets** (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `DROPBOX_*`, `SMTP_*`, `MAIL_FROM*`) are Worker secrets: `npx wrangler secret put NAME`. `SESSION_SECRET` must stay the same as before, or saved passwords can't be decrypted and everyone is signed out.
+
+Deploy a change: `npm run deploy`. Watch logs: `npx wrangler tail`.
 
 ## Connecting Dropbox (so the site can render folders itself)
 
@@ -66,8 +84,8 @@ links that are in your list.
 ## Hosting notes
 
 - Put it behind HTTPS in production; the admin cookie is marked `Secure` when served over HTTPS.
-- Set `SESSION_SECRET` so admin sign‑ins survive restarts.
-- Change the default admin password in `.env`.
+- Keep `SESSION_SECRET` the same everywhere: it signs cookies and encrypts saved passwords.
+- Change the default admin password.
 
 ## Changing the admin password and email settings
 
@@ -85,11 +103,11 @@ Admin › Settings › **Paid downloads**. It's off until you tick **Charge for 
 - Downloading an original photo or file uses 1 credit. Downloading the same file again is free. Browsing and playing videos stay free.
 - **Never pay:** visitors with **Unlimited** ticked in the Visitors list, and anyone whose email ends in a domain on the **Free email domains** list (e.g. `cbe.ab.ca`, subdomains included).
 - **Add credits by hand** (e-Transfer, comps, fixes): the **+** beside a visitor's credits. A negative number takes credits away.
-- The ledger is `data/credits.jsonl`, one line per purchase, download or grant.
+- The ledger is the `credits` table in D1, one row per purchase, download or grant.
 
 **Stripe setup**
 1. Create a Stripe account. In Developers › API keys, copy the **secret key** (`sk_test_…` while testing) into Settings.
 2. Test with card `4242 4242 4242 4242`, any future date and any CVC.
 3. Once the site is public, go to Developers › Webhooks and add the address shown in Settings, with event `checkout.session.completed`. Copy its signing secret (`whsec_…`) into Settings. Without the webhook, purchases are still added when the visitor comes back to the site after paying. The webhook covers people who close the tab.
 4. To take real money, swap in the `sk_live_…` key and a live webhook secret.
-5. Optional: `PUBLIC_URL=https://your.domain` in `.env`, if Stripe should send people back to a different address than the one they used.
+5. Optional: a `PUBLIC_URL` Worker variable (e.g. `https://philtangphotos.ca`), if Stripe should send people back to a different address than the one they used.
