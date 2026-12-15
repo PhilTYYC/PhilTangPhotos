@@ -26,7 +26,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=2e024f3d0b" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=ad418b1c9c" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -119,9 +119,11 @@
     </section>
 
     <section class="card">
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+      <div class="visitor-head-bar">
         <h2 style="margin:0">Visitors <span id="visitorCount" style="color:var(--muted);font-weight:400"></span></h2>
         <span style="flex:1"></span>
+        <input type="text" id="visitorSearch" class="visitor-search" placeholder="Search email" aria-label="Search visitors by email" autocomplete="off" spellcheck="false">
+        <select id="visitorOrgFilter" class="visitor-org-filter" aria-label="Filter visitors by organization"><option value="">All organizations</option></select>
         <span class="hint" id="visitorUpdated" style="margin:0"></span>
         <details class="col-menu" id="visitorCols">
           <summary class="btn">Columns</summary>
@@ -141,7 +143,8 @@
           <th aria-sort="none" data-col="albums"><button type="button" class="sort-btn" data-sort="albums">Albums</button></th>
           <th aria-sort="none" data-col="photos"><button type="button" class="sort-btn" data-sort="photos">Photos viewed</button></th>
           <th aria-sort="none" data-col="videos"><button type="button" class="sort-btn" data-sort="videos">Videos</button></th>
-          <th aria-sort="none" data-col="downloads"><button type="button" class="sort-btn" data-sort="downloads">Downloads</button></th>
+          <th aria-sort="none" data-col="uniqueDownloads" title="Different files downloaded: each file counts once"><button type="button" class="sort-btn" data-sort="uniqueDownloads">Unique downloads</button></th>
+          <th aria-sort="none" data-col="downloads" title="Every download, including the same file again"><button type="button" class="sort-btn" data-sort="downloads">Total downloads</button></th>
           <th></th></tr></thead>
         <tbody id="visitorRows"></tbody>
       </table>
@@ -152,6 +155,21 @@
         <span class="hint" id="visitorPageInfo" style="margin:0"></span>
         <button class="btn row-icon" type="button" id="visitorPrev" title="Previous page" aria-label="Previous page">‹</button>
         <button class="btn row-icon" type="button" id="visitorNext" title="Next page" aria-label="Next page">›</button>
+      </div>
+    </section>
+
+    <section class="card" id="summaryCard">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
+        <h2 style="margin:0">Summary</h2>
+        <span style="flex:1"></span>
+        <span class="hint" id="summaryMsg" style="margin:0"></span>
+      </div>
+      <p class="hint" style="margin:0 0 10px">Visitor activity in Alberta time. The week starts on Monday. Unique downloads count each file once per visitor.</p>
+      <div class="summary-wrap">
+        <table id="summaryTable">
+          <thead><tr><th></th><th>Today</th><th>This week</th><th>This month</th><th>All time</th></tr></thead>
+          <tbody id="summaryRows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+        </table>
       </div>
     </section>
 
@@ -406,7 +424,7 @@
       }
       ($('email').value ? $('password') : $('email')).focus();
     }
-    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadAllowances(), loadActivity(), loadMailSettings(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
+    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
 
     async function loadLinks() {
       links = await api('GET', '/api/links');
@@ -1136,12 +1154,13 @@
       albums: { get: (v) => v.albums, kind: 'num' },
       photos: { get: (v) => v.photos, kind: 'num' },
       videos: { get: (v) => v.videos, kind: 'num' },
+      uniqueDownloads: { get: (v) => v.uniqueDownloads, kind: 'num' },
       downloads: { get: (v) => v.downloads, kind: 'num' },
     }, () => { visitorPage = 0; renderVisitors(); }, (a, b) => collator.compare(a.email, b.email));
 
     // ---- which Visitors columns show (remembered per browser; Email and the Activity button always show)
     const VISITOR_COLS = [['blocked', 'Block'], ['organizations', 'Organizations'], ['credits', 'Downloads left'], ['unlimited', 'Unlimited'], ['firstSeen', 'First seen'],
-      ['lastSeen', 'Last seen'], ['albums', 'Albums'], ['photos', 'Photos viewed'], ['videos', 'Videos'], ['downloads', 'Downloads']];
+      ['lastSeen', 'Last seen'], ['albums', 'Albums'], ['photos', 'Photos viewed'], ['videos', 'Videos'], ['uniqueDownloads', 'Unique downloads'], ['downloads', 'Total downloads']];
     const VISITOR_COLS_KEY = 'ptp_visitor_hidden_cols';
     let hiddenVisitorCols;
     try { hiddenVisitorCols = new Set(JSON.parse(localStorage.getItem(VISITOR_COLS_KEY)) ?? ['firstSeen']); }
@@ -1182,7 +1201,7 @@
       const b = $('refreshVisitors');
       b.disabled = true; b.textContent = 'Refreshing…';
       try {
-        await Promise.all([loadVisitors(), loadAllowances(), loadActivity()]);
+        await Promise.all([loadVisitors(), loadSummary(), loadAllowances(), loadActivity()]);
         $('visitorUpdated').className = 'hint';
         $('visitorUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
       } catch (err) {
@@ -1190,10 +1209,31 @@
         $('visitorUpdated').textContent = err.message;
       } finally { b.disabled = false; b.textContent = 'Refresh'; }
     });
+    // ---- search by email and filter by organization (blank org value = everyone, NONE = no organization)
+    const NO_ORG = '\u0000none';
+    function fillOrgFilter() {
+      const sel = $('visitorOrgFilter'), cur = sel.value;
+      const orgs = [...new Set(visitorList.flatMap((v) => v.organizations || []))].sort((a, b) => collator.compare(a, b));
+      const count = (o) => visitorList.filter((v) => (o === NO_ORG ? !(v.organizations || []).length : (v.organizations || []).includes(o))).length;
+      sel.innerHTML = `<option value="">All organizations</option><option value="${NO_ORG}">No organization (${count(NO_ORG)})</option>`
+        + orgs.map((o) => `<option value="${esc(o)}">${esc(o)} (${count(o)})</option>`).join('');
+      sel.value = cur === NO_ORG || orgs.includes(cur) ? cur : '';
+    }
+    function visitorMatches(v) {
+      const q = $('visitorSearch').value.trim().toLowerCase(), org = $('visitorOrgFilter').value;
+      if (q && !v.email.toLowerCase().includes(q)) return false;
+      if (org === NO_ORG) return !(v.organizations || []).length;
+      return !org || (v.organizations || []).includes(org);
+    }
+    $('visitorSearch').addEventListener('input', () => { visitorPage = 0; renderVisitors(); });
+    $('visitorOrgFilter').addEventListener('change', () => { visitorPage = 0; renderVisitors(); });
+
     function renderVisitors() {
-      const all = visitorSorter.sort(visitorList);
+      fillOrgFilter();
+      const all = visitorSorter.sort(visitorList).filter(visitorMatches);
+      const filtered = all.length !== visitorList.length;
       visitorSorter.draw();
-      $('visitorCount').textContent = `(${all.length})`;
+      $('visitorCount').textContent = filtered ? `(${all.length} of ${visitorList.length})` : `(${all.length})`;
       const pages = Math.max(1, Math.ceil(all.length / visitorPageSize));
       visitorPage = Math.min(Math.max(visitorPage, 0), pages - 1); // stays in range after a refresh or a smaller list
       const start = visitorPage * visitorPageSize;
@@ -1211,9 +1251,9 @@
           <td class="block-cell" data-col="unlimited"><input type="checkbox" data-unlimited="${esc(v.email)}" ${creditInfo.unlimited.includes(v.email) ? 'checked' : ''}
             aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay. Also listed under Download allowances."></td>
           <td data-col="firstSeen">${esc(when(v.firstSeen))}</td><td data-col="lastSeen">${esc(when(v.lastSeen))}</td>
-          <td data-col="albums">${v.albums}</td><td data-col="photos">${v.photos}</td><td data-col="videos">${v.videos}</td><td data-col="downloads">${v.downloads}</td>
+          <td data-col="albums">${v.albums}</td><td data-col="photos">${v.photos}</td><td data-col="videos">${v.videos}</td><td data-col="uniqueDownloads">${v.uniqueDownloads}</td><td data-col="downloads">${v.downloads}</td>
           <td class="actions"><button class="btn" type="button" data-activity="${esc(v.email)}">Activity</button></td></tr>`).join('')
-        : '<tr><td colspan="99" class="empty">No visitors yet.</td></tr>';
+        : `<tr><td colspan="99" class="empty">${filtered ? 'No visitors match.' : 'No visitors yet.'}</td></tr>`;
       $('visitorRows').querySelectorAll('[data-org-add]').forEach(wireOrgInput);
     }
 
@@ -1226,6 +1266,28 @@
     });
     $('visitorPrev').addEventListener('click', () => { visitorPage--; renderVisitors(); });
     $('visitorNext').addEventListener('click', () => { visitorPage++; renderVisitors(); });
+
+    // ---- Summary: totals and top lists for today, this week, this month and all time
+    const PERIODS = ['today', 'week', 'month', 'all'];
+    async function loadSummary() {
+      let d;
+      try { d = await api('GET', '/api/admin/summary'); $('summaryMsg').textContent = ''; }
+      catch (err) { $('summaryMsg').className = 'hint error'; $('summaryMsg').textContent = err.message; return; }
+      const num = (n) => Number(n || 0).toLocaleString();
+      const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+      const row = (label, cell, tip = '') => `<tr><th scope="row"${tip ? ` title="${esc(tip)}"` : ''}>${label}</th>${PERIODS.map((k) => `<td>${cell(d[k])}</td>`).join('')}</tr>`;
+      const list = (items, item) => items.length ? `<ol class="top-list">${items.map((x) => `<li>${item(x)}</li>`).join('')}</ol>` : '<span class="muted">None</span>';
+      const album = (a) => `<a href="/#a=${encodeURIComponent(a.linkId)}" target="_blank">${esc(a.album || 'Album')}</a>`;
+      $('summaryRows').innerHTML = [
+        row('Visitors', (p) => num(p.visitors), 'Different people with any activity'),
+        row('Albums opened', (p) => `${num(p.albumOpens)} <span class="muted">· ${plural(p.albums, 'album', 'albums')}</span>`, 'Times an album was opened · how many different albums'),
+        row('Files viewed', (p) => `${num(p.views)} <span class="muted">· ${plural(p.uniqueViews, 'file', 'files')}</span>`, 'Photos viewed, videos played and files opened · how many different files'),
+        row('Unique downloads', (p) => num(p.uniqueDownloads), 'Each file counts once per visitor'),
+        row('Total downloads', (p) => num(p.downloads), 'Every download, including the same file again'),
+        row('Top 5 albums opened', (p) => list(p.topAlbums, (a) => `${album(a)} <span class="muted">${num(a.n)} · ${plural(a.people, 'person', 'people')}</span>`)),
+        row('Top files downloaded', (p) => list(p.topDownloads, (f) => `${fileCell(f)} <span class="muted">${num(f.n)} · ${plural(f.people, 'person', 'people')}</span><div class="muted top-album">${esc(f.album || '')}</div>`)),
+      ].join('');
+    }
 
     // A file in an album opens that photo or video in the album preview (a new tab); other details stay plain text.
     function fileCell(e) {
@@ -1306,6 +1368,7 @@
         const r = await api('PUT', `/api/admin/visitors/${encodeURIComponent(email)}/organizations`, { organizations: list });
         v.organizations = r.organizations;
         redraw(true);
+        fillOrgFilter(); // keep the organization filter's list and counts current (the row stays put until the next redraw)
       } catch (err) { v.organizations = before; redraw(false); alert(err.message); }
     }
     function addOrg(input) {

@@ -20,6 +20,28 @@ const BLOCKED_MSG = 'Access to the photos has been turned off for this email.';
 
 export const clientIp = (c) => c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '';
 export const secureFlag = (c) => (new URL(c.req.url).protocol === 'https:' ? '; Secure' : '');
+const DOWNLOAD_TYPES = "('download', 'download_again')";
+const VIEW_TYPES = "('view_photo', 'play_video', 'open_file')";
+const TZ = 'America/Edmonton';
+
+/** Minutes Alberta is ahead of UTC at this instant (negative). */
+function zoneOffset(ms) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return (Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60000;
+}
+/** Start of today / this week (Monday) / this month in Alberta, as an ISO time. */
+export function periodStart(ms, kind) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  let day = +p.day;
+  if (kind === 'week') day -= ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday);
+  if (kind === 'month') day = 1;
+  const midnight = Date.UTC(+p.year, p.month - 1, day); // that date's midnight, read as UTC
+  let t = midnight - zoneOffset(midnight) * 60000;
+  t = midnight - zoneOffset(t) * 60000; // right across a daylight-saving change
+  return new Date(t).toISOString();
+}
 const normEmail = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 const body = (c) => c.req.json().catch(() => ({}));
 
@@ -259,19 +281,23 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   // ------------------------------------------------------------ admin reports
   app.get('/api/admin/visitors', requireAdmin, async (c) => {
     const db = c.env.DB;
-    const [vis, counts, albums] = await db.batch([
+    const [vis, counts, albums, uniq] = await db.batch([
       db.prepare('SELECT * FROM visitors'),
       db.prepare('SELECT email, type, COUNT(*) AS n FROM activity GROUP BY email, type'),
       db.prepare("SELECT email, COUNT(DISTINCT album) AS n FROM activity WHERE type = 'open_album' AND link_id != '' GROUP BY email"),
+      db.prepare(`SELECT email, COUNT(DISTINCT link_id || '|' || path) AS n FROM activity WHERE type IN ${DOWNLOAD_TYPES} GROUP BY email`),
     ]);
     const n = {};
     for (const r of counts.results) (n[r.email] ||= {})[r.type] = r.n;
     const al = Object.fromEntries(albums.results.map((r) => [r.email, r.n]));
+    const un = Object.fromEntries(uniq.results.map((r) => [r.email, r.n]));
     const rows = vis.results.map((v) => ({
       email: v.email, firstSeen: v.first_seen, lastSeen: v.last_seen, verifiedCount: v.verified_count || 0,
       albums: al[v.email] || 0,
       photos: n[v.email]?.view_photo || 0, videos: n[v.email]?.play_video || 0,
-      downloads: n[v.email]?.download || 0, files: n[v.email]?.open_file || 0,
+      // Every download counts in downloads; uniqueDownloads counts each file once (repeats are free).
+      downloads: (n[v.email]?.download || 0) + (n[v.email]?.download_again || 0), uniqueDownloads: un[v.email] || 0,
+      files: n[v.email]?.open_file || 0,
       blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', organizations: parseOrgs(v.organizations),
     })).sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
     return c.json(rows);
@@ -301,6 +327,39 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
     const r = await c.env.DB.prepare('UPDATE visitors SET organizations = ?2 WHERE email = ?1').bind(email, list.length ? JSON.stringify(list) : null).run();
     if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
     return c.json({ ok: true, email, organizations: list });
+  });
+
+  // Totals for today, this week (from Monday), this month and all time, in Alberta time.
+  app.get('/api/admin/summary', requireAdmin, async (c) => {
+    const db = c.env.DB, now = Date.now();
+    const periods = [['today', periodStart(now, 'day')], ['week', periodStart(now, 'week')], ['month', periodStart(now, 'month')], ['all', '']];
+    const stmts = periods.flatMap(([, since]) => [
+      db.prepare(`SELECT
+          SUM(type = 'open_album' AND link_id != '') AS albumOpens,
+          COUNT(DISTINCT CASE WHEN type = 'open_album' AND link_id != '' THEN link_id END) AS albums,
+          SUM(type IN ${VIEW_TYPES}) AS views,
+          COUNT(DISTINCT CASE WHEN type IN ${VIEW_TYPES} THEN link_id || '|' || path END) AS uniqueViews,
+          SUM(type IN ${DOWNLOAD_TYPES}) AS downloads,
+          COUNT(DISTINCT CASE WHEN type IN ${DOWNLOAD_TYPES} THEN email || '|' || link_id || '|' || path END) AS uniqueDownloads,
+          COUNT(DISTINCT email) AS visitors
+        FROM activity WHERE t >= ?1`).bind(since),
+      db.prepare(`SELECT link_id AS linkId, MAX(album) AS album, COUNT(*) AS n, COUNT(DISTINCT email) AS people FROM activity
+        WHERE type = 'open_album' AND link_id != '' AND t >= ?1 GROUP BY link_id ORDER BY n DESC, people DESC LIMIT 5`).bind(since),
+      db.prepare(`SELECT link_id AS linkId, MAX(album) AS album, path, COUNT(*) AS n, COUNT(DISTINCT email) AS people FROM activity
+        WHERE type IN ${DOWNLOAD_TYPES} AND t >= ?1 GROUP BY link_id, path ORDER BY n DESC, people DESC LIMIT 5`).bind(since),
+    ]);
+    const res = await db.batch(stmts);
+    const out = {};
+    periods.forEach(([key, since], i) => {
+      const s = res[i * 3].results[0] || {};
+      out[key] = {
+        since,
+        albumOpens: s.albumOpens || 0, albums: s.albums || 0, views: s.views || 0, uniqueViews: s.uniqueViews || 0,
+        downloads: s.downloads || 0, uniqueDownloads: s.uniqueDownloads || 0, visitors: s.visitors || 0,
+        topAlbums: res[i * 3 + 1].results, topDownloads: res[i * 3 + 2].results,
+      };
+    });
+    return c.json(out);
   });
 
   const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip });
