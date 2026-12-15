@@ -18,7 +18,7 @@
   ],
   // Watermarked previews kept for good (up to THUMB_CAP, least-viewed removed first). See src/previews.js.
   "r2_buckets": [{ "binding": "THUMBS", "bucket_name": "phil-tang-photos-previews" }],
-  "vars": { "THUMB_CAP": "40000" },
+  "vars": { "THUMB_CAP": "100000" },
   // Draws the watermark on previews.
   "images": { "binding": "IMAGES" },
   // Every hour: Dropbox backup (if connected). The run that is midnight in America/Edmonton also emails a backup.

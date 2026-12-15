@@ -1,12 +1,12 @@
 // Watermarked previews kept for good in R2 (binding THUMBS), so each one is made from Dropbox only once.
 //
-//  * At most THUMB_CAP previews are kept (default 40,000; a Worker variable can change it).
+//  * At most THUMB_CAP previews are kept (default 100,000; a Worker variable can change it).
 //  * Every time a preview is served (edge cache, R2 or freshly made) its view count goes up.
 //  * Over the cap, the least-viewed previews are removed first; among equals, the one unused longest goes first.
 //    Previews made in the last day are left alone, so a new one isn't removed before it has had a chance to be seen.
 //  * The D1 tables `thumbs` and `thumb_stats` track this (migrations/0002_stored_previews.sql).
 
-const DEFAULT_CAP = 40000;
+const DEFAULT_CAP = 100000;
 const EVICT_EXTRA = 100;          // when over the cap, make this much room at once, so removal runs now and then, not every time
 const GRACE_MS = 24 * 3600e3;     // new previews are safe for a day
 const objectKey = (key) => `previews/${key}.jpg`;
