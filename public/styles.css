@@ -180,6 +180,40 @@ details[open] > summary .caret { transform: rotate(90deg); }
   max-height: calc(100dvh - var(--bar) - var(--pad-b) - var(--below));
 }
 .lightbox .lb-stage video { width: 100%; } /* videos have no natural size until loaded; let max-* bound them */
+/* AVI player (public/avi.js): the canvas keeps the clip's shape inside the same bounds as a photo. */
+.lightbox .lb-stage .avi-player {
+  position: relative; border-radius: 4px; overflow: hidden; background: #000;
+  aspect-ratio: var(--ar, 4 / 3);
+  width: min(calc(100vw - 2 * var(--pad-x)), calc((100vh - var(--bar) - var(--pad-b) - var(--below)) * var(--ar-n, 1.3333)));
+  width: min(calc(100vw - 2 * var(--pad-x)), calc((100dvh - var(--bar) - var(--pad-b) - var(--below)) * var(--ar-n, 1.3333)));
+}
+.avi-player canvas { display: block; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
+.avi-player:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
+.avi-player .avi-controls {
+  position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 18px 10px 8px;
+  background: linear-gradient(transparent, rgba(0,0,0,.7)); color: #fff; font-size: 12px; transition: opacity .25s;
+}
+.avi-player.idle .avi-controls { opacity: 0; }
+.avi-player.idle { cursor: none; }
+.avi-controls button { background: none; border: 0; color: inherit; cursor: pointer; padding: 4px; display: grid; place-items: center; border-radius: 4px; }
+.avi-controls button:hover { background: rgba(255,255,255,.14); }
+.avi-controls button[hidden] { display: none; }
+.avi-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.avi-seek { flex: 1; min-width: 40px; height: 4px; appearance: none; -webkit-appearance: none; border-radius: 2px; cursor: pointer; padding: 0; border: 0;
+  background: linear-gradient(to right, var(--accent) var(--played, 0%), rgba(255,255,255,.45) var(--played, 0%), rgba(255,255,255,.45) var(--loaded, 0%), rgba(255,255,255,.18) var(--loaded, 0%)); }
+.avi-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.avi-seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+.avi-big { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 64px; height: 64px; border-radius: 50%;
+  border: 0; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.avi-big svg { width: 30px; height: 30px; }
+.avi-big[hidden] { display: none; }
+.avi-player.loading::after { content: ''; position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px;
+  border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: avi-spin .8s linear infinite; pointer-events: none; }
+.avi-player.loading .avi-big { display: none; }
+@keyframes avi-spin { to { transform: rotate(360deg); } }
+.avi-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #ccc; font-size: 15px; background: #111; }
+.avi-msg[hidden] { display: none; }
+.avi-player.failed .avi-controls, .avi-player.failed .avi-big { display: none; }
 .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,.08); border: 0; color: #fff;
   width: 44px; height: 64px; border-radius: 6px; cursor: pointer; font-size: 24px; }
 .lb-nav:hover { background: rgba(255,255,255,.16); }
@@ -201,6 +235,7 @@ details[open] > summary .caret { transform: rotate(90deg); }
   /* Picture on its own row, buttons on the row right under it; the pair is centred vertically. */
   .lightbox .lb-stage { flex-wrap: wrap; align-content: center; gap: 10px; }
   .lightbox .lb-stage img, .lightbox .lb-stage video { flex: 0 0 100%; width: 100%; } /* own row, so the buttons always go below */
+  .lightbox .lb-stage .avi-player { flex: 0 0 auto; }
   .lb-nav { position: static; transform: none; flex: 0 0 calc(50% - 5px); height: 48px; font-size: 26px; }
 }
 

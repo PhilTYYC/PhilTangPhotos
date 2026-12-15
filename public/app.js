@@ -679,19 +679,26 @@
   // ------------------------------------------------------------ discourage saving previews
   // Not foolproof (screenshots, developer tools), but stops right-click "Save image", long-press save and drag-out.
   const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
-  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video');
+  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas');
   document.addEventListener('contextmenu', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
   document.addEventListener('dragstart', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
 
   // ------------------------------------------------------------ lightbox
+  // Takes the photo or video off the stage (an AVI player also stops loading and playing).
+  function clearStage() {
+    $('lbStage').querySelectorAll('img, video, .avi-player').forEach((el) => { if (el.destroy) el.destroy(); el.remove(); });
+  }
   function openLightbox(i, push = false) {
     const wasOpen = $('lightbox').classList.contains('open');
     lbIndex = i;
     const item = mediaItems[i];
     const stage = $('lbStage');
-    stage.querySelectorAll('img, video').forEach((el) => el.remove());
+    clearStage();
     let el;
-    if (item.kind === 'video') {
+    if (item.kind === 'video' && /\.avi$/i.test(item.name) && window.AviPlayer) {
+      // Browsers can't play AVI; this player handles the Motion-JPEG clips older cameras make.
+      el = window.AviPlayer.create(apiUrl('file', { path: item.path }));
+    } else if (item.kind === 'video') {
       el = document.createElement('video');
       el.controls = true; el.autoplay = true; el.playsInline = true;
       el.setAttribute('controlslist', 'nodownload noplaybackrate'); el.disablePictureInPicture = true;
@@ -730,7 +737,7 @@
   function closeLightbox() {
     lbPushed = false;
     $('lightbox').classList.remove('open');
-    $('lbStage').querySelectorAll('img, video').forEach((el) => el.remove());
+    clearStage();
     lbIndex = -1;
     if (current) setHash(current.link, current.path);
   }
@@ -760,7 +767,7 @@
   (() => {
     const stage = $('lbStage');
     let x0 = 0, y0 = 0, dx = 0, t0 = 0, tracking = false, horizontal = null;
-    const media = () => stage.querySelector('img, video');
+    const media = () => stage.querySelector('img, video, .avi-player');
     const setX = (x, animate) => {
       const m = media();
       if (!m) return;
@@ -771,7 +778,7 @@
     stage.addEventListener('touchstart', (e) => {
       // Ignore pinch-zoom and swipes while the page is zoomed in.
       if (e.touches.length !== 1 || mediaItems.length < 2 || (visualViewport && visualViewport.scale > 1.01)) { tracking = false; return; }
-      if (e.target.closest('.lb-nav')) { tracking = false; return; }
+      if (e.target.closest('.lb-nav, .avi-controls')) { tracking = false; return; }
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; t0 = Date.now();
       tracking = true; horizontal = null;
     }, { passive: true });
