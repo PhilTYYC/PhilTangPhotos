@@ -9,7 +9,7 @@ import { loadSettings } from './settings.js';
 import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
 import { testMail } from './visitors.js';
 import setupCredits from './credits.js';
-import { addWatermark, WM_VERSION } from './watermark.js';
+import { addWatermark, WM_VERSION, WM_TILED_VERSION } from './watermark.js';
 import * as previews from './previews.js';
 import { sendBackup, runScheduled } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
@@ -689,7 +689,7 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
   const rev = typeof q.v === 'string' ? q.v.slice(0, 64) : '';
-  const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${WM_VERSION}`).digest('hex');
+  const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${LARGE_SIZES.has(size) ? WM_TILED_VERSION : WM_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
   const cache = caches.default;
   const edgeCopy = (bytes) => cache.put(cacheKey, new Response(bytes, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' } }));
@@ -709,7 +709,8 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const plain = await upstream.arrayBuffer();
   let marked;
   try {
-    marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin)).arrayBuffer();
+    // The bigger previews (what the viewer shows) get the watermark repeated all over; small grid thumbnails get it once.
+    marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin, { tiled: LARGE_SIZES.has(size) })).arrayBuffer();
   } catch (err) {
     console.warn('Watermark failed:', err.message);
     // Small grid thumbnails may go out plain; the big viewer image never does.
