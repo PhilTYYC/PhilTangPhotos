@@ -787,3 +787,15 @@ body.bulk-on .viewer-body { padding-bottom: 80px; }
   .bulk-bar .spacer { flex-basis: 100%; height: 0; }
   .tag-picker.bulk-picker { right: 0; left: 0; width: auto; }
 }
+
+/* admin: "Hide tagged" (ticked tiles stay until the selection is cleared) */
+.hide-tagged-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.hide-tagged-opt[hidden] { display: none; }
+.hide-tagged-opt input { margin: 0; accent-color: var(--accent); }
+.hide-tagged-n { font-size: 12px; }
+.viewer-body.hide-tagged .tile[data-file]:has(.tile-tag):not(.selected) { display: none; }
+
+/* The short introduction under "Pick an album" (also what search engines read) */
+.site-intro { max-width: 520px; margin: 28px auto 0; padding: 0 20px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.site-intro h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .02em; }
+.site-intro p { margin: 0 0 8px; }

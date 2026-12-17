@@ -502,9 +502,9 @@
     watchGrid();
     afterGridDrawn();
   }
-  // Grid sizes come from the server plain: the watermark is drawn over them here (class "wm"). Bigger tiles
-  // (1–2 per row) use a viewer-size preview, which already has it burned in.
-  const PLAIN_SIZES = new Set(['w256h256', 'w480h320', 'w640h480']);
+  // The smallest grid size comes from the server plain: the watermark is drawn over it here (class "wm"). Bigger
+  // tiles (1–4 per row) get previews with the watermark burned in.
+  const PLAIN_SIZES = new Set(['w256h256']); // the only size the server sends without a burned-in watermark
   function fileTile(f, thumbSize, admin) {
     const pic = f.kind === 'image' || f.kind === 'video';
     const overlay = pic && PLAIN_SIZES.has(thumbSize);
@@ -538,6 +538,7 @@
     tile.querySelector('.tile-tag')?.remove();
     const html = tagMark(key);
     if (html) tile.querySelector('.thumb').insertAdjacentHTML('beforeend', html);
+    if (typeof applyHideTagged === 'function') applyHideTagged();
   }
   async function loadAlbumTags(link) {
     try {
@@ -552,6 +553,7 @@
           const html = tagMark(`${link.id}|${tile.dataset.file}`);
           if (html) tile.querySelector('.thumb').insertAdjacentHTML('beforeend', html);
         }
+        applyHideTagged();
       }
     } catch {}
   }
@@ -573,8 +575,30 @@
   function updateSelectBtn() {
     const ok = canBulk();
     $('selectBtn').hidden = !ok;
+    $('hideTaggedWrap').hidden = !ok;
     if (!ok && selecting) setSelecting(false);
+    applyHideTagged();
   }
+
+  // Admin: "Hide tagged" leaves only the photos still to tag (remembered per browser). A ticked tile stays in view
+  // until the selection is cleared, so several teams can be added to it in one go; the viewer's arrows skip tagged ones.
+  let hideTagged = false;
+  try { hideTagged = localStorage.getItem('ptp_hide_tagged') === '1'; } catch {}
+  $('hideTagged').checked = hideTagged;
+  const hidingTagged = () => hideTagged && canBulk();
+  const isTaggedPath = (p) => Boolean(current?.link && tileTags.get(`${current.link.id}|${p}`)?.length);
+  function applyHideTagged() {
+    const on = hidingTagged();
+    $('viewer').classList.toggle('hide-tagged', on);
+    const n = on ? [...$('viewer').querySelectorAll('.tile[data-file]')].filter((t) => isTaggedPath(t.dataset.file)).length : 0;
+    $('hideTaggedN').textContent = n ? `(${n})` : '';
+  }
+  $('hideTagged').addEventListener('change', (e) => {
+    hideTagged = e.target.checked;
+    try { localStorage.setItem('ptp_hide_tagged', hideTagged ? '1' : '0'); } catch {}
+    applyHideTagged();
+    if (selecting) { for (const p of [...selected]) if (hideTagged && isTaggedPath(p)) selected.delete(p); paintSelection(); }
+  });
   function setSelecting(on) {
     selecting = on;
     selected.clear(); lastSel = -1;
@@ -586,9 +610,11 @@
     closeBulkPicker();
     paintSelection();
   }
-  const fileTiles = () => [...$('viewer').querySelectorAll('.tile[data-file]')];
+  // The file tiles on screen (with "Hide tagged" on, tagged ones that aren't ticked don't count).
+  const fileTiles = () => [...$('viewer').querySelectorAll('.tile[data-file]')]
+    .filter((t) => !hidingTagged() || !isTaggedPath(t.dataset.file) || selected.has(t.dataset.file));
   function paintSelection() {
-    for (const t of fileTiles()) {
+    for (const t of $('viewer').querySelectorAll('.tile[data-file]')) {
       const on = selected.has(t.dataset.file);
       t.classList.toggle('selected', on);
       if (selecting) t.setAttribute('aria-pressed', String(on)); else t.removeAttribute('aria-pressed');
@@ -1374,7 +1400,13 @@
     try { await navigator.clipboard.writeText(url); toast('Link copied'); }
     catch { prompt('Copy this link:', url); }
   });
-  const step = (d) => openLightbox((lbIndex + d + mediaItems.length) % mediaItems.length);
+  const step = (d) => {
+    const n = mediaItems.length;
+    let i = (lbIndex + d + n) % n;
+    // With "Hide tagged" on, skip photos that already have teams (unless every other one does).
+    if (hidingTagged() && !inFav()) for (let k = 0; k < n - 1 && isTaggedPath(mediaItems[i].path); k++) i = (i + d + n) % n;
+    openLightbox(i);
+  };
 
   // Swipe left / right on touch screens. The photo follows the finger, then slides out or snaps back.
   (() => {

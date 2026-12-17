@@ -3,7 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Phil Tang Photos</title>
+  <title>Phil Tang Photos · Sports Photography by Philip Tang, Calgary</title>
+  <!-- For search engines and link previews. If the Instagram/Facebook accounts in admin change, update sameAs below too. -->
+  <meta name="description" content="Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.">
+  <link rel="canonical" href="https://philtangphotos.ca/">
+  <meta name="author" content="Philip Tang">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Phil Tang Photos">
+  <meta property="og:title" content="Phil Tang Photos · Sports Photography in Calgary">
+  <meta property="og:description" content="Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.">
+  <meta property="og:url" content="https://philtangphotos.ca/">
+  <meta property="og:image" content="https://philtangphotos.ca/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Phil Tang Photos: sports photography, Calgary, Alberta">
+  <meta property="og:locale" content="en_CA">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://philtangphotos.ca/#site", "url": "https://philtangphotos.ca/", "name": "Phil Tang Photos", "alternateName": ["PhilTangPhotos", "Philip Tang Photography"], "publisher": {"@id": "https://philtangphotos.ca/#phil"}, "inLanguage": "en-CA"}, {"@type": "Person", "@id": "https://philtangphotos.ca/#phil", "name": "Philip Tang", "alternateName": "Phil Tang", "jobTitle": "Sports photographer", "url": "https://philtangphotos.ca/", "address": {"@type": "PostalAddress", "addressLocality": "Calgary", "addressRegion": "AB", "addressCountry": "CA"}, "knowsAbout": ["Sports photography", "Rugby", "Football", "Wrestling", "Basketball", "Soccer", "Volleyball", "Event photography"], "sameAs": ["https://www.instagram.com/phil_tang_photos"]}, {"@type": "ProfessionalService", "@id": "https://philtangphotos.ca/#business", "name": "Phil Tang Photos", "url": "https://philtangphotos.ca/", "image": "https://philtangphotos.ca/og-image.png", "description": "Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.", "founder": {"@id": "https://philtangphotos.ca/#phil"}, "areaServed": [{"@type": "City", "name": "Calgary"}, {"@type": "AdministrativeArea", "name": "Alberta"}], "address": {"@type": "PostalAddress", "addressLocality": "Calgary", "addressRegion": "AB", "addressCountry": "CA"}, "sameAs": ["https://www.instagram.com/phil_tang_photos"]}]}</script>
   <script>
   // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
   // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
@@ -24,7 +40,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=64e0bc5251" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=c70f31d103" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -104,12 +120,22 @@
       <div class="viewer-bar" id="viewerBar" hidden>
         <h2 id="viewerTitle"></h2>
         <div class="spacer"></div>
+        <label class="hide-tagged-opt" id="hideTaggedWrap" title="Hide photos that already have team tags, to see what's left to tag" hidden><input type="checkbox" id="hideTagged"> Hide tagged <span class="hide-tagged-n" id="hideTaggedN"></span></label>
         <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select files to tag several at once" hidden>Select</button>
         <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
       </div>
       <nav class="crumbs" id="crumbs" hidden></nav>
       <div class="viewer-body" id="viewer">
-        <div class="placeholder"><div><div class="big">PHOTOS</div><p>Pick an album to view it here.</p></div></div>
+        <div class="placeholder"><div><div class="big">PHOTOS</div><p>Pick an album to view it here.</p>
+          <!-- Also what search engines read: the albums themselves only load after sign-in. -->
+          <section class="site-intro" aria-label="About this site">
+            <h2>Sports photography by Philip Tang</h2>
+            <p>Phil Tang Photos is the work of Calgary photographer Philip (Phil) Tang: high school and club sports across Calgary
+              and Alberta, including rugby, football, wrestling, basketball, soccer, volleyball, field hockey, lacrosse, track and field,
+              cross country and hockey, plus school bands, banquets and other events.</p>
+            <p>Players, families, schools and teams can browse the albums, save favorites, tag their teams and download photos.</p>
+          </section>
+        </div></div>
       </div>
     </section>
   </main>
@@ -220,6 +246,6 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=5c3b0b9414" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=3933d5f84a" onerror="ptpRetry(this)"></script>
 </body>
 </html>

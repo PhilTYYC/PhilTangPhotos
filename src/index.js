@@ -941,13 +941,14 @@ app.put('/api/admin/tagging', requireAdmin, async (c) => {
 });
 
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
-// Sizes big enough to be worth taking: never served without the watermark.
-const LARGE_SIZES = new Set(['w960h640', 'w1024h768', 'w2048h1536']);
+// Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;
+// every bigger size has it burned in, whatever the page or a hand-edited address asks for.
+const PLAIN_SIZE = 'w256h256';
 
 app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
   const link = await linkById(c, c.req.query('id'));
   const q = c.req.query();
-  const size = THUMB_SIZES.includes(q.size) ? q.size : 'w480h320';
+  const size = THUMB_SIZES.includes(q.size) ? q.size : PLAIN_SIZE;
   const p = normPath(q.path);
   // The large size is what the full-screen viewer shows, so each one counts as a photo view.
   const isView = size === 'w2048h1536' && !q.pre;
@@ -958,8 +959,7 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
   const rev = typeof q.v === 'string' ? q.v.slice(0, 64) : '';
-  // Viewer sizes carry the tiled watermark; grid sizes are kept plain (the page draws the watermark over them).
-  const large = LARGE_SIZES.has(size);
+  const large = size !== PLAIN_SIZE; // burned-in tiled watermark
   const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${large ? WM_TILED_VERSION : PLAIN_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
   const cache = caches.default;
@@ -982,8 +982,8 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   if (!upstream.ok || !plain.byteLength) return c.json({ error: 'This preview is not available right now.' }, 502);
   let marked = plain;
   if (large) {
-    // The viewer image gets the watermark repeated all over (one Cloudflare Images transformation, once); it is never
-    // sent without it. Grid thumbnails need no transformation at all.
+    // Every size but the smallest gets the watermark repeated all over (one Cloudflare Images transformation, once);
+    // it is never sent without it. The smallest grid thumbnail needs no transformation at all.
     try {
       marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin, { tiled: true })).arrayBuffer();
     } catch (err) {
