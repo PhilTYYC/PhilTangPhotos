@@ -26,7 +26,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=3f1a641a9e" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=ffdb5c4528" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -252,6 +252,26 @@
         </form>
       </section>
 
+      <section class="card" id="tagsCard" style="grid-column:1 / -1">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap">
+          <h2 style="margin:0">Team tags <span id="tagTotal" style="color:var(--muted);font-weight:400"></span></h2>
+          <span style="flex:1"></span>
+          <button class="btn" type="button" id="refreshTags">Refresh</button>
+        </div>
+        <p class="hint" style="margin:0 0 12px">In albums with one or two teams every photo has those teams automatically. In other albums, visitors tag teams from the photo viewer,
+          picking from the team list; you can also type a new team there. Visitors can remove their own tags; you can remove any.</p>
+        <form id="tagCapForm" class="form-actions" style="margin:0 0 14px" autocomplete="off">
+          <label for="tagCap" style="text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)">Most teams on one photo</label>
+          <input type="number" id="tagCap" min="1" max="100" step="1" style="width:90px">
+          <button class="btn primary" type="submit" id="tagCapSave">Save</button>
+          <span id="tagCapMsg"></span>
+        </form>
+        <table id="tagTable">
+          <thead><tr><th>When</th><th>Team</th><th>Album</th><th>File</th><th>Added by</th><th></th></tr></thead>
+          <tbody id="tagRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </section>
+
       <section class="card" id="socialCard" style="grid-column:1 / -1">
         <h2>Social media</h2>
         <p class="hint" style="margin:0 0 14px">Accounts filled in here are shown on the site, under the album list, as the icon and name, linking to the account. Leave one blank to hide it.</p>
@@ -439,7 +459,7 @@
       }
       ($('email').value ? $('password') : $('email')).focus();
     }
-    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadSocial(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
+    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadSocial(), loadTags(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
 
     async function loadLinks() {
       links = await api('GET', '/api/links');
@@ -987,6 +1007,37 @@
       $('mailStatus').textContent = check.ok ? '✓ ' + check.message : '⚠ ' + check.error;
       $('mailStatus').className = 'hint ' + (check.ok ? 'ok' : 'error');
     }
+    // ---------------- team tags
+    async function loadTags() {
+      const res = await fetch('/api/admin/tags');
+      if (res.status === 401) return showLogin();
+      const rows = await res.json();
+      const total = Number(res.headers.get('X-Total-Count')) || rows.length;
+      $('tagTotal').textContent = total ? `(${total.toLocaleString()}${total > rows.length ? `, latest ${rows.length} shown` : ''})` : '';
+      $('tagCap').value = (await api('GET', '/api/admin/tagging')).maxTeams;
+      $('tagRows').innerHTML = rows.length ? rows.map((r) => `<tr>
+          <td style="white-space:nowrap">${esc(when(r.t))}</td><td>${esc(r.team)}</td>
+          <td><a href="/#a=${encodeURIComponent(r.linkId)}" target="_blank">${esc(r.album)}</a></td>
+          <td class="url">${fileCell({ linkId: r.linkId, path: r.path })}</td>
+          <td>${r.email === 'admin' ? 'You' : esc(r.email)}</td>
+          <td class="actions"><button class="btn" type="button" data-untag='${esc(JSON.stringify({ id: r.linkId, path: r.path, team: r.team }))}'>Remove</button></td></tr>`).join('')
+        : '<tr><td colspan="6" class="empty">No tags yet.</td></tr>';
+    }
+    $('refreshTags').addEventListener('click', () => loadTags().catch((err) => alert(err.message)));
+    $('tagRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-untag]');
+      if (!b) return;
+      const t = JSON.parse(b.dataset.untag);
+      b.disabled = true;
+      try { await api('PUT', '/api/tags', { ...t, on: false }); await loadTags(); }
+      catch (err) { alert(err.message); b.disabled = false; }
+    });
+    $('tagCapForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { const r = await api('PUT', '/api/admin/tagging', { maxTeams: Number($('tagCap').value) }); $('tagCap').value = r.maxTeams; say('tagCapMsg', 'Saved.', true); }
+      catch (err) { say('tagCapMsg', err.message, false); }
+    });
+
     // ---------------- social media
     function showSocial(s) {
       $('igAccount').value = s.instagram?.url || ''; $('igName').value = s.instagram?.name || '';
@@ -1145,7 +1196,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.
@@ -1349,7 +1400,7 @@
         ? `Activity for ${esc(activityEmail)} <button class="link-btn" type="button" id="allActivity">show everyone</button>`
         : 'Recent activity';
       $('activityRows').innerHTML = events.length ? events.map((e) => `
-        <tr><td style="white-space:nowrap">${esc(when(e.t))}</td><td>${esc(e.email)}</td><td>${esc(ACTIONS[e.type] || e.type)}</td>
+        <tr><td style="white-space:nowrap">${esc(when(e.t))}</td><td>${esc(e.email)}</td><td>${esc(ACTIONS[e.type] || e.type)}${e.detail ? `: <b>${esc(e.detail)}</b>` : ''}</td>
           <td>${e.linkId ? `<a href="/#a=${encodeURIComponent(e.linkId)}" target="_blank">${esc(e.album)}</a>` : ''}</td>
           <td class="url">${fileCell(e)}</td></tr>`).join('')
         : '<tr><td colspan="5" class="empty">No activity yet.</td></tr>';

@@ -47,7 +47,13 @@
   let favList = [];        // [{ linkId, album, albumDate, path, name, kind, size, rev, added, locked? }]
   let favs = new Set();    // keys of the starred files
   let favRef = new Map();  // in the Favorites view: tile key -> its favorite
-  let favDirty = false;    // a favorite was removed in the viewer: redraw the Favorites album when it closes
+  let favDirty = false;    // a favorite (or, in a team's view, that team's tag) was removed in the viewer: redraw when it closes
+  // Team tags: the team list with tagged-file counts, the open team's tagged files, and the viewer file's teams.
+  let teamsInfo = { teams: [], counts: {}, maxTeams: 10 };
+  let teamList = [];
+  let fileTags = null;     // { key, item, implied, tags, albumTeams, maxTeams, canAddTeams } | { key, loading } | { key, error }
+  const inTeamView = () => Boolean(current?.link?.team);
+  const taggedCount = (team) => { const k = Object.keys(teamsInfo.counts).find((t) => t.toLowerCase() === String(team).toLowerCase()); return k ? teamsInfo.counts[k] : 0; };
   let lbIndex = -1;
   let loadToken = 0;
 
@@ -76,9 +82,14 @@
       const counts = new Map();
       for (const l of links) if (matches(l, key)) for (const v of valuesOf(l, key)) counts.set(v, (counts.get(v) || 0) + 1);
       if (filters[key] && !counts.has(filters[key])) counts.set(filters[key], 0);
+      // Teams that only have tagged photos (no album lists them) can be picked too.
+      const tagOnly = new Set();
+      if (key === 'team') for (const t of Object.keys(teamsInfo.counts)) {
+        if (teamsInfo.counts[t] > 0 && ![...counts.keys()].some((v) => v.toLowerCase() === t.toLowerCase())) { counts.set(t, 0); tagOnly.add(t); }
+      }
       const values = [...counts.keys()].sort((a, b) => a.localeCompare(b));
       sel.innerHTML = `<option value="">${FACETS[key].all}</option>` +
-        values.map((v) => `<option value="${esc(v)}">${esc(v)} (${counts.get(v)})</option>`).join('');
+        values.map((v) => `<option value="${esc(v)}">${esc(v)} (${key === 'team' && !counts.get(v) && taggedCount(v) ? 'tagged photos' : counts.get(v)})</option>`).join('');
       sel.value = filters[key];
     }
   }
@@ -105,7 +116,9 @@
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
     // Favorites: right under the album tree.
-    const favNode = `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !aboutOpen}">
+    const favNode = (filters.team ? `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(filters.team)}" aria-current="${inTeamView() && current.link.team === filters.team && !aboutOpen}">
+        <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(filters.team)} <span class="node-count">${taggedCount(filters.team)}</span></div></button></li>` : '')
+      + `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !inTeamView() && !aboutOpen}">
         <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>`;
     if (!shown.length) {
       list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode + socialNode;
@@ -552,33 +565,41 @@
       return;
     }
     // In the Favorites album an unstarred file leaves it (once the viewer closes, if it's open).
-    if (inFav() && !on) { if (lbIndex >= 0) favDirty = true; else renderFavorites(true); }
+    if (inFav() && !inTeamView() && !on) { if (lbIndex >= 0) favDirty = true; else renderFavorites(true); }
   }
   // The address for the Favorites album, with the open photo (f = its key).
   function setFavHash(file, push = false) {
-    const hash = '#favorites' + (file ? '&' + new URLSearchParams({ f: file }) : '');
+    const base = inTeamView() ? 'team=' + encodeURIComponent(current.link.team) : 'favorites';
+    const hash = '#' + base + (file ? '&' + new URLSearchParams({ f: file }) : '');
     if (location.hash === hash) return;
     if (push) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
   }
-  async function openFavorites(push = false, file = '') {
+  const openFavorites = (push = false, file = '') => openCollection(FAV_LINK, push, file);
+  // A team's tagged photos, from every album, shown like Favorites.
+  const openTeam = (team, push = false, file = '') => openCollection({ id: '', alias: team, fav: true, team }, push, file);
+  async function loadTeamList(team) {
+    try { const r = await fetch('/api/tags/team?' + new URLSearchParams({ team })); teamList = r.ok ? await r.json() : []; } catch { teamList = []; }
+  }
+  async function openCollection(link, push = false, file = '') {
     if (!aboutCanLeave()) return;
     if (lbIndex >= 0) closeLightbox();
     leaveAbout();
     loadToken++; // ignore a folder still loading
     pendingFile = ''; favDirty = false;
-    current = { link: FAV_LINK, path: '' };
+    current = { link, path: '' };
     setFavHash('', push);
     renderList();
     $('viewerBar').hidden = false;
-    $('viewerTitle').innerHTML = `<span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites`;
+    $('viewerTitle').innerHTML = link.team ? `<span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(link.team)}`
+      : `<span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites`;
     $('crumbs').hidden = true;
     $('viewer').innerHTML = '<div class="spinner"></div>';
     updatePaneBar();
     setFiltersOpen(false, false);
     if (isPhone.matches) { setPaneCollapsed(true); scrollToViewer(); }
     const token = loadToken;
-    await loadFavorites();
-    if (token !== loadToken || !inFav()) return;
+    if (link.team) await loadTeamList(link.team); else await loadFavorites();
+    if (token !== loadToken || current?.link !== link) return;
     renderList();
     renderFavorites();
     if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) openLightbox(i); }
@@ -588,17 +609,21 @@
     lastRender = { fav: true };
     const viewer = $('viewer');
     const y = scrollY;
-    const shown = favList.filter((f) => !f.locked);
-    const lockedN = favList.length - shown.length;
+    const source = inTeamView() ? teamList : favList;
+    const shown = source.filter((f) => !f.locked);
+    const lockedN = source.length - shown.length;
     const items = shown.map((f) => ({ ...f, key: `${f.linkId}|${f.path}` }));
     favRef = new Map(items.map((f) => [f.key, f]));
     const groups = new Map();
     for (const f of items) { if (!groups.has(f.linkId)) groups.set(f.linkId, []); groups.get(f.linkId).push(f); }
     const order = [...groups.values()].sort((a, b) => (b[0].albumDate || '').localeCompare(a[0].albumDate || '') || a[0].album.localeCompare(b[0].album));
-    const lockedNote = lockedN ? `<div class="hidden-note fav-note">${lockedN} favorite${lockedN === 1 ? ' is' : 's are'} in password-protected albums. Open those albums and enter the password to see ${lockedN === 1 ? 'it' : 'them'} here.</div>` : '';
+    const what = inTeamView() ? 'tagged photo' : 'favorite';
+    const lockedNote = lockedN ? `<div class="hidden-note fav-note">${lockedN} ${what}${lockedN === 1 ? ' is' : 's are'} in password-protected albums. Open those albums and enter the password to see ${lockedN === 1 ? 'it' : 'them'} here.</div>` : '';
     if (!items.length) {
       mediaItems = [];
-      viewer.innerHTML = lockedNote + '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>';
+      viewer.innerHTML = lockedNote + (inTeamView()
+        ? `<div class="notice"><p>No photos are tagged with ${esc(current.link.team)} yet. Open a photo and use <b>+ Tag team</b> under it to add one.${albumsWith(current.link.team) ? ` ${albumsWith(current.link.team)} album${albumsWith(current.link.team) === 1 ? ' lists' : 's list'} this team: see them in the album list.` : ''}</p></div>`
+        : '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>');
       return;
     }
     const thumbSize = gridThumbSize();
@@ -617,6 +642,119 @@
     if (keepScroll) scrollTo({ top: y });
   }
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const albumsWith = (team) => links.filter((l) => (l.teams || []).some((t) => t.toLowerCase() === team.toLowerCase())).length;
+
+  // ------------------------------------------------------------ team tags (viewer)
+  const TAG_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>';
+  async function loadTeams() {
+    try { const r = await fetch('/api/teams'); if (r.ok) teamsInfo = await r.json(); } catch { /* keep what we have */ }
+  }
+  async function loadFileTags(item) {
+    const key = favKey(item), t = target(item.path);
+    fileTags = { key, loading: true };
+    renderTags();
+    try {
+      const r = await fetch('/api/tags?' + new URLSearchParams({ id: t.id, path: t.path }));
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || '');
+      if (fileTags?.key !== key) return; // moved on to another photo
+      fileTags = { key, item, ...d };
+    } catch {
+      if (fileTags?.key !== key) return;
+      fileTags = { key, item, error: true };
+    }
+    renderTags();
+  }
+  function renderTags() {
+    const box = $('lbTags'), f = fileTags;
+    closePicker();
+    const label = `<span class="tags-label">${TAG_ICON} Teams</span>`;
+    if (!f || f.loading) { box.innerHTML = label; return; }
+    if (f.error) { box.innerHTML = label + '<span class="tags-hint">Teams aren\'t available right now.</span>'; return; }
+    if (f.implied) {
+      box.innerHTML = label + f.implied.map((t) => `<span class="tag-chip fixed" title="Every photo in this album has this team">${esc(t)}</span>`).join('');
+      return;
+    }
+    const chips = f.tags.map((t) => `<span class="tag-chip${t.mine ? ' mine' : ''}" title="${t.by ? 'Added by ' + esc(t.by) : t.mine ? 'You added this' : ''}">${esc(t.team)}${t.removable
+      ? `<button type="button" data-untag="${esc(t.team)}" aria-label="Remove ${esc(t.team)}" title="Remove">×</button>` : ''}</span>`).join('');
+    const full = f.tags.length >= f.maxTeams;
+    box.innerHTML = label + chips + `<button type="button" class="tag-add" id="tagAdd" aria-haspopup="dialog" ${full ? 'disabled' : ''}
+      title="${full ? `A photo can have at most ${f.maxTeams} team${f.maxTeams === 1 ? '' : 's'}` : 'Tag a team in this photo'}">+ Tag team</button>`
+      + (f.tags.length ? '' : '<span class="tags-hint">No teams tagged yet</span>');
+  }
+  const pickerOpen = () => !$('tagPicker').hidden;
+  function openPicker() {
+    if (!fileTags?.item || fileTags.implied) return;
+    $('tagPicker').hidden = false;
+    $('tagSearch').value = '';
+    $('tagErr').hidden = true;
+    renderPicker();
+    $('tagSearch').focus();
+  }
+  function closePicker() { $('tagPicker').hidden = true; }
+  function renderPicker() {
+    const f = fileTags;
+    if (!f?.item || f.implied) return;
+    const raw = $('tagSearch').value.trim().replace(/\s+/g, ' '), q = raw.toLowerCase();
+    const have = new Set(f.tags.map((t) => t.team.toLowerCase()));
+    const fits = (t) => !have.has(t.toLowerCase()) && (!q || t.toLowerCase().includes(q));
+    const inAlbum = new Set(f.albumTeams.map((t) => t.toLowerCase()));
+    const album = f.albumTeams.filter(fits);
+    const rest = teamsInfo.teams.filter((t) => fits(t) && !inAlbum.has(t.toLowerCase()));
+    const exact = raw && [...teamsInfo.teams, ...f.albumTeams].some((t) => t.toLowerCase() === q);
+    const opt = (t) => `<button type="button" class="tp-opt" data-pick="${esc(t)}">${esc(t)}</button>`;
+    let html = '';
+    if (album.length) html += '<div class="tp-head">In this album</div>' + album.map(opt).join('');
+    if (rest.length) html += `<div class="tp-head">${album.length ? 'Other teams' : 'Teams'}</div>` + rest.map(opt).join('');
+    if (f.canAddTeams && raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}">+ Add new team “${esc(raw)}”</button>`;
+    if (!html) html = `<div class="tp-empty">${q ? 'No team matches.' : 'Every team is already tagged.'}${f.canAddTeams ? '' : ' If a team is missing, ask the site owner to add it.'}</div>`;
+    $('tagList').innerHTML = html;
+    $('tagList').querySelector('.tp-opt')?.classList.add('active');
+  }
+  async function setTag(team, on) {
+    const f = fileTags;
+    if (!f?.item) return false;
+    const t = target(f.item.path);
+    try {
+      const res = await fetch('/api/tags', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: t.id, path: t.path, team, on, name: f.item.name, size: f.item.size, rev: f.item.rev }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not change the teams.');
+      toast(on ? `Tagged ${d.team || team}` : `Removed ${team}`);
+      // In a team's tagged photos, a photo that loses that team leaves the view when the viewer closes.
+      if (!on && inTeamView() && current.link.team.toLowerCase() === team.toLowerCase()) favDirty = true;
+      await Promise.all([loadFileTags(f.item), loadTeams()]);
+      renderSelects();
+      renderList();
+      return true;
+    } catch (err) {
+      if (on && pickerOpen()) { $('tagErr').textContent = err.message; $('tagErr').hidden = false; }
+      else alert(err.message);
+      return false;
+    }
+  }
+  $('lbTags').addEventListener('click', (e) => {
+    if (e.target.closest('#tagAdd')) { if (pickerOpen()) closePicker(); else openPicker(); return; }
+    const rm = e.target.closest('[data-untag]');
+    if (rm) setTag(rm.dataset.untag, false);
+  });
+  $('tagList').addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) setTag(b.dataset.pick, true); });
+  $('tagSearch').addEventListener('input', () => { $('tagErr').hidden = true; renderPicker(); });
+  $('tagSearch').addEventListener('keydown', (e) => {
+    e.stopPropagation(); // keep the viewer's arrow keys and Esc for the photo
+    const opts = [...$('tagList').querySelectorAll('.tp-opt')];
+    const i = opts.findIndex((o) => o.classList.contains('active'));
+    if (e.key === 'Escape') { e.preventDefault(); closePicker(); $('tagAdd')?.focus(); }
+    else if (e.key === 'Enter') { e.preventDefault(); opts[Math.max(0, i)]?.click(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!opts.length) return;
+      const n = (i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, k) => o.classList.toggle('active', k === n));
+      opts[n].scrollIntoView({ block: 'nearest' });
+    }
+  });
+  document.addEventListener('click', (e) => { if (pickerOpen() && !e.target.closest('#tagPicker, #tagAdd')) closePicker(); });
 
   // The server has no Dropbox connected: nothing can be shown.
   function renderUnavailable() {
@@ -863,6 +1001,7 @@
     $('lbPos').textContent = `${i + 1} / ${mediaItems.length}`;
     $('lbSize').textContent = item.size != null ? `  ·  ${fmtSize(item.size)}` : '';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
+    loadFileTags(item);
     $('lbFav').dataset.fav = favKey(item);
     showStar($('lbFav'), favs.has(favKey(item)), item.name);
     updateDownloadHint(item.path);
@@ -888,7 +1027,11 @@
     $('lightbox').classList.remove('open');
     clearStage();
     lbIndex = -1;
-    if (inFav()) { setFavHash(''); if (favDirty) { favDirty = false; renderFavorites(true); } }
+    closePicker(); fileTags = null;
+    if (inFav()) {
+      setFavHash('');
+      if (favDirty) { favDirty = false; if (inTeamView()) { const link = current.link; loadTeamList(link.team).then(() => { if (current?.link === link) renderFavorites(true); }); } else renderFavorites(true); }
+    }
     else if (current) setHash(current.link, current.path);
   }
 
@@ -968,7 +1111,9 @@
 
   // ------------------------------------------------------------ events
   $('linkList').addEventListener('click', (e) => {
-    if (e.target.closest('button[data-fav-open]')) { if (!inFav() || aboutOpen) openFavorites(true); return; }
+    if (e.target.closest('button[data-fav-open]')) { if (!inFav() || inTeamView() || aboutOpen) openFavorites(true); return; }
+    const tb = e.target.closest('button[data-team-open]');
+    if (tb) { if (!inTeamView() || current.link.team !== tb.dataset.teamOpen || aboutOpen) openTeam(tb.dataset.teamOpen, true); return; }
     const pg = e.target.closest('button[data-page]');
     if (pg) { if (!aboutOpen || pageKey !== pg.dataset.page) openAbout(true, pg.dataset.page); return; }
     const btn = e.target.closest('button[data-id]');
@@ -1044,6 +1189,7 @@
   $('lightbox').addEventListener('click', (e) => { if (e.target.id === 'lbStage') userCloseLightbox(); });
   document.addEventListener('keydown', (e) => {
     if (lbIndex < 0) return;
+    if (pickerOpen() && e.key === 'Escape') { closePicker(); return; }
     if (e.key === 'Escape') userCloseLightbox();
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
@@ -1449,7 +1595,7 @@
       $('linkList').innerHTML = '<li class="empty">Could not load albums.</li>';
       return;
     }
-    await loadFavorites();
+    await Promise.all([loadFavorites(), loadTeams()]);
     fillMonths();
     refresh();
     openFromHash();
@@ -1459,9 +1605,17 @@
 
   // Show whatever the address describes (page load, Back/Forward, or a link pasted into the tab).
   function openFromHash() {
+    if (/^#team=/.test(location.hash)) {
+      const h = new URLSearchParams(location.hash.slice(1));
+      const team = h.get('team') || '', file = h.get('f') || '';
+      if (!inTeamView() || current.link.team !== team || aboutOpen) return openTeam(team, false, file);
+      if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) return openLightbox(i); }
+      if (lbIndex >= 0) closeLightbox();
+      return;
+    }
     if (/^#favorites(&|$)/.test(location.hash)) {
       const file = new URLSearchParams(location.hash.slice(1)).get('f') || '';
-      if (!inFav() || aboutOpen) return openFavorites(false, file);
+      if (!inFav() || inTeamView() || aboutOpen) return openFavorites(false, file);
       if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) return openLightbox(i); }
       if (lbIndex >= 0) closeLightbox();
       return;

@@ -19,6 +19,8 @@ const TABLES = [
   ['credits', 'downloads-ledger'],
   ['allowances', 'allowances'],
   ['favorites', 'favorites'],
+  ['tags', 'team-tags'],
+  ['teams', 'teams'],
 ];
 const GZIP_OVER = 1024 * 1024;
 

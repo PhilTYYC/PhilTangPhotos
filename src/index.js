@@ -723,6 +723,121 @@ app.put('/api/favorites', requireVisitor, async (c) => {
   return c.json({ ok: true, on: Boolean(b.on) });
 });
 
+// ---------------------------------------------------------------- team tags
+// Albums with one or two teams: every file counts as tagged with them (nothing stored). Albums with three or more
+// (or none): visitors tag single files from the viewer, picking from the team list; only the admin can add a new team.
+// A visitor can remove their own tags; the admin can remove any. Each file carries at most N teams (Settings).
+const PLACEHOLDER_TEAM = /^all\s*teams?$/i; // "All Teams" on e.g. cross country isn't a real team
+const realTeams = (link) => [...new Set((link.teams || []).map((t) => String(t).trim()).filter((t) => t && !PLACEHOLDER_TEAM.test(t)))];
+const impliedTeams = (link) => { const t = realTeams(link); return t.length >= 1 && t.length <= 2 ? t : null; };
+const TAG_TYPES_LIMIT = { count: 60, windowMs: 10 * 60 * 1000 }; // tag changes per visitor
+async function allTeams(c) {
+  const seen = new Map();
+  for (const l of await getLinks(c)) for (const t of realTeams(l)) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+  const { results } = await c.env.DB.prepare('SELECT name FROM teams').all();
+  for (const r of results) if (!seen.has(r.name.toLowerCase()) && !PLACEHOLDER_TEAM.test(r.name)) seen.set(r.name.toLowerCase(), r.name);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+const tagOwner = (c) => (c.get('isAdmin') ? 'admin' : c.get('visitor') || ''); // the admin's tags are theirs even with a visitor sign-in too
+
+// The team list (for the viewer's picker and the Team filter) and how many tagged files each has.
+app.get('/api/teams', requireVisitor, async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT team, n FROM tag_counts WHERE n > 0').all();
+  return c.json({ teams: await allTeams(c), counts: Object.fromEntries(results.map((r) => [r.team, r.n])), maxTeams: c.get('settings').getTagging().maxTeams });
+});
+
+// One file's teams: the album's own (one or two teams) or its tags.
+app.get('/api/tags', requireVisitor, requireUnlocked, requireShown, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const p = normPath(c.req.query('path'));
+  const implied = impliedTeams(link);
+  const me = tagOwner(c), admin = c.get('isAdmin');
+  const tags = implied ? [] : (await c.env.DB.prepare('SELECT team, email FROM tags WHERE link_id = ?1 AND path = ?2 ORDER BY created').bind(link.id, p).all())
+    .results.map((r) => ({ team: r.team, mine: r.email === me, removable: admin || r.email === me, ...(admin ? { by: r.email } : {}) }));
+  return c.json({ implied, tags, albumTeams: realTeams(link), maxTeams: c.get('settings').getTagging().maxTeams, canAddTeams: admin });
+}));
+
+// Add or remove one team on one file: { id, path, team, on, name?, size?, rev? }.
+app.put('/api/tags', requireVisitor, wrap(async (c) => {
+  const b = await body(c);
+  const db = c.env.DB, admin = c.get('isAdmin'), me = tagOwner(c);
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  let p;
+  try { p = normPath(b.path); } catch { return c.json({ error: 'Bad path.' }, 400); }
+  if (!link || !p || !isUnlocked(c, link) || (!admin && isHidden(link, p))) return c.json({ error: 'Unknown file.' }, 404);
+  if (impliedTeams(link)) return c.json({ error: "This album's teams are set for every photo already." }, 400);
+  const raw = String(b.team || '').trim().replace(/\s+/g, ' ');
+  if (!raw || raw.length > 60) return c.json({ error: 'Pick a team.' }, 400);
+  if (!admin) {
+    const bucket = `tag:${me}`;
+    if (await hitCount(db, bucket, TAG_TYPES_LIMIT.windowMs) >= TAG_TYPES_LIMIT.count) return c.json({ error: 'You have changed a lot of tags in a short time. Please wait a few minutes.' }, 429);
+    await addHit(db, bucket);
+  }
+  if (b.on) {
+    let team = (await allTeams(c)).find((t) => t.toLowerCase() === raw.toLowerCase());
+    if (!team) {
+      if (!admin || PLACEHOLDER_TEAM.test(raw)) return c.json({ error: 'Pick a team from the list.' }, 400);
+      team = raw; // the admin typed a new team: it joins the list
+      await db.prepare('INSERT INTO teams (name, created) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING').bind(team, new Date().toISOString()).run();
+    }
+    const { n } = await db.prepare('SELECT COUNT(*) AS n FROM tags WHERE link_id = ?1 AND path = ?2').bind(link.id, p).first();
+    const max = c.get('settings').getTagging().maxTeams;
+    if (n >= max) return c.json({ error: `A photo can have at most ${max} team${max === 1 ? '' : 's'}.` }, 400);
+    const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 300) : p.split('/').pop();
+    const [ins] = await db.batch([
+      db.prepare(`INSERT INTO tags (link_id, path, team, email, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        ON CONFLICT(link_id, path, team) DO NOTHING`)
+        .bind(link.id, p, team, me, name, kindOf(name), Number.isFinite(b.size) ? b.size : null, typeof b.rev === 'string' ? b.rev.slice(0, 100) : '', new Date().toISOString()),
+    ]);
+    if (ins.meta.changes) {
+      await db.prepare('INSERT INTO tag_counts (team, n) VALUES (?1, 1) ON CONFLICT(team) DO UPDATE SET n = n + 1').bind(team).run();
+      track(c, 'tag_add', link, p, '', team);
+    }
+    return c.json({ ok: true, team });
+  }
+  const row = await db.prepare('SELECT team, email FROM tags WHERE link_id = ?1 AND path = ?2 AND team = ?3 COLLATE NOCASE').bind(link.id, p, raw).first();
+  if (!row) return c.json({ ok: true });
+  if (!admin && row.email !== me) return c.json({ error: 'Only the person who added this tag can remove it.' }, 403);
+  const del = await db.prepare('DELETE FROM tags WHERE link_id = ?1 AND path = ?2 AND team = ?3').bind(link.id, p, row.team).run();
+  if (del.meta.changes) {
+    await db.prepare('UPDATE tag_counts SET n = MAX(0, n - 1) WHERE team = ?1').bind(row.team).run();
+    track(c, 'tag_remove', link, p, '', row.team);
+  }
+  return c.json({ ok: true });
+}));
+
+// Every tagged file of one team (the Team filter's "tagged photos" album). Files in hidden places are left out;
+// files in albums not unlocked on this device come back marked locked.
+app.get('/api/tags/team', requireVisitor, async (c) => {
+  const team = String(c.req.query('team') || '').trim();
+  if (!team) return c.json([]);
+  const { results } = await c.env.DB.prepare('SELECT link_id, path, name, kind, size, rev, created FROM tags WHERE team = ?1 COLLATE NOCASE ORDER BY created DESC LIMIT 5000')
+    .bind(team).all();
+  const byId = new Map((await getLinks(c)).map((l) => [l.id, l]));
+  const out = [];
+  for (const r of results) {
+    const link = byId.get(r.link_id);
+    if (!link || (!c.get('isAdmin') && isHidden(link, r.path))) continue;
+    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created,
+      ...(isUnlocked(c, link) ? {} : { locked: true }) });
+  }
+  return c.json(out);
+});
+
+// Admin: the latest tags (to spot and undo bad ones) and the per-file cap.
+app.get('/api/admin/tags', requireAdmin, async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT link_id, path, team, email, created FROM tags ORDER BY created DESC LIMIT 200').all();
+  const byId = new Map((await getLinks(c)).map((l) => [l.id, l]));
+  const { n } = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM tags').first();
+  c.header('X-Total-Count', String(n || 0));
+  return c.json(results.map((r) => ({ linkId: r.link_id, album: byId.get(r.link_id)?.alias || '(deleted album)', path: r.path, team: r.team, email: r.email, t: r.created })));
+});
+app.get('/api/admin/tagging', requireAdmin, (c) => c.json(c.get('settings').getTagging()));
+app.put('/api/admin/tagging', requireAdmin, async (c) => {
+  try { return c.json(await c.get('settings').setTagging(await body(c))); }
+  catch (e) { return c.json({ error: e.message }, 400); }
+});
+
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Sizes big enough to be worth taking: never served without the watermark.
 const LARGE_SIZES = new Set(['w960h640', 'w1024h768', 'w2048h1536']);

@@ -146,14 +146,14 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
 
   /** Record one visitor action. Admin sessions are not tracked. Runs after the response is sent.
    *  forEmail: record it against this visitor even though the admin did it (e.g. the admin changing their downloads). */
-  function track(c, type, link, filePath = '', forEmail = '') {
+  function track(c, type, link, filePath = '', forEmail = '', detail = '') {
     if (!forEmail && (c.get('isAdmin') || !c.get('visitor'))) return;
     const email = forEmail || c.get('visitor');
     const t = new Date().toISOString();
     const db = c.env.DB;
     c.executionCtx.waitUntil(db.batch([
-      db.prepare('INSERT INTO activity (t, email, type, link_id, album, path, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
-        .bind(t, email, type, link?.id || '', link?.alias || '', filePath || '', clientIp(c)),
+      db.prepare('INSERT INTO activity (t, email, type, link_id, album, path, ip, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+        .bind(t, email, type, link?.id || '', link?.alias || '', filePath || '', clientIp(c), detail || null),
       db.prepare(`INSERT INTO visitors (email, first_seen, last_seen) VALUES (?1, ?2, ?2)
                   ON CONFLICT(email) DO UPDATE SET last_seen = excluded.last_seen`).bind(email, t),
     ]).catch((e) => console.error('activity write failed', e)));
@@ -362,7 +362,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
     return c.json(out);
   });
 
-  const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip });
+  const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip, detail: r.detail || '' });
 
   app.get('/api/admin/activity', requireAdmin, async (c) => {
     const db = c.env.DB;
@@ -385,7 +385,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
     const { results } = await (email ? stmt.bind(email) : stmt).all();
     const name = email ? `photo-activity-${email.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv` : 'photo-activity.csv';
     const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csv = ['time,email,action,album,path,ip', ...results.map((e) => [e.t, e.email, e.type, e.album, e.path, e.ip].map(cell).join(','))].join('\r\n');
+    const csv = ['time,email,action,album,path,detail,ip', ...results.map((e) => [e.t, e.email, e.type, e.album, e.path, e.detail, e.ip].map(cell).join(','))].join('\r\n');
     return new Response('﻿' + csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
   });
 

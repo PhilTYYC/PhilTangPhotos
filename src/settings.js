@@ -218,6 +218,16 @@ export function createSettings(env, data) {
     return getSocial();
   }
 
-  return { getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
+  // ---------------------------------------------------------------- team tags
+  const getTagging = () => ({ maxTeams: Number.isInteger(data.tagging?.maxTeams) ? data.tagging.maxTeams : 10 });
+  async function setTagging(input) {
+    const n = Math.round(Number(input?.maxTeams));
+    if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Enter a number of teams from 1 to 100.');
+    data.tagging = { maxTeams: n };
+    await save();
+    return getTagging();
+  }
+
+  return { getTagging, setTagging, getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
     getPayments, getPaymentsPublic, setPayments, normDomain, getSocial, getSocialPublic, setSocial };
 }

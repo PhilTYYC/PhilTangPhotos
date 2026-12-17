@@ -162,9 +162,35 @@ details[open] > summary .caret { transform: rotate(90deg); }
   --pad-x: 64px;      /* room at each side (for the arrows) */
   --pad-b: 24px;      /* room at the bottom */
   --below: 0px;       /* room for buttons under the photo (phones held upright) */
+  --tags: 46px;       /* the team tags strip under the photo */
   position: fixed; inset: 0; background: rgba(5,5,6,.94); display: none; z-index: 50;
 }
-.lightbox.open { display: grid; grid-template-rows: var(--bar) minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.lightbox.open { display: grid; grid-template-rows: var(--bar) minmax(0, 1fr) var(--tags); height: 100vh; height: 100dvh; }
+/* ---------- team tags strip under the photo, and the team picker */
+.lb-tags { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 16px calc(env(safe-area-inset-bottom)); overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; color: var(--muted); font-size: 13px; min-width: 0; }
+.lb-tags::-webkit-scrollbar { display: none; }
+.lb-tags .tags-label { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-right: 2px; }
+.lb-tags .tags-hint { flex: none; font-size: 12px; }
+.tag-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 14px; white-space: nowrap;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); color: var(--text); font-size: 13px; }
+.tag-chip.fixed { background: transparent; }
+.tag-chip.mine { border-color: var(--accent); }
+.tag-chip button { all: unset; cursor: pointer; display: grid; place-items: center; width: 18px; height: 18px; margin-right: -5px; border-radius: 50%; color: var(--muted); font-size: 15px; line-height: 1; }
+.tag-chip button:hover { color: #fff; background: rgba(255,255,255,.15); }
+.tag-add { flex: none; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px dashed rgba(255,255,255,.35); background: transparent; color: var(--text); cursor: pointer; font-size: 13px; white-space: nowrap; }
+.tag-add:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.tag-add:disabled { opacity: .45; cursor: default; }
+.tag-picker { position: fixed; left: 16px; bottom: calc(var(--tags) + 6px); z-index: 6; width: min(340px, calc(100vw - 32px)); max-height: min(420px, 60vh);
+  display: flex; flex-direction: column; background: #1b1c20; border: 1px solid var(--border, rgba(255,255,255,.15)); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+.tag-picker input { margin: 10px; width: auto; }
+.tag-picker .tp-list { overflow-y: auto; padding: 0 6px 8px; }
+.tag-picker .tp-head { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 8px 8px 4px; }
+.tag-picker .tp-opt { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+.tag-picker .tp-opt:hover, .tag-picker .tp-opt.active { background: rgba(255,255,255,.08); }
+.tag-picker .tp-opt.new { color: var(--accent); }
+.tag-picker .tp-empty { padding: 10px; color: var(--muted); font-size: 13px; }
+.tag-picker .tp-err { padding: 0 10px 8px; color: var(--danger); font-size: 13px; }
 .lightbox .lb-bar { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: var(--bar); color: var(--muted); min-width: 0; }
 /* File name shrinks and ends in "…"; the counter and the buttons always stay visible. */
 .lightbox .lb-bar .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
@@ -177,16 +203,16 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .lightbox .lb-stage img, .lightbox .lb-stage video {
   display: block; width: auto; height: auto; object-fit: contain; border-radius: 4px;
   max-width: calc(100vw - 2 * var(--pad-x));
-  max-height: calc(100vh - var(--bar) - var(--pad-b) - var(--below));
-  max-height: calc(100dvh - var(--bar) - var(--pad-b) - var(--below));
+  max-height: calc(100vh - var(--bar) - var(--pad-b) - var(--below) - var(--tags));
+  max-height: calc(100dvh - var(--bar) - var(--pad-b) - var(--below) - var(--tags));
 }
 .lightbox .lb-stage video { width: 100%; } /* videos have no natural size until loaded; let max-* bound them */
 /* AVI player (public/avi.js): the canvas keeps the clip's shape inside the same bounds as a photo. */
 .lightbox .lb-stage .avi-player {
   position: relative; border-radius: 4px; overflow: hidden; background: #000;
   aspect-ratio: var(--ar, 4 / 3);
-  width: min(calc(100vw - 2 * var(--pad-x)), calc((100vh - var(--bar) - var(--pad-b) - var(--below)) * var(--ar-n, 1.3333)));
-  width: min(calc(100vw - 2 * var(--pad-x)), calc((100dvh - var(--bar) - var(--pad-b) - var(--below)) * var(--ar-n, 1.3333)));
+  width: min(calc(100vw - 2 * var(--pad-x)), calc((100vh - var(--bar) - var(--pad-b) - var(--below) - var(--tags)) * var(--ar-n, 1.3333)));
+  width: min(calc(100vw - 2 * var(--pad-x)), calc((100dvh - var(--bar) - var(--pad-b) - var(--below) - var(--tags)) * var(--ar-n, 1.3333)));
 }
 .avi-player canvas { display: block; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
 .avi-player:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
@@ -222,7 +248,7 @@ details[open] > summary .caret { transform: rotate(90deg); }
 
 /* Short screens (e.g. a phone held sideways): slimmer top bar and margins so the photo gets the height. */
 @media (max-height: 500px) {
-  .lightbox { --bar: 40px; --pad-x: 56px; --pad-b: calc(6px + env(safe-area-inset-bottom)); }
+  .lightbox { --bar: 40px; --pad-x: 56px; --pad-b: 4px; --tags: 40px; }
   .lightbox .lb-bar { padding: 0 10px; font-size: 12px; }
   .lightbox .lb-bar .icon-btn { width: 32px; height: 32px; }
   .lb-nav { width: 40px; height: 56px; }
@@ -286,6 +312,11 @@ details[open] > summary .caret { transform: rotate(90deg); }
 /* The admin page's header stays at the top while the page scrolls. */
 /* Fixed, not sticky: it doesn't depend on the page's heights, so it holds in every browser. The body makes room for it. */
 body.admin-page { height: auto; min-height: 100%; padding-top: var(--header-h); }
+/* Wide tables scroll sideways inside their own card, so the page (and the header) stay the width of the screen. */
+@media (max-width: 760px) {
+  body.admin-page .card { overflow-x: auto; min-width: 0; }
+  body.admin-page .admin-wrap { padding: 16px 12px; }
+}
 body.admin-page .card, body.admin-page [id] { scroll-margin-top: calc(var(--header-h) + 12px); }
 body.admin-page .site-header { position: fixed; top: 0; left: 0; right: 0; z-index: 50; background: linear-gradient(180deg, #17181b, var(--bg)); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .admin-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
@@ -297,7 +328,7 @@ body.admin-page .site-header { position: fixed; top: 0; left: 0; right: 0; z-ind
 /* Dropbox link (3/4) with its password beside it (1/4); stacked on narrow screens. */
 .form-grid .link-row { display: grid; grid-template-columns: 3fr 1fr; gap: 12px 16px; }
 @media (max-width: 700px) { .form-grid .link-row { grid-template-columns: 1fr; } }
-.form-actions { display: flex; gap: 10px; margin-top: 16px; align-items: center; }
+.form-actions { display: flex; gap: 10px; margin-top: 16px; align-items: center; flex-wrap: wrap; }
 .error { color: var(--danger); font-size: 13px; }
 .ok { color: #7fc48a; font-size: 13px; }
 table { width: 100%; border-collapse: collapse; }
@@ -525,6 +556,8 @@ div.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .social-ico { display: inline-flex; vertical-align: -3px; }
 .social-ico.ig { color: #e1306c; }
 .social-ico.fb { color: #1877f2; }
+.team-ico { color: var(--accent); display: inline-flex; vertical-align: -2px; }
+.link-list .team-node + .fav-node { margin-top: 4px; padding-top: 0; border-top: 0; }
 .link-list .fav-node { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .link-list .fav-node .alias { display: flex; align-items: center; gap: 6px; }
 .link-list .fav-node .node-count { margin-left: auto; }
