@@ -671,6 +671,51 @@ app.put('/api/admin/links/:id/hidden', requireAdmin, async (c) => {
   return c.json({ ok: true, path: p, hidden: Boolean(b.hidden) });
 });
 
+// ---------------------------------------------------------------- favorites
+// A visitor stars files; the Favorites node shows them all as one album. The admin's own favorites are kept under 'admin'.
+const favOwner = (c) => c.get('visitor') || (c.get('isAdmin') ? 'admin' : '');
+// Files they may still see: the album exists, is unlocked on this device and the file isn't hidden.
+const favVisible = (c, link, p) => link && isUnlocked(c, link) && (c.get('isAdmin') || !isHidden(link, p));
+
+app.get('/api/favorites', requireVisitor, async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT link_id, path, name, kind, size, rev, created FROM favorites WHERE email = ?1 ORDER BY created DESC')
+    .bind(favOwner(c)).all();
+  const byId = new Map((await getLinks(c)).map((l) => [l.id, l]));
+  const out = [];
+  for (const r of results) {
+    const link = byId.get(r.link_id);
+    if (!link) continue; // album deleted
+    const locked = !isUnlocked(c, link);
+    if (!c.get('isAdmin') && isHidden(link, r.path)) continue;
+    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created, ...(locked ? { locked: true } : {}) });
+  }
+  return c.json(out);
+});
+
+// Star or unstar one file: { id, path, on, name?, size?, rev? }.
+app.put('/api/favorites', requireVisitor, async (c) => {
+  const b = await body(c);
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  let p;
+  try { p = normPath(b.path); } catch { return c.json({ error: 'Bad path.' }, 400); }
+  if (!link || !p) return c.json({ error: 'Unknown file.' }, 404);
+  const email = favOwner(c), db = c.env.DB;
+  if (b.on) {
+    if (!favVisible(c, link, p)) return c.json({ error: 'Unknown file.' }, 404);
+    const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 300) : p.split('/').pop();
+    const { n } = await db.prepare('SELECT COUNT(*) AS n FROM favorites WHERE email = ?1').bind(email).first();
+    if (n >= 5000) return c.json({ error: 'You can have up to 5,000 favorites.' }, 400);
+    const r = await db.prepare(`INSERT INTO favorites (email, link_id, path, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        ON CONFLICT(email, link_id, path) DO UPDATE SET name = excluded.name, size = excluded.size, rev = excluded.rev`)
+      .bind(email, link.id, p, name, kindOf(name), Number.isFinite(b.size) ? b.size : null, typeof b.rev === 'string' ? b.rev.slice(0, 100) : '', new Date().toISOString()).run();
+    if (r.meta.changes) track(c, 'favorite_add', link, p);
+  } else {
+    const r = await db.prepare('DELETE FROM favorites WHERE email = ?1 AND link_id = ?2 AND path = ?3').bind(email, link.id, p).run();
+    if (r.meta.changes) track(c, 'favorite_remove', link, p);
+  }
+  return c.json({ ok: true, on: Boolean(b.on) });
+});
+
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Sizes big enough to be worth taking: never served without the watermark.
 const LARGE_SIZES = new Set(['w960h640', 'w1024h768', 'w2048h1536']);

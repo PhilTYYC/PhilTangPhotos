@@ -41,6 +41,13 @@
   const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
   let isAdmin = false;
   let mediaItems = [];    // image/video entries in current folder, for the lightbox
+  // Favorites: starred files from any album, shown together under the Favorites node. Keys are "albumId|path".
+  const FAV_LINK = { id: '', alias: 'Favorites', fav: true };
+  const inFav = () => Boolean(current?.link?.fav);
+  let favList = [];        // [{ linkId, album, albumDate, path, name, kind, size, rev, added, locked? }]
+  let favs = new Set();    // keys of the starred files
+  let favRef = new Map();  // in the Favorites view: tile key -> its favorite
+  let favDirty = false;    // a favorite was removed in the viewer: redraw the Favorites album when it closes
   let lbIndex = -1;
   let loadToken = 0;
 
@@ -94,14 +101,17 @@
     // The About me and FAQ pages: always the last nodes of the tree.
     const aboutNode = Object.entries(PAGES).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
+    // Favorites: right under the album tree.
+    const favNode = `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !aboutOpen}">
+        <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>`;
     if (!shown.length) {
-      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + aboutNode;
+      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode;
       return;
     }
 
     const years = groupBy(shown, (l) => (l.date ? l.date.slice(0, 4) : 'Undated'));
     const yearKeys = [...years.keys()].sort((a, b) => (a === 'Undated') - (b === 'Undated') || b.localeCompare(a));
-    const cur = current?.link;
+    const cur = inFav() ? null : current?.link;
     const curKeys = cur ? (() => {
       const y = cur.date ? cur.date.slice(0, 4) : 'Undated', t = cur.eventType || 'Other', c = groupLabel(cur);
       return new Set([`y:${y}`, `t:${y}|${t}`, `c:${y}|${t}|${c}`]);
@@ -138,7 +148,7 @@
         }).join('');
         return node(tKey, isOpen(tKey, false), esc(t), inType.length, 'n-type', catNodes + albumItems(inType.filter((l) => !groupLabel(l))));
       }).join(''));
-    }).join('') + aboutNode;
+    }).join('') + favNode + aboutNode;
   }
 
   // Remember the user's own expand/collapse choices (click fires before the details element toggles).
@@ -188,6 +198,7 @@
 
   function openLink(link, path = '', file = '', push = false) {
     leaveAbout();
+    favDirty = false;
     current = { link, path };
     pendingFile = file;
     setHash(link, path, '', push);
@@ -324,8 +335,15 @@
     crumbs.innerHTML = html;
   }
 
-  const apiUrl = (kind, extra) => `/api/dropbox/${kind}?` + new URLSearchParams({ id: current.link.id, ...extra });
-  const checkUrl = (p) => '/api/credits/check?' + new URLSearchParams({ id: current.link.id, path: p });
+  // In the Favorites view a tile's path is its key ("albumId|path"): send its own album and path.
+  const target = (p) => {
+    if (!inFav()) return { id: current.link.id, path: p };
+    const f = favRef.get(p);
+    return f ? { id: f.linkId, path: f.path } : { id: '', path: p };
+  };
+  // Same order as always (id, path, …) so a favorite's preview has the album's exact address and comes from the cache.
+  const apiUrl = (kind, extra) => { const t = target(extra.path); return `/api/dropbox/${kind}?` + new URLSearchParams({ id: t.id, ...extra, path: t.path }); };
+  const checkUrl = (p) => '/api/credits/check?' + new URLSearchParams(target(p));
 
   async function loadFolder() {
     const token = ++loadToken;
@@ -426,7 +444,7 @@
       const viewer = $('viewer');
       const top = [...viewer.querySelectorAll('.tile[data-file]')].find((t) => t.getBoundingClientRect().bottom > viewer.getBoundingClientRect().top);
       const keep = top?.dataset.file;
-      renderEntries(lastRender.entries, lastRender.info);
+      if (lastRender.fav) renderFavorites(); else renderEntries(lastRender.entries, lastRender.info);
       if (keep) [...viewer.querySelectorAll('.tile[data-file]')].find((t) => t.dataset.file === keep)?.scrollIntoView({ block: 'start' });
     }
   });
@@ -454,22 +472,143 @@
     if (files.length) {
       const thumbSize = gridThumbSize();
       html += `<div class="section-title">Files · ${files.length}</div><div class="grid files">` +
-        files.map((f) => {
-          const thumb = f.kind === 'image' || f.kind === 'video'
-            ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '' }))}">`
-            : `<span class="icon">${icon.file}</span>`;
-          // A div, not a <button>: it holds its own download button.
-          return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
-            <div class="thumb">${thumb}</div>
-            ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
-            <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
-            ${admin ? hideBtn(f) : ''}
-            <div class="name">${esc(f.name)}</div></div>`;
-        }).join('') + '</div>';
+        files.map((f) => fileTile(f, thumbSize, admin)).join('') + '</div>';
     }
     viewer.innerHTML = html;
     watchGrid();
   }
+  function fileTile(f, thumbSize, admin) {
+    const thumb = f.kind === 'image' || f.kind === 'video'
+      ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '' }))}">`
+      : '<span class="icon">📄</span>';
+    // A div, not a <button>: it holds its own download, star and hide buttons.
+    return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
+      <div class="thumb">${thumb}</div>
+      ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
+      ${starBtn(favKey(f), f.name, 'tile-fav')}
+      <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
+      ${admin ? hideBtn(f) : ''}
+      <div class="name">${esc(f.name)}</div></div>`;
+  }
+
+  // ------------------------------------------------------------ favorites
+  const STAR_PATH = 'M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z';
+  const STAR_ON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="${STAR_PATH}"/></svg>`;
+  const starSvg = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="${STAR_PATH}"/></svg>`;
+  const favKey = (f) => (inFav() ? f.path : `${current.link.id}|${f.path}`);
+  const starLabel = (on, name) => (on ? `Remove ${name} from favorites` : `Add ${name} to favorites`);
+  const starBtn = (key, name, cls) => { const on = favs.has(key);
+    return `<button type="button" class="${cls}" data-fav="${esc(key)}" aria-pressed="${on}" aria-label="${esc(starLabel(on, name))}" title="${on ? 'Remove from favorites' : 'Add to favorites'}">${starSvg}</button>`; };
+  function showStar(btn, on, name) {
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? 'Remove from favorites' : 'Add to favorites';
+    if (name) btn.setAttribute('aria-label', starLabel(on, name));
+  }
+  async function loadFavorites() {
+    try {
+      const r = await fetch('/api/favorites');
+      if (!r.ok) return;
+      favList = await r.json();
+      favs = new Set(favList.map((f) => `${f.linkId}|${f.path}`));
+    } catch { /* keep what we have */ }
+  }
+  // Star or unstar a file (key "albumId|path"); item gives its name, size and revision when adding.
+  async function toggleFav(key, item) {
+    const cut = key.indexOf('|');
+    const linkId = key.slice(0, cut), path = key.slice(cut + 1);
+    const on = !favs.has(key);
+    const link = links.find((l) => l.id === linkId);
+    // Show it straight away; put it back if the server says no.
+    const apply = (state) => {
+      if (state) {
+        favs.add(key);
+        if (!favList.some((f) => f.linkId === linkId && f.path === path)) favList.unshift({ linkId, album: link?.alias || '', albumDate: link?.date || '', path,
+          name: item?.name || path.split('/').pop(), kind: item?.kind || 'file', size: item?.size ?? null, rev: item?.rev || '', added: new Date().toISOString() });
+      } else {
+        favs.delete(key);
+        favList = favList.filter((f) => !(f.linkId === linkId && f.path === path));
+      }
+      document.querySelectorAll(`[data-fav="${CSS.escape(key)}"]`).forEach((b) => showStar(b, state, item?.name));
+      renderList();
+    };
+    apply(on);
+    try {
+      const res = await fetch('/api/favorites', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: linkId, path, on, name: item?.name, size: item?.size, rev: item?.rev }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not change your favorites.');
+      if (lbIndex >= 0) toast(on ? 'Added to favorites' : 'Removed from favorites');
+    } catch (err) {
+      apply(!on);
+      alert(err.message);
+      return;
+    }
+    // In the Favorites album an unstarred file leaves it (once the viewer closes, if it's open).
+    if (inFav() && !on) { if (lbIndex >= 0) favDirty = true; else renderFavorites(true); }
+  }
+  // The address for the Favorites album, with the open photo (f = its key).
+  function setFavHash(file, push = false) {
+    const hash = '#favorites' + (file ? '&' + new URLSearchParams({ f: file }) : '');
+    if (location.hash === hash) return;
+    if (push) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
+  }
+  async function openFavorites(push = false, file = '') {
+    if (!aboutCanLeave()) return;
+    if (lbIndex >= 0) closeLightbox();
+    leaveAbout();
+    loadToken++; // ignore a folder still loading
+    pendingFile = ''; favDirty = false;
+    current = { link: FAV_LINK, path: '' };
+    setFavHash('', push);
+    renderList();
+    $('viewerBar').hidden = false;
+    $('viewerTitle').innerHTML = `<span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites`;
+    $('crumbs').hidden = true;
+    $('viewer').innerHTML = '<div class="spinner"></div>';
+    updatePaneBar();
+    setFiltersOpen(false, false);
+    if (isPhone.matches) { setPaneCollapsed(true); scrollToViewer(); }
+    const token = loadToken;
+    await loadFavorites();
+    if (token !== loadToken || !inFav()) return;
+    renderList();
+    renderFavorites();
+    if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) openLightbox(i); }
+  }
+  // Grouped by album, newest album first; files in name order.
+  function renderFavorites(keepScroll = false) {
+    lastRender = { fav: true };
+    const viewer = $('viewer');
+    const y = scrollY;
+    const shown = favList.filter((f) => !f.locked);
+    const lockedN = favList.length - shown.length;
+    const items = shown.map((f) => ({ ...f, key: `${f.linkId}|${f.path}` }));
+    favRef = new Map(items.map((f) => [f.key, f]));
+    const groups = new Map();
+    for (const f of items) { if (!groups.has(f.linkId)) groups.set(f.linkId, []); groups.get(f.linkId).push(f); }
+    const order = [...groups.values()].sort((a, b) => (b[0].albumDate || '').localeCompare(a[0].albumDate || '') || a[0].album.localeCompare(b[0].album));
+    const lockedNote = lockedN ? `<div class="hidden-note fav-note">${lockedN} favorite${lockedN === 1 ? ' is' : 's are'} in password-protected albums. Open those albums and enter the password to see ${lockedN === 1 ? 'it' : 'them'} here.</div>` : '';
+    if (!items.length) {
+      mediaItems = [];
+      viewer.innerHTML = lockedNote + '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>';
+      return;
+    }
+    const thumbSize = gridThumbSize();
+    const tiles = [];
+    let html = lockedNote;
+    for (const g of order) {
+      g.sort((a, b) => collator.compare(a.path, b.path));
+      const view = g.map((f) => ({ ...f, path: f.key })); // tiles and the viewer address files by key
+      tiles.push(...view);
+      html += `<div class="section-title"><button type="button" class="link-btn fav-album" data-goto-album="${esc(g[0].linkId)}" title="Open this album">${esc(g[0].album)}</button> · ${g.length}</div>
+        <div class="grid files">${view.map((f) => fileTile(f, thumbSize, false)).join('')}</div>`;
+    }
+    mediaItems = tiles.filter((f) => f.kind === 'image' || f.kind === 'video');
+    viewer.innerHTML = html;
+    watchGrid();
+    if (keepScroll) scrollTo({ top: y });
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
   // The server has no Dropbox connected: nothing can be shown.
   function renderUnavailable() {
@@ -716,13 +855,15 @@
     $('lbPos').textContent = `${i + 1} / ${mediaItems.length}`;
     $('lbSize').textContent = item.size != null ? `  ·  ${fmtSize(item.size)}` : '';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
+    $('lbFav').dataset.fav = favKey(item);
+    showStar($('lbFav'), favs.has(favKey(item)), item.name);
     updateDownloadHint(item.path);
     $('lbPrev').hidden = mediaItems.length < 2;
     $('lbNext').hidden = mediaItems.length < 2;
     $('lightbox').classList.add('open');
     if (current) {
       const addStep = push && !wasOpen; // Next/Previous replace the step instead of adding one per photo
-      setHash(current.link, current.path, item.path, addStep);
+      if (inFav()) setFavHash(item.path, addStep); else setHash(current.link, current.path, item.path, addStep);
       if (addStep) lbPushed = true;
     }
     // Warm the next image.
@@ -739,7 +880,8 @@
     $('lightbox').classList.remove('open');
     clearStage();
     lbIndex = -1;
-    if (current) setHash(current.link, current.path);
+    if (inFav()) { setFavHash(''); if (favDirty) { favDirty = false; renderFavorites(true); } }
+    else if (current) setHash(current.link, current.path);
   }
 
   // Share the link to the photo on screen: the phone's share sheet where there is one, otherwise copy it.
@@ -753,7 +895,15 @@
   }
   $('lbShare').addEventListener('click', async () => {
     const item = mediaItems[lbIndex];
-    const url = location.href;
+    let url = location.href;
+    if (inFav() && item) { // share the photo in its own album
+      const f = favRef.get(item.path);
+      const q = new URLSearchParams({ a: f.linkId });
+      const folder = f.path.slice(0, f.path.lastIndexOf('/'));
+      if (folder) q.set('p', folder);
+      q.set('f', f.path);
+      url = `${location.origin}${location.pathname}#${q}`;
+    }
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       try { await navigator.share({ title: item ? item.name : document.title, url }); } catch { /* cancelled */ }
       return;
@@ -810,6 +960,7 @@
 
   // ------------------------------------------------------------ events
   $('linkList').addEventListener('click', (e) => {
+    if (e.target.closest('button[data-fav-open]')) { if (!inFav() || aboutOpen) openFavorites(true); return; }
     const pg = e.target.closest('button[data-page]');
     if (pg) { if (!aboutOpen || pageKey !== pg.dataset.page) openAbout(true, pg.dataset.page); return; }
     const btn = e.target.closest('button[data-id]');
@@ -853,6 +1004,16 @@
     if (dl) { e.stopPropagation(); downloadFile(dl.dataset.download); return; }
     const hide = e.target.closest('[data-hide]');
     if (hide) { e.stopPropagation(); toggleHidden(hide); return; }
+    const star = e.target.closest('[data-fav]');
+    if (star) {
+      e.stopPropagation();
+      const tile = star.closest('[data-file]');
+      const item = inFav() ? favRef.get(tile.dataset.file) : lastRender?.entries?.find((x) => x.path === tile.dataset.file);
+      toggleFav(star.dataset.fav, item);
+      return;
+    }
+    const goto = e.target.closest('[data-goto-album]');
+    if (goto) { const link = links.find((l) => l.id === goto.dataset.gotoAlbum); if (link) openLink(link, '', '', true); return; }
     const folder = e.target.closest('[data-folder]');
     if (folder) { current.path = folder.dataset.folder; setHash(current.link, current.path, '', true); loadFolder(); return; }
     const file = e.target.closest('[data-file]');
@@ -869,6 +1030,7 @@
   });
 
   $('lbClose').addEventListener('click', userCloseLightbox);
+  $('lbFav').addEventListener('click', () => { const item = mediaItems[lbIndex]; if (item) toggleFav($('lbFav').dataset.fav, item); });
   $('lbPrev').addEventListener('click', () => step(-1));
   $('lbNext').addEventListener('click', () => step(1));
   $('lightbox').addEventListener('click', (e) => { if (e.target.id === 'lbStage') userCloseLightbox(); });
@@ -1279,6 +1441,7 @@
       $('linkList').innerHTML = '<li class="empty">Could not load albums.</li>';
       return;
     }
+    await loadFavorites();
     fillMonths();
     refresh();
     openFromHash();
@@ -1288,6 +1451,13 @@
 
   // Show whatever the address describes (page load, Back/Forward, or a link pasted into the tab).
   function openFromHash() {
+    if (/^#favorites(&|$)/.test(location.hash)) {
+      const file = new URLSearchParams(location.hash.slice(1)).get('f') || '';
+      if (!inFav() || aboutOpen) return openFavorites(false, file);
+      if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) return openLightbox(i); }
+      if (lbIndex >= 0) closeLightbox();
+      return;
+    }
     const pk = pageFromHash();
     if (pk) { if (!aboutOpen || pageKey !== pk) openAbout(false, pk); return; }
     const h = new URLSearchParams(location.hash.slice(1));

@@ -1,4 +1,5 @@
 :root {
+  --fav: #f5c542;
   /* MV Boli ships with Windows; other devices use the nearest handwriting-style font they have. */
   --brand-font: "MV Boli", "Segoe Print", "Bradley Hand", "Chalkboard SE", cursive;
   --bg: #111214;
@@ -491,6 +492,24 @@ div.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .tile:hover .tile-dl, .tile-dl:focus-visible { opacity: 1; }
 .tile-dl:hover { background: var(--accent); border-color: var(--accent); color: #111; }
 @media (hover: none) { .tile-dl { opacity: .9; width: 34px; height: 34px; } }
+
+/* ---------- favorites: a star on each file and in the viewer; filled in gold when starred */
+.tile-fav { position: absolute; top: 6px; left: 6px; width: 30px; height: 30px; display: grid; place-items: center; padding: 0;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 7px; background: rgba(0,0,0,.6); color: #fff; cursor: pointer;
+  opacity: .75; transition: opacity .15s, background .15s, border-color .15s, color .15s; }
+.tile:hover .tile-fav, .tile-fav:focus-visible { opacity: 1; }
+.tile-fav:hover { border-color: var(--fav); color: var(--fav); }
+.tile-fav svg, .lb-fav svg { fill: none; }
+.tile-fav[aria-pressed="true"], .lb-fav[aria-pressed="true"] { opacity: 1; color: var(--fav); }
+.tile-fav[aria-pressed="true"] svg, .lb-fav[aria-pressed="true"] svg { fill: currentColor; }
+.tile .tile-fav ~ .badge, .tile .badge { left: 42px; }
+@media (hover: none) { .tile-fav { opacity: .9; width: 34px; height: 34px; } .tile .badge { left: 46px; } }
+.fav-star { color: var(--fav); display: inline-flex; vertical-align: -2px; }
+.link-list .fav-node { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.link-list .fav-node .alias { display: flex; align-items: center; gap: 6px; }
+.link-list .fav-node .node-count { margin-left: auto; }
+.fav-album { font: inherit; text-transform: inherit; letter-spacing: inherit; }
+.fav-note { border-color: var(--line); color: var(--muted); }
 
 /* ---------- admin: hide a folder or file from visitors (crossed-out eye) */
 .tile-hide { position: absolute; top: 6px; right: 42px; width: 30px; height: 30px; display: grid; place-items: center; padding: 0;

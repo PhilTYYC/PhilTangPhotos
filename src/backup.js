@@ -18,6 +18,7 @@ const TABLES = [
   ['activity', 'activity'],
   ['credits', 'downloads-ledger'],
   ['allowances', 'allowances'],
+  ['favorites', 'favorites'],
 ];
 const GZIP_OVER = 1024 * 1024;
 
