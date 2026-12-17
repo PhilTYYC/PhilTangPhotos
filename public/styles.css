@@ -256,6 +256,13 @@ details[open] > summary .caret { transform: rotate(90deg); }
     box-shadow: 0 6px 16px rgba(0,0,0,.45);
   }
   .right { min-height: 70vh; }
+  /* The filters and the album tree scroll together as one pane (desktop keeps the filters fixed above the tree). */
+  .left { overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+  .left .link-list { overflow: visible; flex: none; }
+  /* Collapsed Filters row: 2.5rem tall and pinned to the top of the pane while the album tree scrolls under it.
+     Expanded, it scrolls away with the tree. */
+  .filters.closed { position: sticky; top: 0; z-index: 3; background: var(--panel); flex: none;
+    height: 2.5rem; min-height: 2.5rem; padding-top: 0; padding-bottom: 0; align-content: center; gap: 0; }
 
   /* Hidden pane: only a 1rem bar with the selected album. */
   .left.collapsed { max-height: none; }
@@ -276,6 +283,11 @@ details[open] > summary .caret { transform: rotate(90deg); }
 @media (min-width: 761px) { .mobile-only { display: none !important; } }
 
 /* ---------- admin */
+/* The admin page's header stays at the top while the page scrolls. */
+/* Fixed, not sticky: it doesn't depend on the page's heights, so it holds in every browser. The body makes room for it. */
+body.admin-page { height: auto; min-height: 100%; padding-top: var(--header-h); }
+body.admin-page .card, body.admin-page [id] { scroll-margin-top: calc(var(--header-h) + 12px); }
+body.admin-page .site-header { position: fixed; top: 0; left: 0; right: 0; z-index: 50; background: linear-gradient(180deg, #17181b, var(--bg)); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .admin-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 20px; }
 .card h2 { margin: 0 0 14px; font-size: 16px; font-weight: 500; }
@@ -367,7 +379,7 @@ body.gated .layout { filter: blur(6px); pointer-events: none; user-select: none;
   .site-header { position: sticky; top: 0; z-index: 30; }
   .left { top: var(--header-h); max-height: calc(85vh - var(--header-h)); max-height: calc(85dvh - var(--header-h)); }
   /* Collapsed Filters row: a slim 2rem bar. */
-  .filters.closed { height: 2rem; padding: 0 16px; align-content: center; gap: 0; }
+  .filters.closed { padding: 0 16px; align-content: center; gap: 0; }
   .filters.closed .filters-toggle { padding: 0; }
 }
 
@@ -505,6 +517,14 @@ div.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .tile .tile-fav ~ .badge, .tile .badge { left: 42px; }
 @media (hover: none) { .tile-fav { opacity: .9; width: 34px; height: 34px; } .tile .badge { left: 46px; } }
 .fav-star { color: var(--fav); display: inline-flex; vertical-align: -2px; }
+/* Instagram / Facebook links under the pages */
+.link-list .social-node.first { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.link-list .social-node + .social-node { margin-top: 4px; }
+.link-list .social-link { display: block; text-decoration: none; color: inherit; }
+.link-list .social-link .alias { display: flex; align-items: center; gap: 8px; }
+.social-ico { display: inline-flex; vertical-align: -3px; }
+.social-ico.ig { color: #e1306c; }
+.social-ico.fb { color: #1877f2; }
 .link-list .fav-node { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .link-list .fav-node .alias { display: flex; align-items: center; gap: 6px; }
 .link-list .fav-node .node-count { margin-left: auto; }

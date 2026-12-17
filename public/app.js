@@ -101,11 +101,14 @@
     // The About me and FAQ pages: always the last nodes of the tree.
     const aboutNode = Object.entries(PAGES).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
+    // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
+    const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
+        <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
     // Favorites: right under the album tree.
     const favNode = `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !aboutOpen}">
         <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>`;
     if (!shown.length) {
-      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode;
+      list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode + socialNode;
       return;
     }
 
@@ -148,8 +151,12 @@
         }).join('');
         return node(tKey, isOpen(tKey, false), esc(t), inType.length, 'n-type', catNodes + albumItems(inType.filter((l) => !groupLabel(l))));
       }).join(''));
-    }).join('') + favNode + aboutNode;
+    }).join('') + favNode + aboutNode + socialNode;
   }
+  const SOCIAL_ICONS = {
+    instagram: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.4" cy="6.6" r="1.1" fill="currentColor" stroke="none"/></svg>',
+    facebook: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M13.3 21.9v-7.1h2.4l.4-2.8h-2.8v-1.8c0-.8.2-1.4 1.4-1.4h1.5V6.3a19 19 0 0 0-2.2-.1c-2.2 0-3.7 1.3-3.7 3.8V12H7.9v2.8h2.4v7.1z" fill="var(--panel, #fff)"/></svg>',
+  };
 
   // Remember the user's own expand/collapse choices (click fires before the details element toggles).
   $('linkList').addEventListener('click', (e) => {
@@ -239,14 +246,15 @@
   $('paneBar').addEventListener('click', () => setPaneCollapsed(false));
   $('hidePane').addEventListener('click', () => setPaneCollapsed(true));
 
-  // Phones: swipe up on the pane hides it (unless the swipe was scrolling the album list); swipe down on the album
+  // Phones: swipe up on the pane hides it (unless the swipe was scrolling the pane); swipe down on the album
   // name (the slim bar, or the title above the photos) shows it again.
   function onSwipe(el, handler) {
     let start = null;
-    const listTop = () => $('linkList').scrollTop;
+    // On phones the whole pane (filters + album tree) scrolls; on desktop only the tree does.
+    const listTop = () => leftPane.scrollTop + $('linkList').scrollTop;
     el.addEventListener('touchstart', (e) => {
       const t = e.touches[0];
-      start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), list: listTop(), inList: !!e.target.closest('.link-list') } : null;
+      start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), list: listTop(), inList: !!e.target.closest('#leftPane') } : null;
     }, { passive: true });
     el.addEventListener('touchend', (e) => {
       if (!start || !isPhone.matches) return;

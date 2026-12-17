@@ -26,9 +26,9 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=44894e5c13" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=3f1a641a9e" onerror="ptpRetry(this)">
 </head>
-<body>
+<body class="admin-page">
   <header class="site-header">
     <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
     <nav><a href="/">← Back to site</a> &nbsp; <button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
@@ -251,6 +251,21 @@
           <p class="hint">Every night at midnight (Alberta time) a backup of all the site's data — albums, settings, visitors, activity, downloads and allowances — is emailed to your inbox.</p>
         </form>
       </section>
+
+      <section class="card" id="socialCard" style="grid-column:1 / -1">
+        <h2>Social media</h2>
+        <p class="hint" style="margin:0 0 14px">Accounts filled in here are shown on the site, under the album list, as the icon and name, linking to the account. Leave one blank to hide it.</p>
+        <form id="socialForm" autocomplete="off">
+          <div class="form-grid">
+            <div class="row"><label for="igAccount"><span class="social-ico ig"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.4" cy="6.6" r="1.1" fill="currentColor" stroke="none"/></svg></span> Instagram account</label><input type="text" id="igAccount" placeholder="@yourname or instagram.com/yourname" spellcheck="false"></div>
+            <div class="row"><label for="igName">Name shown</label><input type="text" id="igName" maxlength="60" placeholder="Blank = @yourname"></div>
+            <div class="row"><label for="fbAccount"><span class="social-ico fb"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M13.3 21.9v-7.1h2.4l.4-2.8h-2.8v-1.8c0-.8.2-1.4 1.4-1.4h1.5V6.3a19 19 0 0 0-2.2-.1c-2.2 0-3.7 1.3-3.7 3.8V12H7.9v2.8h2.4v7.1z" fill="var(--panel, #fff)"/></svg></span> Facebook page</label><input type="text" id="fbAccount" placeholder="facebook.com/yourpage" spellcheck="false"></div>
+            <div class="row"><label for="fbName">Name shown</label><input type="text" id="fbName" maxlength="60" placeholder="Blank = the page name in the link"></div>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit" id="socialSave">Save social media</button><span id="socialMsg"></span></div>
+          <p class="hint" id="socialLinks"></p>
+        </form>
+      </section>
     </div>
 
     <section class="card" style="margin-top:20px" id="photosDbxCard">
@@ -424,7 +439,7 @@
       }
       ($('email').value ? $('password') : $('email')).focus();
     }
-    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
+    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadSocial(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
 
     async function loadLinks() {
       links = await api('GET', '/api/links');
@@ -972,6 +987,27 @@
       $('mailStatus').textContent = check.ok ? '✓ ' + check.message : '⚠ ' + check.error;
       $('mailStatus').className = 'hint ' + (check.ok ? 'ok' : 'error');
     }
+    // ---------------- social media
+    function showSocial(s) {
+      $('igAccount').value = s.instagram?.url || ''; $('igName').value = s.instagram?.name || '';
+      $('fbAccount').value = s.facebook?.url || ''; $('fbName').value = s.facebook?.name || '';
+      const shown = [['Instagram', s.instagram], ['Facebook', s.facebook]].filter(([, v]) => v);
+      $('socialLinks').innerHTML = shown.length ? 'On the site: ' + shown.map(([k, v]) => `${k} <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.name)}</a>`).join(' · ') : 'Nothing is shown on the site.';
+    }
+    async function loadSocial() { showSocial(await api('GET', '/api/admin/social')); }
+    $('socialForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('socialSave').disabled = true;
+      try {
+        showSocial(await api('PUT', '/api/admin/social', {
+          instagram: { account: $('igAccount').value, name: $('igName').value },
+          facebook: { account: $('fbAccount').value, name: $('fbName').value },
+        }));
+        say('socialMsg', 'Saved.', true);
+      } catch (err) { say('socialMsg', err.message, false); }
+      finally { $('socialSave').disabled = false; }
+    });
+
     async function loadMailSettings() {
       const s = await api('GET', '/api/admin/email-settings');
       $('smtpHost').value = s.host || '';

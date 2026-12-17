@@ -179,6 +179,45 @@ export function createSettings(env, data) {
     await save();
   }
 
+  // ---------------------------------------------------------------- social media accounts (Instagram, Facebook)
+  // Each is { url, name }: shown on the site as its icon and name, linking to the account. Blank = not shown.
+  const SOCIAL = {
+    instagram: { hosts: /^(www\.)?instagram\.com$/i, base: 'https://www.instagram.com/', label: 'Instagram', handle: /^[A-Za-z0-9._]{1,30}$/ },
+    facebook: { hosts: /^((www|m|web)\.)?(facebook|fb)\.com$/i, base: 'https://www.facebook.com/', label: 'Facebook', handle: /^[A-Za-z0-9.\-]{2,80}$/ },
+  };
+  /** "@name", "name" or a full link to the account → { url, handle }; throws a message if it isn't one. */
+  function socialUrl(kind, raw) {
+    const s = SOCIAL[kind], v = String(raw || '').trim();
+    if (!v) return null;
+    const bare = v.replace(/^@/, '');
+    if (s.handle.test(bare)) return { url: s.base + bare, handle: bare };
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(v) ? v : 'https://' + v); } catch { throw new Error(`Enter your ${s.label} name or a link to it.`); }
+    if (!s.hosts.test(u.hostname) || u.pathname.length < 2) throw new Error(`The ${s.label} link must be to an account on ${s.base.replace('https://www.', '').replace(/\/$/, '')}.`);
+    // Standard address, without tracking bits; Facebook profiles without a username keep their ?id=.
+    const keepId = /\/profile\.php$/i.test(u.pathname) && u.searchParams.get('id');
+    const path = u.pathname.replace(/\/+$/, '');
+    const url = s.base.replace(/\/$/, '') + path + (keepId ? '?id=' + encodeURIComponent(keepId) : '');
+    const handle = keepId ? '' : decodeURIComponent(path.split('/').filter(Boolean).pop() || '');
+    return { url, handle: handle || s.label };
+  }
+  const getSocial = () => ({ instagram: data.social?.instagram || null, facebook: data.social?.facebook || null });
+  /** The configured ones, in display order, for the public site. */
+  const getSocialPublic = () => Object.keys(SOCIAL).map((kind) => data.social?.[kind] && { kind, ...data.social[kind] }).filter(Boolean);
+  async function setSocial(input) {
+    const next = {};
+    for (const kind of Object.keys(SOCIAL)) {
+      const i = input?.[kind] || {};
+      const r = socialUrl(kind, i.account);
+      if (!r) continue;
+      const name = String(i.name || '').trim().slice(0, 60) || (kind === 'instagram' ? '@' + r.handle : r.handle);
+      next[kind] = { url: r.url, name };
+    }
+    if (Object.keys(next).length) data.social = next; else delete data.social;
+    await save();
+    return getSocial();
+  }
+
   return { getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
-    getPayments, getPaymentsPublic, setPayments, normDomain };
+    getPayments, getPaymentsPublic, setPayments, normDomain, getSocial, getSocialPublic, setSocial };
 }

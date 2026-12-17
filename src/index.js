@@ -323,7 +323,14 @@ const adminLink = (c) => ({ passwordEnc, ...l }) => ({
 });
 
 app.get('/api/config', (c) => {
-  return c.json({ dropboxApi: dropboxApiEnabled(c.env) });
+  return c.json({ dropboxApi: dropboxApiEnabled(c.env), social: c.get('settings').getSocialPublic() });
+});
+
+// Instagram and Facebook accounts shown on the site.
+app.get('/api/admin/social', requireAdmin, (c) => c.json(c.get('settings').getSocial()));
+app.put('/api/admin/social', requireAdmin, async (c) => {
+  try { return c.json(await c.get('settings').setSocial(await body(c))); }
+  catch (e) { return c.json({ error: e.message }, 400); }
 });
 
 app.get('/api/links', requireVisitor, async (c) => {
