@@ -16,9 +16,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Watermarked previews kept for good (up to THUMB_CAP, least-viewed removed first). See src/previews.js.
+  // Previews kept for good, up to THUMB_BYTES_CAP bytes (9 GB, under R2's free 10 GB) or THUMB_CAP previews. See src/previews.js.
   "r2_buckets": [{ "binding": "THUMBS", "bucket_name": "phil-tang-photos-previews" }],
-  "vars": { "THUMB_CAP": "100000" },
+  "vars": { "THUMB_CAP": "200000", "THUMB_BYTES_CAP": "9000000000" },
   // Draws the watermark on previews.
   "images": { "binding": "IMAGES" },
   // Every hour: Dropbox backup (if connected). The run that is midnight in America/Edmonton also emails a backup.

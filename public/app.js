@@ -498,13 +498,18 @@
     viewer.innerHTML = html;
     watchGrid();
   }
+  // Grid sizes come from the server plain: the watermark is drawn over them here (class "wm"). Bigger tiles
+  // (1–2 per row) use a viewer-size preview, which already has it burned in.
+  const PLAIN_SIZES = new Set(['w256h256', 'w480h320', 'w640h480']);
   function fileTile(f, thumbSize, admin) {
-    const thumb = f.kind === 'image' || f.kind === 'video'
-      ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '' }))}">`
+    const pic = f.kind === 'image' || f.kind === 'video';
+    const overlay = pic && PLAIN_SIZES.has(thumbSize);
+    const thumb = pic
+      ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '', ...(overlay ? { p: '1' } : {}) }))}">`
       : '<span class="icon">📄</span>';
     // A div, not a <button>: it holds its own download, star and hide buttons.
     return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
-      <div class="thumb">${thumb}</div>
+      <div class="thumb${overlay ? ' wm' : ''}">${thumb}</div>
       ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
       ${starBtn(favKey(f), f.name, 'tile-fav')}
       <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
@@ -649,25 +654,30 @@
   async function loadTeams() {
     try { const r = await fetch('/api/teams'); if (r.ok) teamsInfo = await r.json(); } catch { /* keep what we have */ }
   }
-  async function loadFileTags(item) {
+  // quiet: refresh the photo on screen without blanking the strip (after a tag change, with the picker open).
+  async function loadFileTags(item, quiet = false) {
     const key = favKey(item), t = target(item.path);
-    fileTags = { key, loading: true };
-    renderTags();
+    if (!quiet) {
+      closePicker();
+      fileTags = { key, loading: true };
+      renderTags();
+    }
     try {
       const r = await fetch('/api/tags?' + new URLSearchParams({ id: t.id, path: t.path }));
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || '');
       if (fileTags?.key !== key) return; // moved on to another photo
-      fileTags = { key, item, ...d };
+      fileTags = { key, item, ...d, pickSuggest: quiet ? fileTags.pickSuggest : null };
     } catch {
       if (fileTags?.key !== key) return;
+      if (quiet) return;
       fileTags = { key, item, error: true };
     }
     renderTags();
+    if (pickerOpen()) renderPicker();
   }
   function renderTags() {
     const box = $('lbTags'), f = fileTags;
-    closePicker();
     const label = `<span class="tags-label">${TAG_ICON} Teams</span>`;
     if (!f || f.loading) { box.innerHTML = label; return; }
     if (f.error) { box.innerHTML = label + '<span class="tags-hint">Teams aren\'t available right now.</span>'; return; }
@@ -677,14 +687,35 @@
     }
     const chips = f.tags.map((t) => `<span class="tag-chip${t.mine ? ' mine' : ''}" title="${t.by ? 'Added by ' + esc(t.by) : t.mine ? 'You added this' : ''}">${esc(t.team)}${t.removable
       ? `<button type="button" data-untag="${esc(t.team)}" aria-label="Remove ${esc(t.team)}" title="Remove">×</button>` : ''}</span>`).join('');
-    const full = f.tags.length >= f.maxTeams;
-    box.innerHTML = label + chips + `<button type="button" class="tag-add" id="tagAdd" aria-haspopup="dialog" ${full ? 'disabled' : ''}
-      title="${full ? `A photo can have at most ${f.maxTeams} team${f.maxTeams === 1 ? '' : 's'}` : 'Tag a team in this photo'}">+ Tag team</button>`
+    box.innerHTML = label + chips + `<button type="button" class="tag-add" id="tagAdd" aria-haspopup="dialog"
+      title="Choose the teams in this photo">${f.tags.length ? 'Edit teams' : '+ Tag teams'}</button>`
+      + (f.tags.length >= f.maxTeams ? '' : suggestedTeams(f, 3).map((t) =>
+        `<button type="button" class="tag-chip suggest" data-suggest="${esc(t)}" title="Suggested: tap to tag ${esc(t)}">+ ${esc(t)}</button>`).join(''))
       + (f.tags.length ? '' : '<span class="tags-hint">No teams tagged yet</span>');
   }
+  // Suggested teams, best first: what this visitor tagged on the photo they last changed (sports shots come in bursts),
+  // then the teams tagged most in this album, then their own recent tags. Teams already on the photo are left out.
+  let lastPicked = null; // { key, teams } of the last photo whose tags this visitor changed
+  function suggestedTeams(f, limit = 4) {
+    if (!f?.item || f.implied) return [];
+    const have = new Set(f.tags.map((t) => t.team.toLowerCase()));
+    const out = [], seen = new Set();
+    const prev = lastPicked && lastPicked.key !== f.key ? lastPicked.teams : [];
+    for (const t of [...prev, ...(f.albumTagged || []), ...(f.recent || [])]) {
+      const k = t.toLowerCase();
+      if (have.has(k) || seen.has(k)) continue;
+      seen.add(k); out.push(t);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  // The picker is a checklist: tick or untick as many teams as needed; it stays open until Done, Esc or a click outside.
   const pickerOpen = () => !$('tagPicker').hidden;
+  const tagPending = new Map(); // team (lower case) -> true (being added) / false (being removed)
   function openPicker() {
     if (!fileTags?.item || fileTags.implied) return;
+    fileTags.pickSuggest = null;
     $('tagPicker').hidden = false;
     $('tagSearch').value = '';
     $('tagErr').hidden = true;
@@ -695,21 +726,55 @@
   function renderPicker() {
     const f = fileTags;
     if (!f?.item || f.implied) return;
+    const activeTeam = $('tagList').querySelector('.tp-opt.active')?.dataset.pick;
     const raw = $('tagSearch').value.trim().replace(/\s+/g, ' '), q = raw.toLowerCase();
-    const have = new Set(f.tags.map((t) => t.team.toLowerCase()));
-    const fits = (t) => !have.has(t.toLowerCase()) && (!q || t.toLowerCase().includes(q));
+    const tagged = new Map(f.tags.map((t) => [t.team.toLowerCase(), t]));
+    const isOn = (t) => { const k = t.toLowerCase(); return tagPending.has(k) ? tagPending.get(k) : tagged.has(k); };
+    const count = [...new Set([...tagged.keys(), ...tagPending.keys()])].filter((k) => (tagPending.has(k) ? tagPending.get(k) : true)).length;
+    const full = count >= f.maxTeams;
+    const fits = (t) => !q || t.toLowerCase().includes(q);
     const inAlbum = new Set(f.albumTeams.map((t) => t.toLowerCase()));
-    const album = f.albumTeams.filter(fits);
-    const rest = teamsInfo.teams.filter((t) => fits(t) && !inAlbum.has(t.toLowerCase()));
-    const exact = raw && [...teamsInfo.teams, ...f.albumTeams].some((t) => t.toLowerCase() === q);
-    const opt = (t) => `<button type="button" class="tp-opt" data-pick="${esc(t)}">${esc(t)}</button>`;
+    const listed = new Set([...f.albumTeams, ...teamsInfo.teams].map((t) => t.toLowerCase()));
+    const extra = f.tags.map((t) => t.team).filter((t) => !listed.has(t.toLowerCase()) && fits(t) && !(f.pickSuggest || []).some((s) => s.toLowerCase() === t.toLowerCase())); // tagged, but not in any list
+    // Suggestions sit on top while nothing is typed (taken out of the sections below, so each team shows once). Kept
+    // as they were while the picker is open, so a team just ticked doesn't jump away.
+    if (!q && !f.pickSuggest) f.pickSuggest = suggestedTeams(f, 5);
+    const sug = q ? [] : f.pickSuggest || [];
+    const inSug = new Set(sug.map((t) => t.toLowerCase()));
+    const album = f.albumTeams.filter((t) => fits(t) && !inSug.has(t.toLowerCase()));
+    const rest = teamsInfo.teams.filter((t) => fits(t) && !inAlbum.has(t.toLowerCase()) && !inSug.has(t.toLowerCase()));
+    const exact = raw && [...teamsInfo.teams, ...f.albumTeams, ...f.tags.map((t) => t.team)].some((t) => t.toLowerCase() === q);
+    const opt = (t) => {
+      const k = t.toLowerCase(), on = isOn(t), tag = tagged.get(k), busy = tagPending.has(k);
+      const locked = on && tag && !tag.removable && !busy; // someone else's tag: only they (or the admin) can take it off
+      const blocked = !on && full;
+      const title = locked ? 'Added by another visitor' : blocked ? `A photo can have at most ${f.maxTeams} team${f.maxTeams === 1 ? '' : 's'}` : '';
+      return `<button type="button" class="tp-opt${on ? ' on' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${on}"
+        data-pick="${esc(t)}" ${locked || blocked ? 'aria-disabled="true"' : ''} title="${title}"><span class="tp-box" aria-hidden="true"></span>${esc(t)}</button>`;
+    };
     let html = '';
+    if (sug.length) html += '<div class="tp-head">Suggested</div>' + sug.map(opt).join('');
+    if (extra.length) html += '<div class="tp-head">Tagged</div>' + extra.map(opt).join('');
     if (album.length) html += '<div class="tp-head">In this album</div>' + album.map(opt).join('');
     if (rest.length) html += `<div class="tp-head">${album.length ? 'Other teams' : 'Teams'}</div>` + rest.map(opt).join('');
-    if (f.canAddTeams && raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}">+ Add new team “${esc(raw)}”</button>`;
-    if (!html) html = `<div class="tp-empty">${q ? 'No team matches.' : 'Every team is already tagged.'}${f.canAddTeams ? '' : ' If a team is missing, ask the site owner to add it.'}</div>`;
+    if (f.canAddTeams && raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}" ${full ? 'aria-disabled="true"' : ''}>+ Add new team “${esc(raw)}”</button>`;
+    if (!html) html = `<div class="tp-empty">${q ? 'No team matches.' : 'No teams yet.'}${f.canAddTeams ? '' : ' If a team is missing, ask the site owner to add it.'}</div>`;
     $('tagList').innerHTML = html;
-    $('tagList').querySelector('.tp-opt')?.classList.add('active');
+    const opts = [...$('tagList').querySelectorAll('.tp-opt')];
+    (opts.find((o) => o.dataset.pick === activeTeam) || opts[0])?.classList.add('active');
+    $('tagCount').textContent = `${count} of ${f.maxTeams} team${f.maxTeams === 1 ? '' : 's'}`;
+  }
+  async function togglePick(btn) {
+    const f = fileTags;
+    if (!f?.item || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('busy')) return;
+    const team = btn.dataset.pick, k = team.toLowerCase();
+    const on = btn.classList.contains('new') || btn.getAttribute('aria-checked') !== 'true';
+    $('tagErr').hidden = true;
+    tagPending.set(k, on); // show the tick change straight away
+    renderPicker();
+    await setTag(team, on);
+    tagPending.delete(k);
+    if (pickerOpen()) renderPicker();
   }
   async function setTag(team, on) {
     const f = fileTags;
@@ -723,12 +788,13 @@
       toast(on ? `Tagged ${d.team || team}` : `Removed ${team}`);
       // In a team's tagged photos, a photo that loses that team leaves the view when the viewer closes.
       if (!on && inTeamView() && current.link.team.toLowerCase() === team.toLowerCase()) favDirty = true;
-      await Promise.all([loadFileTags(f.item), loadTeams()]);
+      await Promise.all([loadFileTags(f.item, true), loadTeams()]);
+      if (fileTags?.key === f.key && fileTags.tags) lastPicked = { key: f.key, teams: fileTags.tags.map((x) => x.team) };
       renderSelects();
       renderList();
       return true;
     } catch (err) {
-      if (on && pickerOpen()) { $('tagErr').textContent = err.message; $('tagErr').hidden = false; }
+      if (pickerOpen()) { $('tagErr').textContent = err.message; $('tagErr').hidden = false; }
       else alert(err.message);
       return false;
     }
@@ -737,15 +803,33 @@
     if (e.target.closest('#tagAdd')) { if (pickerOpen()) closePicker(); else openPicker(); return; }
     const rm = e.target.closest('[data-untag]');
     if (rm) setTag(rm.dataset.untag, false);
+    const sg = e.target.closest('[data-suggest]');
+    if (sg && !sg.disabled) { sg.disabled = true; setTag(sg.dataset.suggest, true); }
   });
-  $('tagList').addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) setTag(b.dataset.pick, true); });
+  $('tagList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const typed = b.classList.contains('new');
+    togglePick(b);
+    if (typed) { $('tagSearch').value = ''; renderPicker(); }
+    $('tagSearch').focus();
+  });
+  $('tagDone').addEventListener('click', () => { closePicker(); $('tagAdd')?.focus(); });
   $('tagSearch').addEventListener('input', () => { $('tagErr').hidden = true; renderPicker(); });
   $('tagSearch').addEventListener('keydown', (e) => {
     e.stopPropagation(); // keep the viewer's arrow keys and Esc for the photo
     const opts = [...$('tagList').querySelectorAll('.tp-opt')];
     const i = opts.findIndex((o) => o.classList.contains('active'));
     if (e.key === 'Escape') { e.preventDefault(); closePicker(); $('tagAdd')?.focus(); }
-    else if (e.key === 'Enter') { e.preventDefault(); opts[Math.max(0, i)]?.click(); }
+    else if (e.key === 'Enter') {
+      // Tick the highlighted team, then clear the search so the next team can be typed straight away.
+      e.preventDefault();
+      const b = opts[Math.max(0, i)];
+      if (!b) return;
+      const hadSearch = Boolean($('tagSearch').value.trim());
+      togglePick(b);
+      if (hadSearch) { $('tagSearch').value = ''; renderPicker(); }
+    }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!opts.length) return;
@@ -754,7 +838,8 @@
       opts[n].scrollIntoView({ block: 'nearest' });
     }
   });
-  document.addEventListener('click', (e) => { if (pickerOpen() && !e.target.closest('#tagPicker, #tagAdd')) closePicker(); });
+  // (A click inside the list re-draws it, so the clicked row may already be gone from the page: that is not "outside".)
+  document.addEventListener('click', (e) => { if (pickerOpen() && e.target.isConnected && !e.target.closest('#tagPicker, #tagAdd')) closePicker(); });
 
   // The server has no Dropbox connected: nothing can be shown.
   function renderUnavailable() {
@@ -880,7 +965,11 @@
     if (img.dataset.tries) u.searchParams.set('retry', img.dataset.tries);
     img.src = u.pathname + u.search;
   }
-  document.addEventListener('load', (e) => { if (isPreview(e.target)) e.target.classList.remove('retrying'); }, true);
+  document.addEventListener('load', (e) => {
+    if (!isPreview(e.target)) return;
+    e.target.classList.remove('retrying');
+    e.target.parentElement.classList.add('loaded'); // the drawn-on watermark shows once the picture is there
+  }, true);
 
   // ------------------------------------------------------------ fast scroll (touch screens)
   // Phone scroll bars are thin and can't be dragged. In a long album a large handle appears on the right edge

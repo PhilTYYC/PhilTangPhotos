@@ -24,7 +24,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=ffdb5c4528" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=a83c282a3c" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -129,10 +129,11 @@
     </div>
     <!-- team tags for the photo on screen -->
     <div class="lb-tags" id="lbTags" aria-label="Teams in this photo"></div>
-    <div class="tag-picker" id="tagPicker" role="dialog" aria-label="Tag a team" hidden>
+    <div class="tag-picker" id="tagPicker" role="dialog" aria-label="Teams in this photo" hidden>
       <input type="text" id="tagSearch" placeholder="Search teams" autocomplete="off" spellcheck="false" aria-label="Search teams">
       <div class="tp-err" id="tagErr" role="alert" hidden></div>
-      <div class="tp-list" id="tagList"></div>
+      <div class="tp-list" id="tagList" role="group" aria-label="Teams"></div>
+      <div class="tp-foot"><span id="tagCount"></span><button type="button" class="btn small" id="tagDone">Done</button></div>
     </div>
   </div>
 
@@ -202,6 +203,6 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=5006c60071" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=ab4be8a490" onerror="ptpRetry(this)"></script>
 </body>
 </html>

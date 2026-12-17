@@ -9,7 +9,8 @@ import { loadSettings } from './settings.js';
 import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
 import { testMail } from './visitors.js';
 import setupCredits from './credits.js';
-import { addWatermark, WM_VERSION, WM_TILED_VERSION } from './watermark.js';
+import { addWatermark, WM_TILED_VERSION } from './watermark.js';
+const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
 import * as previews from './previews.js';
 import { sendBackup, runScheduled } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
@@ -754,7 +755,17 @@ app.get('/api/tags', requireVisitor, requireUnlocked, requireShown, wrap(async (
   const me = tagOwner(c), admin = c.get('isAdmin');
   const tags = implied ? [] : (await c.env.DB.prepare('SELECT team, email FROM tags WHERE link_id = ?1 AND path = ?2 ORDER BY created').bind(link.id, p).all())
     .results.map((r) => ({ team: r.team, mine: r.email === me, removable: admin || r.email === me, ...(admin ? { by: r.email } : {}) }));
-  return c.json({ implied, tags, albumTeams: realTeams(link), maxTeams: c.get('settings').getTagging().maxTeams, canAddTeams: admin });
+  // For suggestions: the teams tagged most in this album, and this person's most recent tags (newest first).
+  let albumTagged = [], recent = [];
+  if (!implied) {
+    const [a, r] = await c.env.DB.batch([
+      c.env.DB.prepare('SELECT team, COUNT(*) AS n FROM tags WHERE link_id = ?1 GROUP BY team ORDER BY n DESC LIMIT 8').bind(link.id),
+      c.env.DB.prepare('SELECT team FROM tags WHERE email = ?1 ORDER BY created DESC LIMIT 30').bind(me),
+    ]);
+    albumTagged = a.results.map((x) => x.team);
+    recent = [...new Set(r.results.map((x) => x.team))].slice(0, 8);
+  }
+  return c.json({ implied, tags, albumTeams: realTeams(link), albumTagged, recent, maxTeams: c.get('settings').getTagging().maxTeams, canAddTeams: admin });
 }));
 
 // Add or remove one team on one file: { id, path, team, on, name?, size?, rev? }.
@@ -856,7 +867,9 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
   const rev = typeof q.v === 'string' ? q.v.slice(0, 64) : '';
-  const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${LARGE_SIZES.has(size) ? WM_TILED_VERSION : WM_VERSION}`).digest('hex');
+  // Viewer sizes carry the tiled watermark; grid sizes are kept plain (the page draws the watermark over them).
+  const large = LARGE_SIZES.has(size);
+  const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${large ? WM_TILED_VERSION : PLAIN_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
   const cache = caches.default;
   const edgeCopy = (bytes) => cache.put(cacheKey, new Response(bytes, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' } }));
@@ -874,15 +887,17 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const resource = { '.tag': 'path', path: inFolder(link, p) };
   const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', size, mode: 'fitone_bestfit' });
   const plain = await upstream.arrayBuffer();
-  let marked;
-  try {
-    // The bigger previews (what the viewer shows) get the watermark repeated all over; small grid thumbnails get it once.
-    marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin, { tiled: LARGE_SIZES.has(size) })).arrayBuffer();
-  } catch (err) {
-    console.warn('Watermark failed:', err.message);
-    // Small grid thumbnails may go out plain; the big viewer image never does.
-    if (LARGE_SIZES.has(size)) return c.json({ error: 'This preview is not available right now.' }, 503);
-    return new Response(plain, { headers: { ...headers, 'Cache-Control': 'private, no-cache' } });
+  if (!upstream.ok || !plain.byteLength) return c.json({ error: 'This preview is not available right now.' }, 502);
+  let marked = plain;
+  if (large) {
+    // The viewer image gets the watermark repeated all over (one Cloudflare Images transformation, once); it is never
+    // sent without it. Grid thumbnails need no transformation at all.
+    try {
+      marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin, { tiled: true })).arrayBuffer();
+    } catch (err) {
+      console.warn('Watermark failed:', err.message);
+      return c.json({ error: 'This preview is not available right now.' }, 503);
+    }
   }
   c.executionCtx.waitUntil(Promise.all([edgeCopy(marked), previews.store(c.env, key, marked)]));
   return new Response(marked, { headers });
