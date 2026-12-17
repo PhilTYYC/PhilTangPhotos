@@ -225,7 +225,9 @@
     renderList();
     $('viewerBar').hidden = false;
     $('viewerTitle').innerHTML = lockIcon(link) + esc(link.alias);
-    if (config.dropboxApi) loadFolder();
+    if (selecting) setSelecting(false);
+    updateSelectBtn();
+    if (config.dropboxApi) { loadFolder(); loadAlbumTags(link); }
     else renderUnavailable();
     updatePaneBar();
     setFiltersOpen(false, false); // fold the filters away once an album is picked (doesn't change the saved preference)
@@ -449,7 +451,8 @@
   try { const n = Number(localStorage.getItem('ptp_per_row')); if (n >= 1 && n <= 10) perRow = n; } catch {}
   let lastRender = null;
   const fixedRow = () => (desktopGrid.matches ? perRow : 0);
-  const gridThumbSize = () => { const n = fixedRow(); return !n || n >= 5 ? 'w480h320' : n >= 3 ? 'w640h480' : 'w1024h768'; };
+  // Auto and 5+ per row: about 256×171 (half of the earlier 480×320); 3–4 per row: 480×320; 1–2 per row: viewer-size.
+  const gridThumbSize = () => { const n = fixedRow(); return !n || n >= 5 ? 'w256h256' : n >= 3 ? 'w480h320' : 'w1024h768'; };
   function applyPerRow() {
     $('perRow').value = perRow ? String(perRow) : '';
     $('viewer').classList.toggle('fixed-cols', Boolean(perRow));
@@ -497,6 +500,7 @@
     }
     viewer.innerHTML = html;
     watchGrid();
+    afterGridDrawn();
   }
   // Grid sizes come from the server plain: the watermark is drawn over them here (class "wm"). Bigger tiles
   // (1–2 per row) use a viewer-size preview, which already has it burned in.
@@ -509,13 +513,225 @@
       : '<span class="icon">📄</span>';
     // A div, not a <button>: it holds its own download, star and hide buttons.
     return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
-      <div class="thumb${overlay ? ' wm' : ''}">${thumb}</div>
+      <div class="thumb${overlay ? ' wm' : ''}">${thumb}${tagMark(favKey(f))}</div>
       ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
       ${starBtn(favKey(f), f.name, 'tile-fav')}
       <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
       ${admin ? hideBtn(f) : ''}
       <div class="name">${esc(f.name)}</div></div>`;
   }
+
+  // ------------------------------------------------------------ tag mark on tiles
+  // Files with team tags get a small tag in the bottom-left corner of their tile. Keys are as favKey: "albumId|path".
+  const tileTags = new Map(); // key -> team names
+  const TAG_MARK_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>';
+  function tagMark(key) {
+    const teams = tileTags.get(key) || (inTeamView() ? [current.link.team] : null);
+    if (!teams) return '';
+    const label = `Teams: ${teams.join(', ')}`;
+    return `<span class="tile-tag" title="${esc(label)}" aria-label="${esc(label)}">${TAG_MARK_SVG}</span>`;
+  }
+  // Put the mark on (or take it off) a tile already on screen.
+  function refreshTagMark(key) {
+    const tile = [...$('viewer').querySelectorAll('.tile[data-file]')].find((t) => (inFav() ? t.dataset.file : `${current?.link?.id}|${t.dataset.file}`) === key);
+    if (!tile) return;
+    tile.querySelector('.tile-tag')?.remove();
+    const html = tagMark(key);
+    if (html) tile.querySelector('.thumb').insertAdjacentHTML('beforeend', html);
+  }
+  async function loadAlbumTags(link) {
+    try {
+      const r = await fetch('/api/tags/album?' + new URLSearchParams({ id: link.id }));
+      if (!r.ok) return;
+      const d = await r.json();
+      for (const k of [...tileTags.keys()]) if (k.startsWith(link.id + '|')) tileTags.delete(k);
+      for (const [p, teams] of Object.entries(d)) tileTags.set(`${link.id}|${p}`, teams);
+      if (current?.link?.id === link.id && !inFav()) {
+        for (const tile of $('viewer').querySelectorAll('.tile[data-file]')) {
+          tile.querySelector('.tile-tag')?.remove();
+          const html = tagMark(`${link.id}|${tile.dataset.file}`);
+          if (html) tile.querySelector('.thumb').insertAdjacentHTML('beforeend', html);
+        }
+      }
+    } catch {}
+  }
+
+  // ------------------------------------------------------------ admin: select several files, tag them together
+  // "Select" in the album bar turns clicks on tiles into ticks (Shift-click ticks a run). The bar at the bottom then
+  // adds or removes teams on every ticked file at once. Not in Favorites or team views, nor in albums whose one or
+  // two teams already cover every photo.
+  const PLACEHOLDER_TEAM_RE = /^all\s*teams?$/i;
+  const albumRealTeams = (l) => [...new Set((l?.teams || []).map((t) => String(t).trim()).filter((t) => t && !PLACEHOLDER_TEAM_RE.test(t)))];
+  let selecting = false, lastSel = -1;
+  const selected = new Set();   // paths in the folder on screen
+  const bulkPending = new Set(); // teams (lower case) being changed
+  function canBulk() {
+    if (!isAdmin || !current?.link || inFav() || aboutOpen) return false;
+    const n = albumRealTeams(current.link).length;
+    return !(n >= 1 && n <= 2);
+  }
+  function updateSelectBtn() {
+    const ok = canBulk();
+    $('selectBtn').hidden = !ok;
+    if (!ok && selecting) setSelecting(false);
+  }
+  function setSelecting(on) {
+    selecting = on;
+    selected.clear(); lastSel = -1;
+    $('viewer').classList.toggle('selecting', on);
+    $('selectBtn').setAttribute('aria-pressed', String(on));
+    $('selectBtn').textContent = on ? 'Cancel' : 'Select';
+    $('bulkBar').hidden = !on;
+    document.body.classList.toggle('bulk-on', on);
+    closeBulkPicker();
+    paintSelection();
+  }
+  const fileTiles = () => [...$('viewer').querySelectorAll('.tile[data-file]')];
+  function paintSelection() {
+    for (const t of fileTiles()) {
+      const on = selected.has(t.dataset.file);
+      t.classList.toggle('selected', on);
+      if (selecting) t.setAttribute('aria-pressed', String(on)); else t.removeAttribute('aria-pressed');
+    }
+    $('bulkCount').textContent = `${selected.size} selected`;
+    $('bulkTeams').disabled = !selected.size;
+    if (!selected.size) closeBulkPicker();
+    else if (bulkOpen()) renderBulk();
+  }
+  function selectTile(tile, shift) {
+    const tiles = fileTiles(), i = tiles.indexOf(tile);
+    const p = tile.dataset.file, on = !selected.has(p);
+    if (shift && lastSel >= 0 && lastSel < tiles.length) {
+      const [a, b] = lastSel < i ? [lastSel, i] : [i, lastSel];
+      for (let k = a; k <= b; k++) selected.add(tiles[k].dataset.file); // a Shift-click ticks the whole run
+    } else if (on) selected.add(p); else selected.delete(p);
+    lastSel = i;
+    paintSelection();
+  }
+  // The folder on screen was drawn again (or another opened): keep only ticks that are still there.
+  function afterGridDrawn() {
+    updateSelectBtn();
+    if (!selecting) return;
+    const here = new Set(fileTiles().map((t) => t.dataset.file));
+    for (const p of [...selected]) if (!here.has(p)) selected.delete(p);
+    lastSel = -1;
+    paintSelection();
+  }
+
+  const bulkOpen = () => !$('bulkPicker').hidden;
+  function openBulkPicker() {
+    if (!selected.size) return;
+    $('bulkPicker').hidden = false;
+    $('bulkSearch').value = '';
+    $('bulkErr').hidden = true;
+    renderBulk();
+    $('bulkSearch').focus();
+  }
+  function closeBulkPicker() { $('bulkPicker').hidden = true; }
+  function renderBulk() {
+    const link = current?.link;
+    if (!link) return;
+    const activeTeam = $('bulkList').querySelector('.tp-opt.active')?.dataset.pick;
+    const raw = $('bulkSearch').value.trim().replace(/\s+/g, ' '), q = raw.toLowerCase();
+    const sel = [...selected];
+    const teamsOf = (p) => (tileTags.get(`${link.id}|${p}`) || []).map((t) => t.toLowerCase());
+    const onSel = new Map(); // team (lower) -> [name, how many selected files have it]
+    for (const p of sel) for (const t of tileTags.get(`${link.id}|${p}`) || []) {
+      const k = t.toLowerCase();
+      onSel.set(k, [onSel.get(k)?.[0] || t, (onSel.get(k)?.[1] || 0) + 1]);
+    }
+    const fits = (t) => !q || t.toLowerCase().includes(q);
+    const albumT = albumRealTeams(link);
+    const inAlbum = new Set(albumT.map((t) => t.toLowerCase()));
+    const listed = new Set([...albumT, ...teamsInfo.teams].map((t) => t.toLowerCase()));
+    const onPhotos = [...onSel.values()].map(([t]) => t).filter((t) => fits(t) && !listed.has(t.toLowerCase()));
+    const album = albumT.filter(fits);
+    const rest = teamsInfo.teams.filter((t) => fits(t) && !inAlbum.has(t.toLowerCase()));
+    const exact = raw && [...listed, ...onSel.keys()].includes(q);
+    const opt = (t) => {
+      const k = t.toLowerCase(), n = onSel.get(k)?.[1] || 0, busy = bulkPending.has(k);
+      const state = n === 0 ? 'false' : n === sel.length ? 'true' : 'mixed';
+      return `<button type="button" class="tp-opt${state === 'true' ? ' on' : state === 'mixed' ? ' some' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${state}" data-pick="${esc(t)}"
+        title="${state === 'mixed' ? `On ${n} of the ${sel.length} selected files: tick to add it to all of them` : ''}"><span class="tp-box" aria-hidden="true"></span><span class="tp-name">${esc(t)}</span>${state === 'mixed' ? `<span class="tp-n">${n}/${sel.length}</span>` : ''}</button>`;
+    };
+    let html = '';
+    if (onPhotos.length) html += '<div class="tp-head">On the selected files</div>' + onPhotos.map(opt).join('');
+    if (album.length) html += '<div class="tp-head">In this album</div>' + album.map(opt).join('');
+    if (rest.length) html += `<div class="tp-head">${album.length ? 'Other teams' : 'Teams'}</div>` + rest.map(opt).join('');
+    if (raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}" data-new="1">+ Add new team “${esc(raw)}”</button>`;
+    if (!html) html = '<div class="tp-empty">No team matches.</div>';
+    $('bulkList').innerHTML = html;
+    const opts = [...$('bulkList').querySelectorAll('.tp-opt')];
+    (opts.find((o) => o.dataset.pick === activeTeam) || opts[0])?.classList.add('active');
+  }
+  async function bulkToggle(btn) {
+    const link = current?.link;
+    if (!link || !selected.size || btn.classList.contains('busy')) return;
+    const team = btn.dataset.pick, k = team.toLowerCase();
+    const on = Boolean(btn.dataset.new) || btn.getAttribute('aria-checked') !== 'true'; // some or none: add to all; all: remove
+    const items = new Map((lastRender?.entries || []).map((e) => [e.path, e]));
+    const files = [...selected].map((p) => { const e = items.get(p) || {}; return { path: p, name: e.name, size: e.size, rev: e.rev }; });
+    $('bulkErr').hidden = true;
+    bulkPending.add(k);
+    renderBulk();
+    try {
+      const res = await fetch('/api/admin/tags/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: link.id, team, on, files }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not change the teams.');
+      const n = d.changed || 0, s = (x) => (x === 1 ? '' : 's');
+      $('bulkHint').textContent = on
+        ? `Added ${d.team} to ${n} file${s(n)}.${d.skipped ? ` ${d.skipped} already had the most teams allowed.` : ''}`
+        : `Removed ${d.team} from ${n} file${s(n)}.`;
+      await Promise.all([loadAlbumTags(link), loadTeams()]);
+      renderSelects();
+      renderList();
+    } catch (err) {
+      $('bulkErr').textContent = err.message; $('bulkErr').hidden = false;
+    } finally {
+      bulkPending.delete(k);
+      if (bulkOpen()) renderBulk();
+    }
+  }
+  $('selectBtn').addEventListener('click', () => setSelecting(!selecting));
+  $('bulkDone').addEventListener('click', () => setSelecting(false));
+  $('bulkAll').addEventListener('click', () => { for (const t of fileTiles()) selected.add(t.dataset.file); paintSelection(); });
+  $('bulkNone').addEventListener('click', () => { selected.clear(); lastSel = -1; paintSelection(); });
+  $('bulkTeams').addEventListener('click', () => { if (bulkOpen()) closeBulkPicker(); else openBulkPicker(); });
+  $('bulkList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const typed = Boolean(b.dataset.new);
+    bulkToggle(b);
+    if (typed) { $('bulkSearch').value = ''; renderBulk(); }
+    $('bulkSearch').focus();
+  });
+  $('bulkSearch').addEventListener('input', () => { $('bulkErr').hidden = true; renderBulk(); });
+  $('bulkSearch').addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    const opts = [...$('bulkList').querySelectorAll('.tp-opt')];
+    const i = opts.findIndex((o) => o.classList.contains('active'));
+    if (e.key === 'Escape') { e.preventDefault(); closeBulkPicker(); $('bulkTeams').focus(); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      const b = opts[Math.max(0, i)];
+      if (!b) return;
+      const hadSearch = Boolean($('bulkSearch').value.trim());
+      bulkToggle(b);
+      if (hadSearch) { $('bulkSearch').value = ''; renderBulk(); }
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!opts.length) return;
+      const n = (i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, k) => o.classList.toggle('active', k === n));
+      opts[n].scrollIntoView({ block: 'nearest' });
+    }
+  });
+  document.addEventListener('click', (e) => { if (bulkOpen() && e.target.isConnected && !e.target.closest('#bulkPicker, #bulkTeams')) closeBulkPicker(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !selecting || lbIndex >= 0) return;
+    if (bulkOpen()) closeBulkPicker(); else setSelecting(false);
+  });
 
   // ------------------------------------------------------------ favorites
   const STAR_PATH = 'M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z';
@@ -535,6 +751,7 @@
       const r = await fetch('/api/favorites');
       if (!r.ok) return;
       favList = await r.json();
+      for (const f of favList) if (f.teams) tileTags.set(`${f.linkId}|${f.path}`, f.teams);
       favs = new Set(favList.map((f) => `${f.linkId}|${f.path}`));
     } catch { /* keep what we have */ }
   }
@@ -592,6 +809,8 @@
     loadToken++; // ignore a folder still loading
     pendingFile = ''; favDirty = false;
     current = { link, path: '' };
+    if (selecting) setSelecting(false);
+    updateSelectBtn();
     setFavHash('', push);
     renderList();
     $('viewerBar').hidden = false;
@@ -789,7 +1008,11 @@
       // In a team's tagged photos, a photo that loses that team leaves the view when the viewer closes.
       if (!on && inTeamView() && current.link.team.toLowerCase() === team.toLowerCase()) favDirty = true;
       await Promise.all([loadFileTags(f.item, true), loadTeams()]);
-      if (fileTags?.key === f.key && fileTags.tags) lastPicked = { key: f.key, teams: fileTags.tags.map((x) => x.team) };
+      if (fileTags?.key === f.key && fileTags.tags) {
+        lastPicked = { key: f.key, teams: fileTags.tags.map((x) => x.team) };
+        if (fileTags.tags.length) tileTags.set(f.key, lastPicked.teams); else tileTags.delete(f.key);
+        refreshTagMark(f.key);
+      }
       renderSelects();
       renderList();
       return true;
@@ -1242,6 +1465,10 @@
     if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tile.click(); }
   });
   $('viewer').addEventListener('click', (e) => {
+    if (selecting) {
+      const tile = e.target.closest('.tile[data-file]');
+      if (tile) { e.preventDefault(); e.stopPropagation(); selectTile(tile, e.shiftKey); return; }
+    }
     const dl = e.target.closest('[data-download]');
     if (dl) { e.stopPropagation(); downloadFile(dl.dataset.download); return; }
     const hide = e.target.closest('[data-hide]');
@@ -1429,6 +1656,8 @@
     closeEditor();
     loadToken++; // ignore a folder still loading
     current = null; pendingFile = ''; mediaItems = []; lastRender = null;
+    if (selecting) setSelecting(false);
+    $('selectBtn').hidden = true;
     aboutOpen = true; pageKey = key; aboutMode = 'view'; aboutDirty = false;
     about = { html: '', updatedAt: '' };
     const hash = '#' + key;

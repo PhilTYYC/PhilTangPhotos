@@ -24,7 +24,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=a83c282a3c" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=64e0bc5251" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -104,6 +104,7 @@
       <div class="viewer-bar" id="viewerBar" hidden>
         <h2 id="viewerTitle"></h2>
         <div class="spacer"></div>
+        <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select files to tag several at once" hidden>Select</button>
         <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
       </div>
       <nav class="crumbs" id="crumbs" hidden></nav>
@@ -112,6 +113,22 @@
       </div>
     </section>
   </main>
+
+  <!-- admin: several files selected in an album -->
+  <div class="bulk-bar" id="bulkBar" role="toolbar" aria-label="Selected files" hidden>
+    <span class="bulk-count" id="bulkCount">0 selected</span>
+    <button type="button" class="link-btn" id="bulkAll">Select all</button>
+    <button type="button" class="link-btn" id="bulkNone">Clear</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn primary" id="bulkTeams" aria-haspopup="dialog" disabled>Teams…</button>
+    <button type="button" class="btn" id="bulkDone">Done</button>
+    <div class="tag-picker bulk-picker" id="bulkPicker" role="dialog" aria-label="Teams for the selected files" hidden>
+      <input type="text" id="bulkSearch" placeholder="Search teams" autocomplete="off" spellcheck="false" aria-label="Search teams">
+      <div class="tp-err" id="bulkErr" role="alert" hidden></div>
+      <div class="tp-list" id="bulkList" role="group" aria-label="Teams"></div>
+      <div class="tp-foot"><span id="bulkHint">Tick a team to add it to every selected file; untick to remove it.</span></div>
+    </div>
+  </div>
 
   <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Preview">
     <div class="lb-bar">
@@ -203,6 +220,6 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=ab4be8a490" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=5c3b0b9414" onerror="ptpRetry(this)"></script>
 </body>
 </html>

@@ -686,8 +686,9 @@ const favOwner = (c) => c.get('visitor') || (c.get('isAdmin') ? 'admin' : '');
 const favVisible = (c, link, p) => link && isUnlocked(c, link) && (c.get('isAdmin') || !isHidden(link, p));
 
 app.get('/api/favorites', requireVisitor, async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT link_id, path, name, kind, size, rev, created FROM favorites WHERE email = ?1 ORDER BY created DESC')
-    .bind(favOwner(c)).all();
+  const { results } = await c.env.DB.prepare(`SELECT f.link_id, f.path, f.name, f.kind, f.size, f.rev, f.created,
+      (SELECT GROUP_CONCAT(t.team, char(10)) FROM tags t WHERE t.link_id = f.link_id AND t.path = f.path) AS teams
+      FROM favorites f WHERE f.email = ?1 ORDER BY f.created DESC`).bind(favOwner(c)).all();
   const byId = new Map((await getLinks(c)).map((l) => [l.id, l]));
   const out = [];
   for (const r of results) {
@@ -695,7 +696,8 @@ app.get('/api/favorites', requireVisitor, async (c) => {
     if (!link) continue; // album deleted
     const locked = !isUnlocked(c, link);
     if (!c.get('isAdmin') && isHidden(link, r.path)) continue;
-    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created, ...(locked ? { locked: true } : {}) });
+    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created,
+      ...(locked ? { locked: true } : {}), ...(r.teams ? { teams: r.teams.split('\n') } : {}) });
   }
   return c.json(out);
 });
@@ -819,6 +821,95 @@ app.put('/api/tags', requireVisitor, wrap(async (c) => {
 
 // Every tagged file of one team (the Team filter's "tagged photos" album). Files in hidden places are left out;
 // files in albums not unlocked on this device come back marked locked.
+// Admin: add or remove one team on many files of one album at once.
+// { id, team, on, files: [{ path, name?, size?, rev? }] } -> { team, changed, skipped } (skipped: files already at the cap).
+const BULK_TAG_MAX = 1000;
+app.post('/api/admin/tags/bulk', requireAdmin, wrap(async (c) => {
+  const b = await body(c);
+  const db = c.env.DB, me = tagOwner(c);
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  if (!link) return c.json({ error: 'Unknown album.' }, 404);
+  if (impliedTeams(link)) return c.json({ error: "This album's teams are set for every photo already." }, 400);
+  const raw = String(b.team || '').trim().replace(/\s+/g, ' ');
+  if (!raw || raw.length > 60) return c.json({ error: 'Pick a team.' }, 400);
+  if (!Array.isArray(b.files) || !b.files.length) return c.json({ error: 'Select some files first.' }, 400);
+  if (b.files.length > BULK_TAG_MAX) return c.json({ error: `Select at most ${BULK_TAG_MAX} files at a time.` }, 400);
+  const files = new Map();
+  for (const f of b.files) {
+    let p;
+    try { p = normPath(f?.path); } catch { continue; }
+    if (p) files.set(p, f);
+  }
+  if (!files.size) return c.json({ error: 'Select some files first.' }, 400);
+  const paths = [...files.keys()];
+  const now = new Date().toISOString();
+
+  if (b.on) {
+    let team = (await allTeams(c)).find((t) => t.toLowerCase() === raw.toLowerCase());
+    if (!team) {
+      if (PLACEHOLDER_TEAM.test(raw)) return c.json({ error: 'Pick a team from the list.' }, 400);
+      team = raw; // a new team: it joins the list
+      await db.prepare('INSERT INTO teams (name, created) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING').bind(team, now).run();
+    }
+    // How many teams each file has now, and which already have this one, so the cap is kept.
+    const counts = new Map(), has = new Set();
+    const { results } = await db.prepare('SELECT path, team FROM tags WHERE link_id = ?1').bind(link.id).all();
+    for (const r of results) {
+      counts.set(r.path, (counts.get(r.path) || 0) + 1);
+      if (r.team.toLowerCase() === team.toLowerCase()) has.add(r.path);
+    }
+    const max = c.get('settings').getTagging().maxTeams;
+    const todo = paths.filter((p) => !has.has(p) && (counts.get(p) || 0) < max);
+    const skipped = paths.filter((p) => !has.has(p) && (counts.get(p) || 0) >= max).length;
+    let changed = 0;
+    for (let i = 0; i < todo.length; i += 50) {
+      const res = await db.batch(todo.slice(i, i + 50).map((p) => {
+        const f = files.get(p);
+        const name = typeof f.name === 'string' && f.name.trim() ? f.name.trim().slice(0, 300) : p.split('/').pop();
+        return db.prepare(`INSERT INTO tags (link_id, path, team, email, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+          ON CONFLICT(link_id, path, team) DO NOTHING`)
+          .bind(link.id, p, team, me, name, kindOf(name), Number.isFinite(f.size) ? f.size : null, typeof f.rev === 'string' ? f.rev.slice(0, 100) : '', now);
+      }));
+      changed += res.reduce((s, r) => s + (r.meta.changes || 0), 0);
+    }
+    if (changed) {
+      await db.prepare('INSERT INTO tag_counts (team, n) VALUES (?1, ?2) ON CONFLICT(team) DO UPDATE SET n = n + ?2').bind(team, changed).run();
+      track(c, 'tag_add', link, changed === 1 ? todo[0] : '', '', `${team} (${changed} file${changed === 1 ? '' : 's'})`);
+    }
+    return c.json({ team, changed, skipped });
+  }
+
+  // Removing: the admin can take off anyone's tag.
+  const row = await db.prepare('SELECT team FROM tags WHERE link_id = ?1 AND team = ?2 COLLATE NOCASE LIMIT 1').bind(link.id, raw).first();
+  if (!row) return c.json({ team: raw, changed: 0, skipped: 0 });
+  let changed = 0;
+  for (let i = 0; i < paths.length; i += 90) { // D1 allows up to 100 bound values per statement
+    const chunk = paths.slice(i, i + 90);
+    const r = await db.prepare(`DELETE FROM tags WHERE link_id = ?1 AND team = ?2 AND path IN (${chunk.map((_, j) => `?${j + 3}`).join(',')})`)
+      .bind(link.id, row.team, ...chunk).run();
+    changed += r.meta.changes || 0;
+  }
+  if (changed) {
+    await db.prepare('UPDATE tag_counts SET n = MAX(0, n - ?2) WHERE team = ?1').bind(row.team, changed).run();
+    track(c, 'tag_remove', link, '', '', `${row.team} (${changed} file${changed === 1 ? '' : 's'})`);
+  }
+  return c.json({ team: row.team, changed, skipped: 0 });
+}));
+
+// The files in one album that have team tags, for the tag mark on grid tiles: { "/path": ["Team", …] }.
+// (Albums with one or two teams have every photo tagged already: no marks needed there.)
+app.get('/api/tags/album', requireVisitor, requireUnlocked, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const out = {};
+  if (impliedTeams(link)) return c.json(out);
+  const { results } = await c.env.DB.prepare('SELECT path, team FROM tags WHERE link_id = ?1 ORDER BY created').bind(link.id).all();
+  for (const r of results) {
+    if (!c.get('isAdmin') && isHidden(link, r.path)) continue;
+    (out[r.path] ||= []).push(r.team);
+  }
+  return c.json(out);
+}));
+
 app.get('/api/tags/team', requireVisitor, async (c) => {
   const team = String(c.req.query('team') || '').trim();
   if (!team) return c.json([]);
@@ -885,7 +976,8 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   }
 
   const resource = { '.tag': 'path', path: inFolder(link, p) };
-  const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', size, mode: 'fitone_bestfit' });
+  // The smallest grid size fits inside 256×256 (a 3:2 photo comes back 256×171); the others cover their size.
+  const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', size, mode: size === 'w256h256' ? 'strict' : 'fitone_bestfit' });
   const plain = await upstream.arrayBuffer();
   if (!upstream.ok || !plain.byteLength) return c.json({ error: 'This preview is not available right now.' }, 502);
   let marked = plain;
