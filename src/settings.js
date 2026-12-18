@@ -5,6 +5,16 @@
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
+// Admin-page sections the admin can open to power users (the Users list and site pages never are).
+export const POWER_SECTION_KEYS = ['links', 'visitors', 'summary', 'allowances', 'activity', 'email', 'tags', 'filetypes', 'social', 'photosDropbox', 'backup', 'payments'];
+// File type names until the admin edits the list.
+export const DEFAULT_FILE_TYPES = {
+  jpg: 'Image', jpeg: 'Image', png: 'Image', gif: 'Image', webp: 'Image', heic: 'Image', heif: 'Image', bmp: 'Image', tif: 'Image', tiff: 'Image',
+  raf: 'Raw photo', cr2: 'Raw photo', cr3: 'Raw photo', nef: 'Raw photo', arw: 'Raw photo', dng: 'Raw photo',
+  mp4: 'Video', m4v: 'Video', mov: 'Video', avi: 'Video', webm: 'Video', '3gp': 'Video', mkv: 'Video',
+  pdf: 'Document',
+};
+
 export async function loadSettings(env) {
   const row = await env.DB.prepare("SELECT value FROM docs WHERE name = 'settings'").first();
   let data = {};
@@ -41,6 +51,14 @@ export function createSettings(env, data) {
     const salt = crypto.randomBytes(16);
     return `${salt.toString('hex')}:${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
   };
+  // A stored "salt:hash" (from hashPassword) against a typed password.
+  function checkPassword(pw, stored) {
+    const [salt, hash] = String(stored || '').split(':');
+    if (!salt || !hash) return false;
+    const actual = crypto.scryptSync(String(pw), Buffer.from(salt, 'hex'), 32);
+    const expected = Buffer.from(hash, 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  }
   function verifyPassword(pw, envPassword) {
     if (data.adminPasswordHash) {
       const [salt, hash] = data.adminPasswordHash.split(':');
@@ -218,6 +236,36 @@ export function createSettings(env, data) {
     return getSocial();
   }
 
+  // ---------------------------------------------------------------- power users: which admin-page sections they see
+  const getPowerSections = () => (Array.isArray(data.powerSections) ? data.powerSections.filter((k) => POWER_SECTION_KEYS.includes(k)) : []);
+  async function setPowerSections(keys) {
+    data.powerSections = POWER_SECTION_KEYS.filter((k) => Array.isArray(keys) && keys.includes(k));
+    await save();
+    return getPowerSections();
+  }
+
+  // ---------------------------------------------------------------- file types: a name for each file extension
+  const getFileTypes = () => {
+    const m = data.fileTypes && typeof data.fileTypes === 'object' ? data.fileTypes : DEFAULT_FILE_TYPES;
+    return Object.fromEntries(Object.entries(m).sort(([a], [b]) => a.localeCompare(b)));
+  };
+  async function setFileTypes(input) {
+    const out = {};
+    for (const row of Array.isArray(input) ? input : []) {
+      const ext = String(row?.ext || '').trim().toLowerCase().replace(/^\.+/, '');
+      const name = String(row?.name || '').trim().replace(/\s+/g, ' ');
+      if (!ext && !name) continue;
+      if (!/^[a-z0-9]{1,10}$/.test(ext)) throw new Error(`"${row?.ext || ''}" isn't a file extension (letters and digits, like jpg).`);
+      if (!name || name.length > 30) throw new Error(`Give .${ext} a name of up to 30 characters.`);
+      if (out[ext]) throw new Error(`.${ext} is listed twice.`);
+      out[ext] = name;
+    }
+    if (Object.keys(out).length > 200) throw new Error('Too many extensions (200 at most).');
+    data.fileTypes = out;
+    await save();
+    return getFileTypes();
+  }
+
   // ---------------------------------------------------------------- team tags
   const getTagging = () => ({ maxTeams: Number.isInteger(data.tagging?.maxTeams) ? data.tagging.maxTeams : 10 });
   async function setTagging(input) {
@@ -228,6 +276,6 @@ export function createSettings(env, data) {
     return getTagging();
   }
 
-  return { getTagging, setTagging, getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
+  return { getPowerSections, setPowerSections, getFileTypes, setFileTypes, hashPassword, checkPassword, getTagging, setTagging, getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
     getPayments, getPaymentsPublic, setPayments, normDomain, getSocial, getSocialPublic, setSocial };
 }

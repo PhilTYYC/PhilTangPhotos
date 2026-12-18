@@ -29,7 +29,8 @@
     city:         { sel: $('fCity'),         all: 'All cities',      of: (l) => [l.city] },
   };
   const valuesOf = (l, key) => [...new Set(FACETS[key].of(l).filter(Boolean))];
-  const filters = { q: '', from: '', to: '', ...Object.fromEntries(Object.keys(FACETS).map((k) => [k, ''])) };
+  // fileType doesn't pick albums: it narrows the files shown in the album (or Favorites) that is open.
+  const filters = { q: '', from: '', to: '', fileType: '', ...Object.fromEntries(Object.keys(FACETS).map((k) => [k, ''])) };
   const selects = Object.fromEntries(Object.entries(FACETS).map(([k, f]) => [k, f.sel]));
   let current = null;     // { link, path }
   let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
@@ -40,6 +41,7 @@
   };
   const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
   let isAdmin = false;
+  let canTagUser = false; // power users and admins tag teams; visitors see the teams only
   let mediaItems = [];    // image/video entries in current folder, for the lightbox
   // Favorites: starred files from any album, shown together under the Favorites node. Keys are "albumId|path".
   const FAV_LINK = { id: '', alias: 'Favorites', fav: true };
@@ -198,7 +200,7 @@
     return `<span class="lock${open ? ' unlocked' : ''}" title="${label}" role="img" aria-label="${label}"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="${open ? 'M8 11V7a4 4 0 0 1 7.5-2' : 'M8 11V7a4 4 0 0 1 8 0v4'}"/></svg></span>`;
   }
 
-  const refresh = () => { userOpen.clear(); renderSelects(); renderList(); };
+  const refresh = () => { userOpen.clear(); renderSelects(); renderFileTypes(); renderList(); };
 
   // ------------------------------------------------------------ viewer
   // The address holds the album (a), the folder in it (p) and the open photo/video (f),
@@ -480,7 +482,8 @@
     const admin = Boolean(info.admin);
     const hiddenNote = admin && info.insideHidden ? '<div class="hidden-note">This folder is hidden from visitors.</div>' : '';
     const folders = entries.filter((e) => e.type === 'folder');
-    const files = entries.filter((e) => e.type === 'file');
+    const allFiles = entries.filter((e) => e.type === 'file');
+    const files = allFiles.filter(typeFits);
     mediaItems = files.filter((f) => f.kind === 'image' || f.kind === 'video');
     if (!entries.length) {
       viewer.innerHTML = hiddenNote + '<div class="notice"><p>This folder is empty.</p></div>';
@@ -495,8 +498,10 @@
     }
     if (files.length) {
       const thumbSize = gridThumbSize();
-      html += `<div class="section-title">Files · ${files.length}</div><div class="grid files">` +
+      html += `<div class="section-title">${filters.fileType ? esc(filters.fileType) : 'Files'} · ${files.length}${files.length < allFiles.length ? ` of ${allFiles.length}` : ''}</div><div class="grid files">` +
         files.map((f) => fileTile(f, thumbSize, admin)).join('') + '</div>';
+    } else if (allFiles.length) {
+      html += `<div class="notice"><p>No ${esc(filters.fileType.toLowerCase())} files here. <button type="button" class="link-btn" id="allTypes">Show all file types</button></p></div>`;
     }
     viewer.innerHTML = html;
     watchGrid();
@@ -568,7 +573,7 @@
   const selected = new Set();   // paths in the folder on screen
   const bulkPending = new Set(); // teams (lower case) being changed
   function canBulk() {
-    if (!isAdmin || !current?.link || inFav() || aboutOpen) return false;
+    if (!canTagUser || !current?.link || inFav() || aboutOpen) return false;
     const n = albumRealTeams(current.link).length;
     return !(n >= 1 && n <= 2);
   }
@@ -684,7 +689,7 @@
     if (onPhotos.length) html += '<div class="tp-head">On the selected files</div>' + onPhotos.map(opt).join('');
     if (album.length) html += '<div class="tp-head">In this album</div>' + album.map(opt).join('');
     if (rest.length) html += `<div class="tp-head">${album.length ? 'Other teams' : 'Teams'}</div>` + rest.map(opt).join('');
-    if (raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}" data-new="1">+ Add new team “${esc(raw)}”</button>`;
+    if (isAdmin && raw && !exact) html += `<button type="button" class="tp-opt new" data-pick="${esc(raw)}" data-new="1">+ Add new team “${esc(raw)}”</button>`;
     if (!html) html = '<div class="tp-empty">No team matches.</div>';
     $('bulkList').innerHTML = html;
     const opts = [...$('bulkList').querySelectorAll('.tp-opt')];
@@ -860,8 +865,8 @@
     const viewer = $('viewer');
     const y = scrollY;
     const source = inTeamView() ? teamList : favList;
-    const shown = source.filter((f) => !f.locked);
-    const lockedN = source.length - shown.length;
+    const shown = source.filter((f) => !f.locked && typeFits(f));
+    const lockedN = source.filter((f) => f.locked).length;
     const items = shown.map((f) => ({ ...f, key: `${f.linkId}|${f.path}` }));
     favRef = new Map(items.map((f) => [f.key, f]));
     const groups = new Map();
@@ -928,6 +933,10 @@
     if (f.error) { box.innerHTML = label + '<span class="tags-hint">Teams aren\'t available right now.</span>'; return; }
     if (f.implied) {
       box.innerHTML = label + f.implied.map((t) => `<span class="tag-chip fixed" title="Every photo in this album has this team">${esc(t)}</span>`).join('');
+      return;
+    }
+    if (!f.canTag) { // visitors: the teams, nothing to change
+      box.innerHTML = label + (f.tags.length ? f.tags.map((t) => `<span class="tag-chip">${esc(t.team)}</span>`).join('') : '<span class="tags-hint">No teams tagged yet</span>');
       return;
     }
     const chips = f.tags.map((t) => `<span class="tag-chip${t.mine ? ' mine' : ''}" title="${t.by ? 'Added by ' + esc(t.by) : t.mine ? 'You added this' : ''}">${esc(t.team)}${t.removable
@@ -1497,6 +1506,7 @@
     if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tile.click(); }
   });
   $('viewer').addEventListener('click', (e) => {
+    if (e.target.id === 'allTypes') { filters.fileType = ''; $('fFileType').value = ''; renderList(); redrawView(); noteFilters(); return; }
     if (selecting) {
       const tile = e.target.closest('.tile[data-file]');
       if (tile) { e.preventDefault(); e.stopPropagation(); selectTile(tile, e.shiftKey); return; }
@@ -1546,11 +1556,28 @@
   for (const [key, sel] of Object.entries(selects)) {
     sel.addEventListener('change', () => { filters[key] = sel.value; refresh(); noteFilters(); });
   }
+
+  // ---- File type: names for extensions come from the admin's list (case-insensitive); anything unlisted is "Other".
+  const extOf = (name) => (String(name || '').match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || '';
+  const typeOf = (f) => (config.fileTypes || {})[extOf(f.name || f.path)] || 'Other';
+  const typeFits = (f) => !filters.fileType || typeOf(f) === filters.fileType;
+  function renderFileTypes() {
+    const sel = $('fFileType');
+    const names = [...new Set(Object.values(config.fileTypes || {}))].sort((a, b) => a.localeCompare(b));
+    sel.innerHTML = `<option value="">All file types</option>` + [...names, 'Other'].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = filters.fileType;
+    if (sel.value !== filters.fileType) filters.fileType = '';
+  }
+  function redrawView() {
+    if (!lastRender) return;
+    if (lastRender.fav) renderFavorites(); else renderEntries(lastRender.entries, lastRender.info);
+  }
+  $('fFileType').addEventListener('change', (e) => { filters.fileType = e.target.value; renderList(); redrawView(); noteFilters(); });
   $('fSearch').addEventListener('input', (e) => { filters.q = e.target.value.trim(); refresh(); noteFilters(); });
 
   // Activity log: what the visitor filtered by. Sent once the choices settle (so typing a search
   // is one entry, not one per letter), and only when they differ from the last one sent.
-  const FILTER_LABELS = { q: 'Search', from: 'From', to: 'To', eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City' };
+  const FILTER_LABELS = { q: 'Search', from: 'From', to: 'To', eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City', fileType: 'File type' };
   let filterTimer = null;
   let filterSent = '';
   const filterSummary = () => Object.entries(FILTER_LABELS).filter(([k]) => filters[k])
@@ -1601,10 +1628,12 @@
   });
 
   $('clearFilters').addEventListener('click', () => {
+    const hadType = Boolean(filters.fileType);
     Object.keys(filters).forEach((k) => { filters[k] = ''; });
     $('fSearch').value = '';
     $('fFrom').value = ''; $('fTo').value = '';
     refresh();
+    if (hadType) redrawView();
     noteFilters(true);
   });
 
@@ -2034,9 +2063,124 @@
     $('gateBlockedStep').hidden = true;
     $('gateEmailStep').hidden = step !== 'email';
     $('gateCodeStep').hidden = step !== 'code';
+    $('gatePwStep').hidden = step !== 'password';
+    $('gateSignInStep').hidden = step !== 'signin';
     $('gateError').textContent = '';
-    setTimeout(() => (step === 'email' ? $('gateEmail') : $('gateCode')).focus(), 0);
+    const focus = { email: 'gateEmail', code: 'gateCode', password: 'gatePw', signin: 'gateSignPw' }[step];
+    setTimeout(() => $(focus).focus(), 0);
   }
+
+  // ---- Power users and listed admins.
+  // Added to the Users list by the admin: on their next visit they confirm their email again, then choose a password
+  // (roleSetup). Once it's set, a visit without their sign-in asks for it (roleSignIn). Either can be put off with
+  // "Not now" for this browser session, and they browse as a visitor.
+  const ROLE_WORDS = { power: ['a power user', 'power user'], admin: ['an admin', 'admin'] };
+  let setupPass = '', setupRole = '';
+  const skippedRole = () => { try { return sessionStorage.getItem('ptp_role_skip') === '1'; } catch { return false; } };
+  function openGate() { gate.hidden = false; document.body.classList.add('gated'); }
+  function showRoleSetup(email, role) {
+    openGate();
+    gateEmail = email;
+    $('gateEmail').value = email;
+    $('gateTitle').textContent = `You've been made ${ROLE_WORDS[role][0]}`;
+    $('gateIntro').textContent = "First confirm your email: we'll send you a 6-digit code. Then you'll choose a password.";
+    $('gateSkipRow').hidden = false;
+    gateStep('email');
+  }
+  function showPasswordStep(token, role, email) {
+    openGate();
+    setupPass = token; setupRole = role;
+    $('gatePwEmail').textContent = email; $('gatePwUser').value = email;
+    $('gatePwRole').textContent = ROLE_WORDS[role][1];
+    $('gatePw').value = ''; $('gatePw2').value = '';
+    checkPw();
+    $('gateSkipRow').hidden = true;
+    gateStep('password');
+  }
+  function showRoleSignIn(email, role) {
+    openGate();
+    gateEmail = email;
+    $('gateSignEmail').textContent = email; $('gateSignUser').value = email;
+    $('gateSignRole').textContent = ROLE_WORDS[role][0];
+    $('gateSignPw').value = '';
+    $('gateSkipRow').hidden = false;
+    gateStep('signin');
+  }
+  // The same rules as the server: 12+ characters, three kinds, not the email name, nothing common.
+  function pwRules(pw, email) {
+    const name = String(email || '').split('@')[0].toLowerCase();
+    return {
+      len: pw.length >= 12,
+      mix: [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length >= 3,
+      name: !(name.length >= 4 && pw.toLowerCase().includes(name)),
+      common: Boolean(pw) && !/(.)\1{3,}/.test(pw) && !/password|qwerty|123456|abcdef|letmein|welcome|philtang/i.test(pw.replace(/[^a-z0-9]/gi, '')),
+    };
+  }
+  function checkPw() {
+    const pw = $('gatePw').value, pw2 = $('gatePw2').value;
+    const r = pwRules(pw, $('gatePwEmail').textContent);
+    for (const li of $('gatePwRules').children) li.classList.toggle('ok', Boolean(pw) && r[li.dataset.rule]);
+    const strong = Object.values(r).every(Boolean);
+    const m = $('gatePwMatch');
+    m.textContent = !pw2 ? '' : pw2 === pw ? '✓ The passwords match' : "The passwords don't match yet";
+    m.classList.toggle('ok', Boolean(pw2) && pw2 === pw);
+    $('gatePwSave').disabled = !(strong && pw && pw === pw2);
+  }
+  $('gatePw').addEventListener('input', checkPw);
+  $('gatePw2').addEventListener('input', checkPw);
+  $('gatePwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('gatePwSave');
+    gateBusy(btn, true, 'Saving…');
+    $('gateError').textContent = '';
+    try {
+      const res = await fetch('/api/user/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: setupPass, password: $('gatePw').value, confirm: $('gatePw2').value }) });
+      const d = await res.json().catch(() => ({}));
+      if (d.expired) { showRoleSetup($('gatePwEmail').textContent, setupRole); throw new Error(d.error); }
+      if (!res.ok) throw new Error(d.error || 'The password could not be saved.');
+      location.reload();
+    } catch (err) {
+      $('gateError').textContent = err.message;
+      gateBusy(btn, false, 'Save password');
+      checkPw();
+    }
+  });
+  $('gateSignForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('gateSignBtn');
+    gateBusy(btn, true, 'Signing in…');
+    $('gateError').textContent = '';
+    try {
+      const res = await fetch('/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: gateEmail, password: $('gateSignPw').value }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Wrong password.');
+      location.reload();
+    } catch (err) {
+      $('gateError').textContent = err.message;
+      $('gateSignPw').select();
+      gateBusy(btn, false, 'Sign in');
+    }
+  });
+  $('gateSkip').addEventListener('click', () => {
+    try { sessionStorage.setItem('ptp_role_skip', '1'); } catch { /* private mode */ }
+    gate.hidden = true;
+    document.body.classList.remove('gated');
+    $('gateSkipRow').hidden = true;
+    loadSite();
+  });
+  // Show / hide a password while typing.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-eye]');
+    if (!b) return;
+    const input = $(b.dataset.eye), show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    b.setAttribute('aria-pressed', String(show));
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    b.title = show ? 'Hide password' : 'Show password';
+    input.focus();
+  });
   function gateBusy(btn, busy, label) { btn.disabled = busy; btn.textContent = label; }
   function startResendCountdown(sec) {
     clearInterval(resendTimer);
@@ -2090,6 +2234,8 @@
       const data = await res.json().catch(() => ({}));
       if (data.blocked) return showBlocked(data);
       if (!res.ok) throw new Error(data.error || 'That code is not right.');
+      if (data.setupToken) return showPasswordStep(data.setupToken, data.roleSetup, data.email);
+      if (data.roleSignIn && !skippedRole()) { setVisitor(data.email); return showRoleSignIn(data.email, data.roleSignIn); }
       gate.hidden = true;
       document.body.classList.remove('gated');
       setVisitor(data.email);
@@ -2261,7 +2407,8 @@
     }
   });
   $('visitorLogout').addEventListener('click', async () => {
-    await fetch('/api/visitor/logout', { method: 'POST' });
+    await Promise.all([fetch('/api/visitor/logout', { method: 'POST' }), fetch('/api/user/logout', { method: 'POST' })]);
+    try { sessionStorage.removeItem('ptp_role_skip'); } catch { /* private mode */ }
     location.hash = '';
     location.reload();
   });
@@ -2273,7 +2420,10 @@
     if (me.blocked) { setVisitor(me.email); return showBlocked(me); }
     if (!me.verified) return showGate();
     isAdmin = Boolean(me.admin);
+    canTagUser = Boolean(me.canTag || me.admin);
     setVisitor(me.email);
+    if (me.roleSetup && !skippedRole()) return showRoleSetup(me.email, me.roleSetup);
+    if (me.roleSignIn && !skippedRole()) return showRoleSignIn(me.email, me.roleSignIn);
     loadSite();
   })();
 })();

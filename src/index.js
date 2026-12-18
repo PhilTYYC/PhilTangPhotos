@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { loadSettings } from './settings.js';
+import { loadSettings, POWER_SECTION_KEYS } from './settings.js';
 import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
 import { testMail } from './visitors.js';
 import setupCredits from './credits.js';
@@ -69,6 +69,65 @@ async function requireAdmin(c, next) {
   return c.json({ error: 'Not signed in.' }, 401);
 }
 
+// ---------------------------------------------------------------- power users and extra admins (table users)
+// The site owner signs in with ADMIN_EMAIL + the admin password (cookie ptp_admin). People the admin adds to the
+// Users list confirm their email, set their own password, and then get a ptp_user cookie: role 'admin' has the same
+// rights as the owner; role 'power' can tag teams and sees the admin-page sections the admin opened to power users.
+const USER_COOKIE = 'ptp_user';
+const USER_SESSION_MS = { power: 30 * 864e5, admin: SESSION_MS };
+const SETUP_MS = 30 * 60 * 1000; // after confirming their email, this long to set a password
+const b64u = (s) => Buffer.from(s).toString('base64url');
+const normEmail = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+function userToken(email, role, v) {
+  const b = `${b64u(email)}.${Date.now() + USER_SESSION_MS[role]}`;
+  return `${b}.${sign(`user:${b}:${v}`)}`;
+}
+function setUserCookie(c, email, role, v) {
+  c.header('Set-Cookie', `${USER_COOKIE}=${userToken(email, role, v)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${USER_SESSION_MS[role] / 1000}${secureFlag(c)}`, { append: true });
+}
+const clearUserCookie = (c) => c.header('Set-Cookie', `${USER_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`, { append: true });
+async function readUser(c, token) {
+  const [e, exp, sig] = String(token || '').split('.');
+  if (!e || !exp || !sig || Number(exp) < Date.now()) return null;
+  const email = Buffer.from(e, 'base64url').toString();
+  const row = await c.env.DB.prepare('SELECT role, session_v, pw_hash FROM users WHERE email = ?1').bind(email).first();
+  if (!row?.pw_hash) return null;
+  const a = Buffer.from(sig), b = Buffer.from(sign(`user:${e}.${exp}:${row.session_v}`));
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? { email, role: row.role } : null;
+}
+// A short-lived pass, given after the email code is confirmed, to set a password.
+const setupToken = (email) => { const b = `${b64u(email)}.${Date.now() + SETUP_MS}`; return `${b}.${sign(`setup:${b}`)}`; };
+function readSetupToken(token) {
+  const [e, exp, sig] = String(token || '').split('.');
+  if (!e || !exp || !sig || Number(exp) < Date.now()) return '';
+  const a = Buffer.from(sig), b = Buffer.from(sign(`setup:${e}.${exp}`));
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? Buffer.from(e, 'base64url').toString() : '';
+}
+// Strong enough: 12+ characters, three of four kinds, not the email name, no long runs, no common words.
+function passwordProblem(pw, email) {
+  if (typeof pw !== 'string' || pw.length < 12) return 'Use at least 12 characters.';
+  if (pw.length > 200) return 'Use at most 200 characters.';
+  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
+  if (kinds < 3) return 'Mix at least three of: lowercase letters, capitals, numbers, symbols.';
+  const name = String(email || '').split('@')[0].toLowerCase();
+  if (name.length >= 4 && pw.toLowerCase().includes(name)) return "Don't use your email name in the password.";
+  if (/(.)\1{3,}/.test(pw)) return "Don't repeat the same character four or more times.";
+  if (/password|qwerty|123456|abcdef|letmein|welcome|philtang/i.test(pw.replace(/[^a-z0-9]/gi, ''))) return 'Avoid common words and sequences like "password" or "123456".';
+  return '';
+}
+// Who may do what.
+const canTag = (c) => Boolean(c.get('isAdmin') || c.get('isPower'));
+const canSection = (c, key) => Boolean(c.get('isAdmin') || (c.get('isPower') && c.get('settings').getPowerSections().includes(key)));
+const requireSection = (key) => async (c, next) => {
+  if (canSection(c, key)) return next();
+  return c.get('isPower') ? c.json({ error: 'This part of the admin page is not open to power users.' }, 403) : c.json({ error: 'Not signed in.' }, 401);
+};
+const requireAnySection = (...keys) => async (c, next) => (keys.some((k) => canSection(c, k)) ? next() : requireSection(keys[0])(c, next));
+async function requireTagger(c, next) {
+  if (canTag(c)) return next();
+  return c.json({ error: 'Only power users and admins can tag teams.' }, 403);
+}
+
 // Every API request: settings (one D1 read) and who is asking.
 app.use('/api/*', async (c, next) => {
   currentSign = signFor(c.env);
@@ -76,6 +135,15 @@ app.use('/api/*', async (c, next) => {
   c.set('settings', settings);
   currentDbx = settings.getDropboxPhotos();
   c.set('isAdmin', validSession(settings, readCookie(c, COOKIE)));
+  if (c.get('isAdmin')) c.set('role', 'owner');
+  else if (readCookie(c, USER_COOKIE)) {
+    const u = await readUser(c, readCookie(c, USER_COOKIE));
+    if (u) {
+      c.set('userEmail', u.email);
+      c.set('role', u.role);
+      if (u.role === 'admin') c.set('isAdmin', true); else c.set('isPower', true);
+    }
+  }
   await next();
 });
 
@@ -268,8 +336,9 @@ async function listFolder(c, link, folderPath) {
 
 // ---------------------------------------------------------------- visitors & credits
 // `credits` is set up just below; the visitor code only calls this after a sign-in, by which time it exists.
-const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email) });
-const credits = setupCredits(app, { requireVisitor, requireAdmin, track });
+const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
+  roleInfo: (c, email) => roleInfo(c, email), afterVerify: (c, email) => afterVerify(c, email) });
+const credits = setupCredits(app, { requireVisitor, requireAdmin, requireSection, track });
 
 // ---------------------------------------------------------------- album passwords
 // An album with a password stays listed, but its photos only load for visitors who have entered it.
@@ -324,19 +393,19 @@ const adminLink = (c) => ({ passwordEnc, ...l }) => ({
 });
 
 app.get('/api/config', (c) => {
-  return c.json({ dropboxApi: dropboxApiEnabled(c.env), social: c.get('settings').getSocialPublic() });
+  return c.json({ dropboxApi: dropboxApiEnabled(c.env), social: c.get('settings').getSocialPublic(), fileTypes: c.get('settings').getFileTypes() });
 });
 
 // Instagram and Facebook accounts shown on the site.
-app.get('/api/admin/social', requireAdmin, (c) => c.json(c.get('settings').getSocial()));
-app.put('/api/admin/social', requireAdmin, async (c) => {
+app.get('/api/admin/social', requireSection('social'), (c) => c.json(c.get('settings').getSocial()));
+app.put('/api/admin/social', requireSection('social'), async (c) => {
   try { return c.json(await c.get('settings').setSocial(await body(c))); }
   catch (e) { return c.json({ error: e.message }, 400); }
 });
 
 app.get('/api/links', requireVisitor, async (c) => {
   const links = await getLinks(c);
-  return c.json(c.get('isAdmin') ? links.map(adminLink(c)) : links.map(publicLink(c)));
+  return c.json(canSection(c, 'links') ? links.map(adminLink(c)) : links.map(publicLink(c)));
 });
 
 app.post('/api/links/:id/unlock', requireVisitor, async (c) => {
@@ -363,29 +432,140 @@ app.post('/api/links/:id/unlock', requireVisitor, async (c) => {
 });
 
 // --- admin
-app.post('/api/admin/login', async (c) => {
+// Sign in on the admin page or the gallery: the site owner, or a listed admin / power user with their own password.
+// Ten wrong tries per address or per email in 15 minutes, then a pause.
+const LOGIN_LIMIT = { count: 10, windowMs: 15 * 60 * 1000 };
+async function signIn(c) {
   const b = await body(c);
+  const db = c.env.DB;
   const ADMIN_EMAIL = (c.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+  const email = normEmail(b.email);
   const pw = typeof b.password === 'string' ? b.password : '';
-  const emailOk = safeEqual(email, ADMIN_EMAIL);
-  const pwOk = c.get('settings').verifyPassword(pw, c.env.ADMIN_PASSWORD || '');
-  if (!ADMIN_EMAIL || !emailOk || !pwOk) return c.json({ error: 'Wrong email or password.' }, 401);
-  setAdminCookie(c);
-  return c.json({ ok: true });
-});
-app.post('/api/admin/logout', (c) => {
+  const buckets = [`login:${clientIp(c)}`, `login:${email}`];
+  for (const k of buckets) if (await hitCount(db, k, LOGIN_LIMIT.windowMs) >= LOGIN_LIMIT.count) return c.json({ error: 'Too many tries. Please wait 15 minutes and try again.' }, 429);
+  if (ADMIN_EMAIL && safeEqual(email, ADMIN_EMAIL) && c.get('settings').verifyPassword(pw, c.env.ADMIN_PASSWORD || '')) {
+    setAdminCookie(c);
+    return c.json({ ok: true, role: 'owner' });
+  }
+  const row = email ? await db.prepare('SELECT role, pw_hash, session_v FROM users WHERE email = ?1').bind(email).first() : null;
+  if (row?.pw_hash && c.get('settings').checkPassword(pw, row.pw_hash)) {
+    await db.prepare('UPDATE users SET last_sign_in = ?2 WHERE email = ?1').bind(email, new Date().toISOString()).run();
+    await Promise.all(buckets.map((k) => clearHits(db, k)));
+    setUserCookie(c, email, row.role, row.session_v);
+    return c.json({ ok: true, role: row.role });
+  }
+  await Promise.all(buckets.map((k) => addHit(db, k)));
+  if (row && !row.pw_hash) return c.json({ error: 'You have not set a password yet. Open the gallery and confirm your email to set one.' }, 401);
+  return c.json({ error: 'Wrong email or password.' }, 401);
+}
+app.post('/api/admin/login', signIn);
+app.post('/api/user/login', signIn);
+const signOut = (c) => {
   c.header('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+  clearUserCookie(c);
+  return c.json({ ok: true });
+};
+app.post('/api/admin/logout', signOut);
+app.post('/api/user/logout', signOut);
+// The admin page asks who is signed in: the owner, a listed admin, or a power user (and which sections they see).
+app.get('/api/admin/me', (c) => {
+  const role = c.get('role') || '';
+  return c.json({ signedIn: Boolean(c.get('isAdmin') || c.get('isPower')), role, email: c.get('userEmail') || (role === 'owner' ? (c.env.ADMIN_EMAIL || '') : ''),
+    sections: c.get('isAdmin') ? POWER_SECTION_KEYS : c.get('isPower') ? c.get('settings').getPowerSections() : [],
+    powerSections: c.get('isAdmin') ? c.get('settings').getPowerSections() : undefined });
+});
+
+// For the gallery (via /api/visitor/me): is this visitor on the Users list, and do they still need to set a password
+// (roleSetup) or sign in with it (roleSignIn)?
+async function roleInfo(c, email) {
+  if (c.get('role')) return { role: c.get('role'), canTag: canTag(c) };
+  if (!email) return {};
+  const row = await c.env.DB.prepare('SELECT role, pw_hash FROM users WHERE email = ?1').bind(email).first();
+  if (!row) return {};
+  return row.pw_hash ? { roleSignIn: row.role } : { roleSetup: row.role };
+}
+// After the email code is confirmed: someone on the list without a password gets a pass to set one.
+async function afterVerify(c, email) {
+  const row = await c.env.DB.prepare('SELECT role, pw_hash FROM users WHERE email = ?1').bind(email).first();
+  if (!row) return {};
+  return row.pw_hash ? { roleSignIn: row.role } : { setupToken: setupToken(email), roleSetup: row.role };
+}
+app.post('/api/user/set-password', async (c) => {
+  const b = await body(c);
+  const email = readSetupToken(b.token);
+  if (!email) return c.json({ error: 'This step has expired. Please confirm your email again.', expired: true }, 400);
+  const db = c.env.DB;
+  const row = await db.prepare('SELECT role, pw_hash, session_v FROM users WHERE email = ?1').bind(email).first();
+  if (!row) return c.json({ error: 'This email is no longer on the list. Ask the site owner.' }, 404);
+  if (row.pw_hash) return c.json({ error: 'A password is already set. Sign in with it.' }, 400);
+  const pw = typeof b.password === 'string' ? b.password : '';
+  const problem = passwordProblem(pw, email);
+  if (problem) return c.json({ error: problem }, 400);
+  if (b.confirm !== pw) return c.json({ error: "The two passwords don't match." }, 400);
+  const v = (row.session_v || 1) + 1, now = new Date().toISOString();
+  await db.prepare('UPDATE users SET pw_hash = ?2, pw_set_at = ?3, session_v = ?4, last_sign_in = ?3 WHERE email = ?1')
+    .bind(email, c.get('settings').hashPassword(pw), now, v).run();
+  setUserCookie(c, email, row.role, v);
+  return c.json({ ok: true, role: row.role });
+});
+
+// Users list (admins only): add or change an email's role, remove it, or make them set a new password.
+app.get('/api/admin/users', requireAdmin, async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT email, role, pw_set_at, added_at, last_sign_in FROM users ORDER BY role, email').all();
+  return c.json(results.map((r) => ({ email: r.email, role: r.role, passwordSet: Boolean(r.pw_set_at), addedAt: r.added_at, lastSignIn: r.last_sign_in || '' })));
+});
+app.put('/api/admin/users', requireAdmin, async (c) => {
+  const b = await body(c);
+  const email = normEmail(b.email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return c.json({ error: 'Enter a valid email address.' }, 400);
+  if (!['power', 'admin'].includes(b.role)) return c.json({ error: 'Pick Power user or Admin.' }, 400);
+  if (email === (c.env.ADMIN_EMAIL || '').trim().toLowerCase()) return c.json({ error: 'That is the site owner\'s email, which is already an admin.' }, 400);
+  await c.env.DB.prepare(`INSERT INTO users (email, role, added_at) VALUES (?1, ?2, ?3)
+      ON CONFLICT(email) DO UPDATE SET role = excluded.role, session_v = users.session_v + (users.role != excluded.role)`)
+    .bind(email, b.role, new Date().toISOString()).run();
   return c.json({ ok: true });
 });
-app.get('/api/admin/me', (c) => c.json({ signedIn: c.get('isAdmin') }));
+app.delete('/api/admin/users/:email', requireAdmin, async (c) => {
+  await c.env.DB.prepare('DELETE FROM users WHERE email = ?1').bind(normEmail(c.req.param('email'))).run();
+  return c.json({ ok: true });
+});
+app.post('/api/admin/users/:email/reset', requireAdmin, async (c) => {
+  // Clears their password and signs them out: next visit they confirm their email and set a new one.
+  await c.env.DB.prepare('UPDATE users SET pw_hash = NULL, pw_set_at = NULL, session_v = session_v + 1 WHERE email = ?1').bind(normEmail(c.req.param('email'))).run();
+  return c.json({ ok: true });
+});
+// Which admin-page sections power users see.
+app.put('/api/admin/power-sections', requireAdmin, async (c) => c.json({ sections: await c.get('settings').setPowerSections((await body(c)).sections) }));
+
+// File type names (case-insensitive extensions), for the gallery's File type filter.
+app.get('/api/admin/file-types', requireSection('filetypes'), (c) => c.json(c.get('settings').getFileTypes()));
+app.put('/api/admin/file-types', requireSection('filetypes'), async (c) => {
+  try { return c.json(await c.get('settings').setFileTypes((await body(c)).types)); }
+  catch (e) { return c.json({ error: e.message }, 400); }
+});
 
 // --- admin settings
-app.post('/api/admin/password', requireAdmin, async (c) => {
+// Change password: whoever is signed in changes their own (a listed admin or power user theirs, the owner the admin password).
+app.post('/api/admin/password', async (c) => {
   const b = await body(c);
   const settings = c.get('settings');
   const current = typeof b.current === 'string' ? b.current : '';
   const next = typeof b.next === 'string' ? b.next : '';
+  const me = c.get('userEmail');
+  if (me) {
+    const db = c.env.DB;
+    const row = await db.prepare('SELECT role, pw_hash, session_v FROM users WHERE email = ?1').bind(me).first();
+    if (!row?.pw_hash || !settings.checkPassword(current, row.pw_hash)) return c.json({ error: 'Current password is wrong.' }, 400);
+    const problem = passwordProblem(next, me);
+    if (problem) return c.json({ error: problem }, 400);
+    if (next === current) return c.json({ error: 'New password must be different from the current one.' }, 400);
+    if (typeof b.confirm === 'string' && b.confirm !== next) return c.json({ error: "The two new passwords don't match." }, 400);
+    const v = row.session_v + 1;
+    await db.prepare('UPDATE users SET pw_hash = ?2, pw_set_at = ?3, session_v = ?4 WHERE email = ?1').bind(me, settings.hashPassword(next), new Date().toISOString(), v).run();
+    setUserCookie(c, me, row.role, v); // keep this browser signed in; other sessions are signed out
+    return c.json({ ok: true });
+  }
+  if (c.get('role') !== 'owner') return c.json({ error: 'Not signed in.' }, 401);
   if (!settings.verifyPassword(current, c.env.ADMIN_PASSWORD || '')) return c.json({ error: 'Current password is wrong.' }, 400);
   if (next.length < 8) return c.json({ error: 'New password must be at least 8 characters.' }, 400);
   if (next === current) return c.json({ error: 'New password must be different from the current one.' }, 400);
@@ -394,9 +574,9 @@ app.post('/api/admin/password', requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
-app.get('/api/admin/email-settings', requireAdmin, (c) => c.json(c.get('settings').getSmtpPublic()));
+app.get('/api/admin/email-settings', requireSection('email'), (c) => c.json(c.get('settings').getSmtpPublic()));
 
-app.put('/api/admin/email-settings', requireAdmin, async (c) => {
+app.put('/api/admin/email-settings', requireSection('email'), async (c) => {
   const b = await body(c);
   const errors = [];
   if (!String(b.host || '').trim()) errors.push('SMTP server is required.');
@@ -413,7 +593,7 @@ app.put('/api/admin/email-settings', requireAdmin, async (c) => {
 });
 
 // Email a backup of all the data to the configured address now (it also goes every night at midnight).
-app.post('/api/admin/backup/send', requireAdmin, async (c) => {
+app.post('/api/admin/backup/send', requireSection('email'), async (c) => {
   try {
     const r = await sendBackup(c.env, c.get('settings'));
     return c.json({ ok: true, ...r });
@@ -425,7 +605,7 @@ app.post('/api/admin/backup/send', requireAdmin, async (c) => {
 
 // The Dropbox app that reads the photos: status (checks it can sign in), connect a new one, go back to the secrets.
 const DBX_TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
-app.get('/api/admin/dropbox', requireAdmin, async (c) => {
+app.get('/api/admin/dropbox', requireSection('photosDropbox'), async (c) => {
   const d = dbxConfig(c.env);
   const out = { source: d.fromAdmin ? 'admin' : (d.appKey || d.staticToken ? 'secrets' : 'none'), connectedAt: currentDbx?.connectedAt || null };
   if (out.source === 'none') return c.json({ ...out, ok: false, error: 'No Dropbox app is connected.' });
@@ -472,7 +652,7 @@ function fullyUsedChecker(env, used) {
   return check;
 }
 
-app.get('/api/admin/dropbox/folders', requireAdmin, requireDropbox, async (c) => {
+app.get('/api/admin/dropbox/folders', requireAnySection('links', 'photosDropbox'), requireDropbox, async (c) => {
   let path;
   try { path = normPath(c.req.query('path')); } catch { return c.json({ error: 'That folder path is not valid.' }, 400); }
   try {
@@ -508,7 +688,7 @@ app.get('/api/admin/dropbox/folders', requireAdmin, requireDropbox, async (c) =>
   }
 });
 /** Check the app can read file contents (needed for folder albums' previews and downloads). */
-app.get('/api/admin/dropbox/folder-check', requireAdmin, requireDropbox, async (c) => {
+app.get('/api/admin/dropbox/folder-check', requireAnySection('links', 'photosDropbox'), requireDropbox, async (c) => {
   let path;
   try { path = normPath(c.req.query('path')); } catch { return c.json({ error: 'That folder path is not valid.' }, 400); }
   try {
@@ -523,12 +703,12 @@ app.get('/api/admin/dropbox/folder-check', requireAdmin, requireDropbox, async (
     return c.json({ ok: false, error: 'Dropbox could not open a photo in that folder.' });
   }
 });
-app.get('/api/admin/dropbox/authorize-url', requireAdmin, (c) => {
+app.get('/api/admin/dropbox/authorize-url', requireSection('photosDropbox'), (c) => {
   const key = String(c.req.query('appKey') || '').trim();
   if (!/^[a-z0-9]{5,40}$/i.test(key)) return c.json({ error: 'Enter the app key first.' }, 400);
   return c.json({ url: `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams({ client_id: key, response_type: 'code', token_access_type: 'offline' })}` });
 });
-app.put('/api/admin/dropbox', requireAdmin, async (c) => {
+app.put('/api/admin/dropbox', requireSection('photosDropbox'), async (c) => {
   const b = await body(c);
   const appKey = String(b.appKey || '').trim(), appSecret = String(b.appSecret || '').trim(), code = String(b.code || '').trim();
   if (!appKey || !appSecret || !code) return c.json({ error: 'Enter the app key, app secret and the code from Dropbox.' }, 400);
@@ -554,7 +734,7 @@ app.put('/api/admin/dropbox', requireAdmin, async (c) => {
   listCache.clear();
   return c.json({ ok: true });
 });
-app.delete('/api/admin/dropbox', requireAdmin, async (c) => {
+app.delete('/api/admin/dropbox', requireSection('photosDropbox'), async (c) => {
   await c.get('settings').setDropboxPhotos(null);
   currentDbx = null;
   cachedToken = { value: '', exp: 0, for: '' };
@@ -563,31 +743,31 @@ app.delete('/api/admin/dropbox', requireAdmin, async (c) => {
 
 // Hourly Dropbox backup: status, connect (app key + secret + one-time code), back up now, disconnect.
 const backupErr = (c, e) => { console.error('dropbox backup', e); return c.json({ error: e.message }, e.status || 502); };
-app.get('/api/admin/backup/dropbox', requireAdmin, async (c) => c.json(await dbxBackup.status(c.env)));
-app.get('/api/admin/backup/dropbox/authorize-url', requireAdmin, (c) => {
+app.get('/api/admin/backup/dropbox', requireSection('backup'), async (c) => c.json(await dbxBackup.status(c.env)));
+app.get('/api/admin/backup/dropbox/authorize-url', requireSection('backup'), (c) => {
   const key = String(c.req.query('appKey') || '').trim();
   if (!/^[a-z0-9]{5,40}$/i.test(key)) return c.json({ error: 'Enter the app key first.' }, 400);
   return c.json({ url: dbxBackup.authorizeUrl(key) });
 });
-app.put('/api/admin/backup/dropbox', requireAdmin, async (c) => {
+app.put('/api/admin/backup/dropbox', requireSection('backup'), async (c) => {
   try {
     await dbxBackup.connect(c.env, c.get('settings'), await body(c));
     const first = await dbxBackup.runDropboxBackup(c.env, c.get('settings')).catch((e) => ({ ok: false, error: e.message }));
     return c.json({ ok: true, first });
   } catch (e) { return backupErr(c, e); }
 });
-app.post('/api/admin/backup/dropbox/run', requireAdmin, async (c) => {
+app.post('/api/admin/backup/dropbox/run', requireSection('backup'), async (c) => {
   try { return c.json(await dbxBackup.runDropboxBackup(c.env, c.get('settings'))); } catch (e) { return backupErr(c, e); }
 });
-app.delete('/api/admin/backup/dropbox', requireAdmin, async (c) => {
+app.delete('/api/admin/backup/dropbox', requireSection('backup'), async (c) => {
   await dbxBackup.disconnect(c.env, c.get('settings'));
   return c.json({ ok: true });
 });
 
 // How many watermarked previews are kept in R2, and how much space they use.
-app.get('/api/admin/previews', requireAdmin, async (c) => c.json(await previews.stats(c.env)));
+app.get('/api/admin/previews', requireSection('photosDropbox'), async (c) => c.json(await previews.stats(c.env)));
 
-app.post('/api/admin/email-settings/test', requireAdmin, async (c) => c.json(await testMail(c.get('settings'))));
+app.post('/api/admin/email-settings/test', requireSection('email'), async (c) => c.json(await testMail(c.get('settings'))));
 
 // What's in the admin form's password box is the album's password; blank means no password.
 function setLinkPassword(c, record, pw) {
@@ -600,7 +780,7 @@ function setLinkPassword(c, record, pw) {
 const folderTakenBy = (links, folder, selfId) =>
   folder ? links.find((l) => l.id !== selfId && l.folder && l.folder.toLowerCase() === folder.toLowerCase()) : undefined;
 
-app.post('/api/admin/links', requireAdmin, async (c) => {
+app.post('/api/admin/links', requireSection('links'), async (c) => {
   const b = await body(c);
   const { link, errors } = cleanLink(b);
   if (errors.length) return c.json({ error: errors.join(' ') }, 400);
@@ -612,7 +792,7 @@ app.post('/api/admin/links', requireAdmin, async (c) => {
   return c.json(adminLink(c)(record), 201);
 });
 
-app.put('/api/admin/links/:id', requireAdmin, async (c) => {
+app.put('/api/admin/links/:id', requireSection('links'), async (c) => {
   const b = await body(c);
   const existing = (await getLinks(c)).find((l) => l.id === c.req.param('id'));
   if (!existing) return c.json({ error: 'Not found.' }, 404);
@@ -627,7 +807,7 @@ app.put('/api/admin/links/:id', requireAdmin, async (c) => {
   return c.json(adminLink(c)(existing));
 });
 
-app.delete('/api/admin/links/:id', requireAdmin, async (c) => {
+app.delete('/api/admin/links/:id', requireSection('links'), async (c) => {
   const db = c.env.DB;
   const [r] = await db.batch([db.prepare('DELETE FROM links WHERE id = ?1').bind(c.req.param('id')), bumpLinksVersion(db)]);
   linksMem.links = null;
@@ -733,7 +913,6 @@ app.put('/api/favorites', requireVisitor, async (c) => {
 const PLACEHOLDER_TEAM = /^all\s*teams?$/i; // "All Teams" on e.g. cross country isn't a real team
 const realTeams = (link) => [...new Set((link.teams || []).map((t) => String(t).trim()).filter((t) => t && !PLACEHOLDER_TEAM.test(t)))];
 const impliedTeams = (link) => { const t = realTeams(link); return t.length >= 1 && t.length <= 2 ? t : null; };
-const TAG_TYPES_LIMIT = { count: 60, windowMs: 10 * 60 * 1000 }; // tag changes per visitor
 async function allTeams(c) {
   const seen = new Map();
   for (const l of await getLinks(c)) for (const t of realTeams(l)) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
@@ -741,7 +920,8 @@ async function allTeams(c) {
   for (const r of results) if (!seen.has(r.name.toLowerCase()) && !PLACEHOLDER_TEAM.test(r.name)) seen.set(r.name.toLowerCase(), r.name);
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
-const tagOwner = (c) => (c.get('isAdmin') ? 'admin' : c.get('visitor') || ''); // the admin's tags are theirs even with a visitor sign-in too
+// The site owner's tags are 'admin'; everyone else's are their email (listed admins and power users too).
+const tagOwner = (c) => c.get('userEmail') || (c.get('isAdmin') ? 'admin' : c.get('visitor') || '');
 
 // The team list (for the viewer's picker and the Team filter) and how many tagged files each has.
 app.get('/api/teams', requireVisitor, async (c) => {
@@ -756,7 +936,7 @@ app.get('/api/tags', requireVisitor, requireUnlocked, requireShown, wrap(async (
   const implied = impliedTeams(link);
   const me = tagOwner(c), admin = c.get('isAdmin');
   const tags = implied ? [] : (await c.env.DB.prepare('SELECT team, email FROM tags WHERE link_id = ?1 AND path = ?2 ORDER BY created').bind(link.id, p).all())
-    .results.map((r) => ({ team: r.team, mine: r.email === me, removable: admin || r.email === me, ...(admin ? { by: r.email } : {}) }));
+    .results.map((r) => ({ team: r.team, mine: r.email === me, removable: admin || (canTag(c) && r.email === me), ...(admin ? { by: r.email } : {}) }));
   // For suggestions: the teams tagged most in this album, and this person's most recent tags (newest first).
   let albumTagged = [], recent = [];
   if (!implied) {
@@ -767,11 +947,11 @@ app.get('/api/tags', requireVisitor, requireUnlocked, requireShown, wrap(async (
     albumTagged = a.results.map((x) => x.team);
     recent = [...new Set(r.results.map((x) => x.team))].slice(0, 8);
   }
-  return c.json({ implied, tags, albumTeams: realTeams(link), albumTagged, recent, maxTeams: c.get('settings').getTagging().maxTeams, canAddTeams: admin });
+  return c.json({ implied, tags, albumTeams: realTeams(link), albumTagged, recent, maxTeams: c.get('settings').getTagging().maxTeams, canAddTeams: admin, canTag: canTag(c) });
 }));
 
 // Add or remove one team on one file: { id, path, team, on, name?, size?, rev? }.
-app.put('/api/tags', requireVisitor, wrap(async (c) => {
+app.put('/api/tags', requireVisitor, requireTagger, wrap(async (c) => {
   const b = await body(c);
   const db = c.env.DB, admin = c.get('isAdmin'), me = tagOwner(c);
   const link = (await getLinks(c)).find((l) => l.id === b.id);
@@ -781,11 +961,6 @@ app.put('/api/tags', requireVisitor, wrap(async (c) => {
   if (impliedTeams(link)) return c.json({ error: "This album's teams are set for every photo already." }, 400);
   const raw = String(b.team || '').trim().replace(/\s+/g, ' ');
   if (!raw || raw.length > 60) return c.json({ error: 'Pick a team.' }, 400);
-  if (!admin) {
-    const bucket = `tag:${me}`;
-    if (await hitCount(db, bucket, TAG_TYPES_LIMIT.windowMs) >= TAG_TYPES_LIMIT.count) return c.json({ error: 'You have changed a lot of tags in a short time. Please wait a few minutes.' }, 429);
-    await addHit(db, bucket);
-  }
   if (b.on) {
     let team = (await allTeams(c)).find((t) => t.toLowerCase() === raw.toLowerCase());
     if (!team) {
@@ -810,7 +985,7 @@ app.put('/api/tags', requireVisitor, wrap(async (c) => {
   }
   const row = await db.prepare('SELECT team, email FROM tags WHERE link_id = ?1 AND path = ?2 AND team = ?3 COLLATE NOCASE').bind(link.id, p, raw).first();
   if (!row) return c.json({ ok: true });
-  if (!admin && row.email !== me) return c.json({ error: 'Only the person who added this tag can remove it.' }, 403);
+  if (!admin && row.email !== me) return c.json({ error: 'Only the person who added this tag, or an admin, can remove it.' }, 403);
   const del = await db.prepare('DELETE FROM tags WHERE link_id = ?1 AND path = ?2 AND team = ?3').bind(link.id, p, row.team).run();
   if (del.meta.changes) {
     await db.prepare('UPDATE tag_counts SET n = MAX(0, n - 1) WHERE team = ?1').bind(row.team).run();
@@ -824,9 +999,9 @@ app.put('/api/tags', requireVisitor, wrap(async (c) => {
 // Admin: add or remove one team on many files of one album at once.
 // { id, team, on, files: [{ path, name?, size?, rev? }] } -> { team, changed, skipped } (skipped: files already at the cap).
 const BULK_TAG_MAX = 1000;
-app.post('/api/admin/tags/bulk', requireAdmin, wrap(async (c) => {
+app.post('/api/admin/tags/bulk', requireTagger, wrap(async (c) => {
   const b = await body(c);
-  const db = c.env.DB, me = tagOwner(c);
+  const db = c.env.DB, me = tagOwner(c), admin = c.get('isAdmin');
   const link = (await getLinks(c)).find((l) => l.id === b.id);
   if (!link) return c.json({ error: 'Unknown album.' }, 404);
   if (impliedTeams(link)) return c.json({ error: "This album's teams are set for every photo already." }, 400);
@@ -847,8 +1022,8 @@ app.post('/api/admin/tags/bulk', requireAdmin, wrap(async (c) => {
   if (b.on) {
     let team = (await allTeams(c)).find((t) => t.toLowerCase() === raw.toLowerCase());
     if (!team) {
-      if (PLACEHOLDER_TEAM.test(raw)) return c.json({ error: 'Pick a team from the list.' }, 400);
-      team = raw; // a new team: it joins the list
+      if (!admin || PLACEHOLDER_TEAM.test(raw)) return c.json({ error: 'Pick a team from the list.' }, 400);
+      team = raw; // a new team (admins only): it joins the list
       await db.prepare('INSERT INTO teams (name, created) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING').bind(team, now).run();
     }
     // How many teams each file has now, and which already have this one, so the cap is kept.
@@ -879,14 +1054,14 @@ app.post('/api/admin/tags/bulk', requireAdmin, wrap(async (c) => {
     return c.json({ team, changed, skipped });
   }
 
-  // Removing: the admin can take off anyone's tag.
+  // Removing: an admin can take off anyone's tag; a power user only their own.
   const row = await db.prepare('SELECT team FROM tags WHERE link_id = ?1 AND team = ?2 COLLATE NOCASE LIMIT 1').bind(link.id, raw).first();
   if (!row) return c.json({ team: raw, changed: 0, skipped: 0 });
   let changed = 0;
   for (let i = 0; i < paths.length; i += 90) { // D1 allows up to 100 bound values per statement
     const chunk = paths.slice(i, i + 90);
-    const r = await db.prepare(`DELETE FROM tags WHERE link_id = ?1 AND team = ?2 AND path IN (${chunk.map((_, j) => `?${j + 3}`).join(',')})`)
-      .bind(link.id, row.team, ...chunk).run();
+    const r = await db.prepare(`DELETE FROM tags WHERE link_id = ?1 AND team = ?2 AND path IN (${chunk.map((_, j) => `?${j + 4}`).join(',')})
+        AND (?3 = '' OR email = ?3)`).bind(link.id, row.team, admin ? '' : me, ...chunk).run();
     changed += r.meta.changes || 0;
   }
   if (changed) {
@@ -927,15 +1102,39 @@ app.get('/api/tags/team', requireVisitor, async (c) => {
 });
 
 // Admin: the latest tags (to spot and undo bad ones) and the per-file cap.
-app.get('/api/admin/tags', requireAdmin, async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT link_id, path, team, email, created FROM tags ORDER BY created DESC LIMIT 200').all();
-  const byId = new Map((await getLinks(c)).map((l) => [l.id, l]));
-  const { n } = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM tags').first();
-  c.header('X-Total-Count', String(n || 0));
-  return c.json(results.map((r) => ({ linkId: r.link_id, album: byId.get(r.link_id)?.alias || '(deleted album)', path: r.path, team: r.team, email: r.email, t: r.created })));
+// The Team tags table: the latest 200 matching the column filters (day, team, album name, file name, who added it).
+app.get('/api/admin/tags', requireSection('tags'), async (c) => {
+  const db = c.env.DB, q = c.req.query();
+  const links = await getLinks(c);
+  const byId = new Map(links.map((l) => [l.id, l]));
+  const where = [], args = [];
+  const arg = (v) => { args.push(v); return `?${args.length}`; };
+  const like = (v) => `%${String(v).toLowerCase().replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(q.day || '')) {
+    // That day in the admin's time zone (tz = the browser's offset in minutes, as getTimezoneOffset gives it).
+    const start = Date.parse(q.day + 'T00:00:00Z') + (Math.max(-900, Math.min(900, Number(q.tz) || 0))) * 60000;
+    where.push(`created >= ${arg(new Date(start).toISOString())} AND created < ${arg(new Date(start + 864e5).toISOString())}`);
+  }
+  if (q.team) where.push(`team = ${arg(q.team)} COLLATE NOCASE`);
+  if (q.by) where.push(`email = ${arg(q.by)}`);
+  if (q.file) where.push(`LOWER(path) LIKE ${arg(like(q.file))} ESCAPE '\\'`);
+  if (q.album) {
+    const ids = links.filter((l) => String(l.alias || '').toLowerCase().includes(q.album.toLowerCase())).map((l) => l.id).slice(0, 90);
+    where.push(ids.length ? `link_id IN (${ids.map(arg).join(',')})` : '0');
+  }
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const [{ results }, matched, total, teams, by] = await Promise.all([
+    db.prepare(`SELECT link_id, path, team, email, created FROM tags ${w} ORDER BY created DESC LIMIT 200`).bind(...args).all(),
+    db.prepare(`SELECT COUNT(*) AS n FROM tags ${w}`).bind(...args).first(),
+    db.prepare('SELECT COUNT(*) AS n FROM tags').first(),
+    db.prepare('SELECT DISTINCT team FROM tags ORDER BY team COLLATE NOCASE').all(),
+    db.prepare('SELECT DISTINCT email FROM tags ORDER BY email').all(),
+  ]);
+  return c.json({ total: total?.n || 0, matched: matched?.n || 0, teams: teams.results.map((r) => r.team), by: by.results.map((r) => r.email),
+    rows: results.map((r) => ({ linkId: r.link_id, album: byId.get(r.link_id)?.alias || '(deleted album)', path: r.path, team: r.team, email: r.email, t: r.created })) });
 });
-app.get('/api/admin/tagging', requireAdmin, (c) => c.json(c.get('settings').getTagging()));
-app.put('/api/admin/tagging', requireAdmin, async (c) => {
+app.get('/api/admin/tagging', requireSection('tags'), (c) => c.json(c.get('settings').getTagging()));
+app.put('/api/admin/tagging', requireSection('tags'), async (c) => {
   try { return c.json(await c.get('settings').setTagging(await body(c))); }
   catch (e) { return c.json({ error: e.message }, 400); }
 });

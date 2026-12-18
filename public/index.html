@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phil Tang Photos · Sports Photography by Philip Tang, Calgary</title>
   <!-- For search engines and link previews. If the Instagram/Facebook accounts in admin change, update sameAs below too. -->
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#111214">
   <meta name="description" content="Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.">
   <link rel="canonical" href="https://philtangphotos.ca/">
   <meta name="author" content="Philip Tang">
@@ -40,7 +45,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=c70f31d103" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=886dbc21d1" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -108,6 +113,10 @@
         <div class="row">
           <label for="fCity">City</label>
           <select id="fCity"></select>
+        </div>
+        <div class="row">
+          <label for="fFileType">File type</label>
+          <select id="fFileType" title="Show only this kind of file in the album you open"></select>
         </div>
         </div>
       </section>
@@ -186,7 +195,7 @@
       <div class="gate-brand">Phil Tang <span>Photos</span></div>
       <div id="gateEmailStep">
         <h2 id="gateTitle">Enter your email to view the photos</h2>
-        <p>We'll send you a 6-digit code to confirm it's you. You'll only need to do this once on this device.</p>
+        <p id="gateIntro">We'll send you a 6-digit code to confirm it's you. You'll only need to do this once on this device.</p>
         <form id="gateEmailForm">
           <label for="gateEmail">Email</label>
           <input type="email" id="gateEmail" autocomplete="email" required maxlength="254" placeholder="you@example.com">
@@ -207,11 +216,43 @@
           <button class="link-btn" type="button" id="gateChange">Use a different email</button>
         </div>
       </div>
+      <!-- power users and listed admins: choose a password after confirming their email -->
+      <div id="gatePwStep" hidden>
+        <h2>Choose a password</h2>
+        <p>You'll sign in with <strong id="gatePwEmail"></strong> and this password to use your <span id="gatePwRole"></span> tools.</p>
+        <form id="gatePwForm">
+          <input type="email" id="gatePwUser" autocomplete="username" hidden>
+          <label for="gatePw">Password</label>
+          <div class="pw-field"><input type="password" id="gatePw" autocomplete="new-password" required maxlength="200"><button type="button" class="pw-eye" data-eye="gatePw" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div>
+          <ul class="pw-rules" id="gatePwRules" aria-live="polite">
+            <li data-rule="len">At least 12 characters</li>
+            <li data-rule="mix">Three of: lowercase, capitals, numbers, symbols</li>
+            <li data-rule="name">Doesn't contain your email name</li>
+            <li data-rule="common">No common words, sequences or long repeats</li>
+          </ul>
+          <label for="gatePw2">Type it again</label>
+          <div class="pw-field"><input type="password" id="gatePw2" autocomplete="new-password" required maxlength="200"><button type="button" class="pw-eye" data-eye="gatePw2" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div>
+          <div class="pw-match" id="gatePwMatch" aria-live="polite"></div>
+          <button class="btn primary" type="submit" id="gatePwSave" disabled>Save password</button>
+        </form>
+      </div>
+      <div id="gateSignInStep" hidden>
+        <h2>Sign in</h2>
+        <p>You're <span id="gateSignRole"></span> on this site. Enter your password to use those tools.</p>
+        <form id="gateSignForm">
+          <input type="email" id="gateSignUser" autocomplete="username" hidden>
+          <label for="gateSignPw">Password for <strong id="gateSignEmail"></strong></label>
+          <div class="pw-field"><input type="password" id="gateSignPw" autocomplete="current-password" required maxlength="200"><button type="button" class="pw-eye" data-eye="gateSignPw" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div>
+          <button class="btn primary" type="submit" id="gateSignBtn">Sign in</button>
+        </form>
+        <p class="gate-junk">Forgot it? Ask the site owner to reset your password; you'll then confirm your email and choose a new one.</p>
+      </div>
       <div id="gateBlockedStep" hidden>
         <h2>Access turned off</h2>
         <p id="gateBlockedMsg"></p>
       </div>
       <div class="error" id="gateError" role="alert"></div>
+      <div class="gate-links gate-skip" id="gateSkipRow" hidden><button class="link-btn" type="button" id="gateSkip">Not now, just browse the photos</button></div>
     </div>
   </div>
 
@@ -246,6 +287,6 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=3933d5f84a" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=dabf6f637e" onerror="ptpRetry(this)"></script>
 </body>
 </html>

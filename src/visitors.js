@@ -121,7 +121,7 @@ export function visitorTokens(sign) {
   };
 }
 
-export default function setupVisitors(app, { sign, readCookie, requireAdmin, onFirstSignIn }) {
+export default function setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, onFirstSignIn, roleInfo, afterVerify }) {
   const tokens = visitorTokens(sign);
   const hashCode = (email, code) => sign(`code:${email}:${code}`);
   const blockedReply = (c) => ({ error: BLOCKED_MSG, blocked: true, contact: c.get('settings').getSmtp().from || '' });
@@ -129,7 +129,8 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   // Identify every request (admin or verified visitor).
   // A blocked visitor keeps their cookie but is treated as having no access (and is not tracked).
   app.use('/api/*', async (c, next) => {
-    let visitor = tokens.read(readCookie(c, VISITOR_COOKIE));
+    // A signed-in power user or listed admin counts as that verified visitor.
+    let visitor = c.get('userEmail') || tokens.read(readCookie(c, VISITOR_COOKIE));
     if (visitor && !c.get('isAdmin')) {
       const row = await c.env.DB.prepare('SELECT blocked FROM visitors WHERE email = ?1').bind(visitor).first();
       if (row?.blocked) { c.set('blockedEmail', visitor); visitor = ''; }
@@ -162,10 +163,10 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   const isBlocked = async (db, email) => Boolean((await db.prepare('SELECT blocked FROM visitors WHERE email = ?1').bind(email).first())?.blocked);
 
   // ------------------------------------------------------------ verification flow
-  app.get('/api/visitor/me', (c) => {
+  app.get('/api/visitor/me', async (c) => {
     const blocked = c.get('blockedEmail');
     return c.json({ verified: Boolean(c.get('isAdmin') || c.get('visitor')), email: c.get('visitor') || blocked || '', admin: c.get('isAdmin'),
-      ...(blocked ? { ...blockedReply(c), message: BLOCKED_MSG } : {}) });
+      ...(blocked ? { ...blockedReply(c), message: BLOCKED_MSG } : {}), ...(roleInfo && !blocked ? await roleInfo(c, c.get('visitor')) : {}) });
   });
 
   app.post('/api/visitor/start', async (c) => {
@@ -225,7 +226,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
     c.set('visitor', email);
     track(c, 'verified', null);
     c.header('Set-Cookie', `${VISITOR_COOKIE}=${tokens.make(email)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${VISITOR_DAYS * 86400}${secureFlag(c)}`);
-    return c.json({ ok: true, email });
+    return c.json({ ok: true, email, ...(afterVerify ? await afterVerify(c, email) : {}) });
   });
 
   app.post('/api/visitor/logout', (c) => {
@@ -279,7 +280,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   });
 
   // ------------------------------------------------------------ admin reports
-  app.get('/api/admin/visitors', requireAdmin, async (c) => {
+  app.get('/api/admin/visitors', requireSection('visitors'), async (c) => {
     const db = c.env.DB;
     const [vis, counts, albums, uniq] = await db.batch([
       db.prepare('SELECT * FROM visitors'),
@@ -304,7 +305,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   });
 
   // Block or unblock a visitor. Takes effect on their next request; they can't get a new code for that email either.
-  app.put('/api/admin/visitors/:email/block', requireAdmin, async (c) => {
+  app.put('/api/admin/visitors/:email/block', requireSection('visitors'), async (c) => {
     const email = normEmail(c.req.param('email'));
     const on = Boolean((await body(c)).blocked);
     const r = await c.env.DB.prepare('UPDATE visitors SET blocked = ?2, blocked_at = ?3 WHERE email = ?1')
@@ -314,7 +315,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   });
 
   // Organizations (schools, teams, clubs…): a list set by the admin, kept as JSON. An empty list clears it.
-  app.put('/api/admin/visitors/:email/organizations', requireAdmin, async (c) => {
+  app.put('/api/admin/visitors/:email/organizations', requireSection('visitors'), async (c) => {
     const email = normEmail(c.req.param('email'));
     const b = await body(c);
     if (!Array.isArray(b.organizations)) return c.json({ error: 'Send a list of organizations.' }, 400);
@@ -330,7 +331,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   });
 
   // Totals for today, this week (from Monday), this month and all time, in Alberta time.
-  app.get('/api/admin/summary', requireAdmin, async (c) => {
+  app.get('/api/admin/summary', requireSection('summary'), async (c) => {
     const db = c.env.DB, now = Date.now();
     const periods = [['today', periodStart(now, 'day')], ['week', periodStart(now, 'week')], ['month', periodStart(now, 'month')], ['all', '']];
     const stmts = periods.flatMap(([, since]) => [
@@ -364,7 +365,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
 
   const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip, detail: r.detail || '' });
 
-  app.get('/api/admin/activity', requireAdmin, async (c) => {
+  app.get('/api/admin/activity', requireSection('activity'), async (c) => {
     const db = c.env.DB;
     const email = normEmail(c.req.query('email'));
     const limit = Math.min(Number(c.req.query('limit')) || 500, 5000);
@@ -379,7 +380,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, onF
   });
 
   // Full activity as a spreadsheet; ?email=… limits it to one visitor.
-  app.get('/api/admin/activity.csv', requireAdmin, async (c) => {
+  app.get('/api/admin/activity.csv', requireSection('activity'), async (c) => {
     const email = normEmail(c.req.query('email'));
     const stmt = c.env.DB.prepare(`SELECT * FROM activity ${email ? 'WHERE email = ?1' : ''} ORDER BY id`);
     const { results } = await (email ? stmt.bind(email) : stmt).all();

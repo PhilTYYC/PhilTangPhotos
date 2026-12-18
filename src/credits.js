@@ -15,7 +15,7 @@ const body = (c) => c.req.json().catch(() => ({}));
 
 class PayError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export default function setupCredits(app, { requireVisitor, requireAdmin, track }) {
+export default function setupCredits(app, { requireVisitor, requireAdmin, requireSection, track }) {
   // ------------------------------------------------------------ ledger
   const balanceOf = async (db, email) =>
     (await db.prepare('SELECT COALESCE(SUM(delta), 0) AS b FROM credits WHERE email = ?1').bind(email).first())?.b || 0;
@@ -230,7 +230,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
   });
 
   // ------------------------------------------------------------ admin endpoints
-  app.get('/api/admin/credits', requireAdmin, async (c) => {
+  app.get('/api/admin/credits', requireSection('visitors'), async (c) => {
     const p = c.get('settings').getPayments();
     const { results } = await c.env.DB.prepare(`SELECT email,
         SUM(delta) AS balance,
@@ -244,7 +244,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
     return c.json({ accounts, unlimited: un.map((r) => r.email), domainRules: p.domainRules, charging: p.charging });
   });
 
-  app.post('/api/admin/credits/:email', requireAdmin, async (c) => {
+  app.post('/api/admin/credits/:email', requireSection('visitors'), async (c) => {
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const b = await body(c);
     const delta = Math.round(Number(b.delta));
@@ -258,7 +258,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
   });
 
   // Set how many downloads a visitor has left. Recorded as an adjustment, so the history still adds up.
-  app.put('/api/admin/credits/:email/balance', requireAdmin, async (c) => {
+  app.put('/api/admin/credits/:email/balance', requireSection('visitors'), async (c) => {
     const db = c.env.DB;
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const want = Number((await body(c)).balance);
@@ -276,7 +276,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
 
   // ---- allowances: set downloads (or Unlimited) for a visitor, before or after they first sign in
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  app.get('/api/admin/allowances', requireAdmin, async (c) => {
+  app.get('/api/admin/allowances', requireSection('allowances'), async (c) => {
     const { results } = await c.env.DB.prepare(`SELECT a.email, a.downloads, a.unlimited, a.note, a.created, a.applied_at,
         v.first_seen FROM allowances a LEFT JOIN visitors v ON v.email = a.email ORDER BY a.created DESC`).all();
     return c.json(results.map((r) => ({ email: r.email, downloads: r.downloads, unlimited: Boolean(r.unlimited), note: r.note || '',
@@ -284,7 +284,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
   });
 
   // Add or change one. If they have already signed in, a number of downloads is given straight away.
-  app.put('/api/admin/allowances/:email', requireAdmin, async (c) => {
+  app.put('/api/admin/allowances/:email', requireSection('allowances'), async (c) => {
     const db = c.env.DB;
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const b = await body(c);
@@ -307,19 +307,19 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, track 
     return c.json({ ok: true, given, joined: Boolean(joined) });
   });
 
-  app.delete('/api/admin/allowances/:email', requireAdmin, async (c) => {
+  app.delete('/api/admin/allowances/:email', requireSection('allowances'), async (c) => {
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     await c.env.DB.prepare('DELETE FROM allowances WHERE email = ?1').bind(email).run();
     return c.json({ ok: true });
   });
 
-  app.get('/api/admin/payments', requireAdmin, (c) => {
+  app.get('/api/admin/payments', requireSection('payments'), (c) => {
     const settings = c.get('settings');
     return c.json({ ...settings.getPaymentsPublic(), webhookUrl: `${origin(c)}/api/stripe/webhook`,
       packs: settings.getPayments().packs.map((k) => ({ credits: k.credits, price: (k.priceCents / 100).toFixed(2) })) });
   });
 
-  app.put('/api/admin/payments', requireAdmin, wrap(async (c) => {
+  app.put('/api/admin/payments', requireSection('payments'), wrap(async (c) => {
     const b = await body(c);
     if (typeof b.stripeSecret === 'string' && b.stripeSecret.trim() && !/^(sk|rk)_(test|live)_/.test(b.stripeSecret.trim())) {
       throw new PayError(400, 'The Stripe secret key should start with sk_test_ or sk_live_.');

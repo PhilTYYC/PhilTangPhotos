@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin · Phil Tang Photos</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#111214">
   <meta name="robots" content="noindex, nofollow">
   <script>
   // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
@@ -27,27 +32,28 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=c70f31d103" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=886dbc21d1" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
     <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
-    <nav><a href="/">← Back to site</a> &nbsp; <button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
+    <nav><span class="hint" id="whoAmI" style="margin:0"></span> &nbsp; <a href="/">← Back to site</a> &nbsp; <button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
   </header>
 
   <!-- sign in -->
   <section class="card login-card" id="loginView" hidden>
-    <h2>Admin sign in</h2>
+    <h2>Sign in</h2>
+    <p class="hint" style="margin:-4px 0 12px">For the site owner, admins and power users.</p>
     <form id="loginForm">
       <div class="row"><label for="email">Email</label><input type="email" id="email" autocomplete="username" required></div>
-      <div class="row"><label for="password">Password</label><input type="password" id="password" autocomplete="current-password" required></div>
+      <div class="row"><label for="password">Password</label><div class="pw-field"><input type="password" id="password" autocomplete="current-password" required><button type="button" class="pw-eye" data-eye="password" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div></div>
       <div class="form-actions"><button class="btn primary" type="submit">Sign in</button><span class="error" id="loginError"></span></div>
     </form>
   </section>
 
   <!-- manage links -->
   <div class="admin-wrap" id="adminView" hidden>
-    <section class="card">
+    <section class="card" data-section="links">
       <h2 id="formTitle">Add a Dropbox link</h2>
       <form id="linkForm" autocomplete="off">
         <div class="form-grid">
@@ -81,7 +87,7 @@
       </form>
     </section>
 
-    <section class="card" id="linksCard">
+    <section class="card" id="linksCard" data-section="links">
       <div class="card-head">
         <button class="collapse-btn" type="button" id="linksToggle" aria-expanded="true" aria-controls="linksBody" title="Hide links">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -119,9 +125,12 @@
       </table>
     </section>
 
-    <section class="card">
+    <section class="card" id="visitorsCard" data-section="visitors" data-collapse="visitors">
       <div class="visitor-head-bar">
-        <h2 style="margin:0">Visitors <span id="visitorCount" style="color:var(--muted);font-weight:400"></span></h2>
+        <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <h2 style="margin:0" data-collapse-title>Visitors <span id="visitorCount" style="color:var(--muted);font-weight:400"></span></h2>
         <span style="flex:1"></span>
         <input type="text" id="visitorSearch" class="visitor-search" placeholder="Search email" aria-label="Search visitors by email" autocomplete="off" spellcheck="false">
         <select id="visitorOrgFilter" class="visitor-org-filter" aria-label="Filter visitors by organization"><option value="">All organizations</option></select>
@@ -132,6 +141,7 @@
         </details>
         <button class="btn" type="button" id="refreshVisitors" title="Load the latest visitor data">Refresh</button>
       </div>
+      <div class="collapsible-body">
       <table id="visitorTable">
         <thead id="visitorHead"><tr>
           <th aria-sort="none" data-col="blocked"><button type="button" class="sort-btn" data-sort="blocked">Block</button></th>
@@ -157,9 +167,10 @@
         <button class="btn row-icon" type="button" id="visitorPrev" title="Previous page" aria-label="Previous page">‹</button>
         <button class="btn row-icon" type="button" id="visitorNext" title="Next page" aria-label="Next page">›</button>
       </div>
+      </div>
     </section>
 
-    <section class="card" id="summaryCard">
+    <section class="card" id="summaryCard" data-section="summary">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
         <h2 style="margin:0">Summary</h2>
         <span style="flex:1"></span>
@@ -174,7 +185,7 @@
       </div>
     </section>
 
-    <section class="card" id="allowanceCard">
+    <section class="card" id="allowanceCard" data-section="allowances">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
         <h2 style="margin:0">Download allowances <span id="allowanceCount" style="color:var(--muted);font-weight:400"></span></h2>
       </div>
@@ -195,7 +206,7 @@
       </table>
     </section>
 
-    <section class="card collapsed" id="activityCard">
+    <section class="card collapsed" id="activityCard" data-section="activity">
       <div class="card-head">
         <button class="collapse-btn" type="button" id="activityToggle" aria-expanded="false" aria-controls="activityBody" title="Show activity">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -211,23 +222,53 @@
       </table>
     </section>
 
+    <section class="card" id="usersCard" data-admin-only data-collapse="users">
+      <div class="card-head">
+        <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <h2 style="margin:0" data-collapse-title>Power users and admins <span id="userCount" style="color:var(--muted);font-weight:400"></span></h2>
+      </div>
+      <div class="collapsible-body">
+        <p class="hint" style="margin:0 0 12px"><b>Power users</b> can tag teams in the gallery and see the parts of this page you tick <i>Power users can see this</i> on.
+          <b>Admins</b> can do everything you can. After you add an email, the next time that person opens the site they confirm their email with a code,
+          then choose a strong password. They sign in with it here or in the gallery.</p>
+        <form id="userForm" class="form-actions" style="margin:0 0 14px;flex-wrap:wrap" autocomplete="off">
+          <input type="email" id="userEmail" placeholder="email@example.com" required maxlength="254" style="flex:1;min-width:220px" aria-label="Email to add">
+          <select id="userRole" aria-label="Role"><option value="power">Power user</option><option value="admin">Admin</option></select>
+          <button class="btn primary" type="submit" id="userAdd">Add</button>
+          <span id="userMsg"></span>
+        </form>
+        <table id="userTable">
+          <thead><tr><th>Email</th><th>Role</th><th>Password</th><th>Added</th><th>Last sign-in</th><th></th></tr></thead>
+          <tbody id="userRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
     <h2 class="settings-heading" id="settings">Settings</h2>
     <div class="settings-grid">
-      <section class="card">
-        <h2>Change admin password</h2>
+      <section class="card" id="pwCard">
+        <h2>Change password</h2>
         <form id="pwForm" autocomplete="off">
           <div class="form-grid" style="grid-template-columns:1fr">
             <input type="text" autocomplete="username" id="pwUser" hidden>
-            <div class="row"><label for="pwCurrent">Current password</label><input type="password" id="pwCurrent" autocomplete="current-password" required></div>
-            <div class="row"><label for="pwNew">New password (at least 8 characters)</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" required></div>
-            <div class="row"><label for="pwConfirm">Confirm new password</label><input type="password" id="pwConfirm" autocomplete="new-password" minlength="8" required></div>
+            <div class="row"><label for="pwCurrent">Current password</label><div class="pw-field"><input type="password" id="pwCurrent" autocomplete="current-password" required><button type="button" class="pw-eye" data-eye="pwCurrent" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div></div>
+            <div class="row"><label for="pwNew" id="pwNewLabel">New password (at least 8 characters)</label><div class="pw-field"><input type="password" id="pwNew" autocomplete="new-password" minlength="8" required><button type="button" class="pw-eye" data-eye="pwNew" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div></div>
+            <ul class="pw-rules" id="pwRules" hidden>
+              <li data-rule="len">At least 12 characters</li>
+              <li data-rule="mix">Three of: lowercase, capitals, numbers, symbols</li>
+              <li data-rule="name">Doesn't contain your email name</li>
+              <li data-rule="common">No common words, sequences or long repeats</li>
+            </ul>
+            <div class="row"><label for="pwConfirm">Confirm new password</label><div class="pw-field"><input type="password" id="pwConfirm" autocomplete="new-password" minlength="8" required><button type="button" class="pw-eye" data-eye="pwConfirm" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div></div>
           </div>
           <div class="form-actions"><button class="btn primary" type="submit" id="pwSave">Change password</button><span id="pwMsg"></span></div>
-          <p class="hint">Changing it signs out the admin page everywhere else.</p>
+          <p class="hint" id="pwHint">This changes the password you sign in with. Changing it signs you out everywhere else.</p>
         </form>
       </section>
 
-      <section class="card">
+      <section class="card" data-section="email">
         <h2>Email settings <span class="hint" style="font-weight:400">(for visitor verification codes)</span></h2>
         <form id="mailForm" autocomplete="off">
           <div class="form-grid">
@@ -253,14 +294,18 @@
         </form>
       </section>
 
-      <section class="card" id="tagsCard" style="grid-column:1 / -1">
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap">
-          <h2 style="margin:0">Team tags <span id="tagTotal" style="color:var(--muted);font-weight:400"></span></h2>
+      <section class="card" id="tagsCard" style="grid-column:1 / -1" data-section="tags" data-collapse="tags">
+        <div class="card-head" style="flex-wrap:wrap">
+          <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+          <h2 style="margin:0" data-collapse-title>Team tags <span id="tagTotal" style="color:var(--muted);font-weight:400"></span></h2>
           <span style="flex:1"></span>
           <button class="btn" type="button" id="refreshTags">Refresh</button>
         </div>
-        <p class="hint" style="margin:0 0 12px">In albums with one or two teams every photo has those teams automatically. In other albums, visitors tag teams from the photo viewer,
-          picking from the team list; you can also type a new team there. Visitors can remove their own tags; you can remove any.</p>
+        <div class="collapsible-body">
+        <p class="hint" style="margin:0 0 12px">In albums with one or two teams every photo has those teams automatically. In other albums, power users and admins tag teams from the photo viewer,
+          picking from the team list; admins can also type a new team there. Visitors see the teams but can't change them. Power users can remove their own tags; admins can remove any.</p>
         <form id="tagCapForm" class="form-actions" style="margin:0 0 14px" autocomplete="off">
           <label for="tagCap" style="text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)">Most teams on one photo</label>
           <input type="number" id="tagCap" min="1" max="100" step="1" style="width:90px">
@@ -268,12 +313,43 @@
           <span id="tagCapMsg"></span>
         </form>
         <table id="tagTable">
-          <thead><tr><th>When</th><th>Team</th><th>Album</th><th>File</th><th>Added by</th><th></th></tr></thead>
+          <thead><tr><th>When</th><th>Team</th><th>Album</th><th>File</th><th>Added by</th><th></th></tr>
+            <tr class="col-filters" id="tagFilters">
+              <th><input type="date" data-tf="day" aria-label="Filter by day" title="Tags added on this day"></th>
+              <th><select data-tf="team" aria-label="Filter by team"><option value="">All teams</option></select></th>
+              <th><input type="search" data-tf="album" placeholder="Search album" aria-label="Search by album"></th>
+              <th><input type="search" data-tf="file" placeholder="Search file" aria-label="Search by file name"></th>
+              <th><select data-tf="by" aria-label="Filter by who added it"><option value="">Anyone</option></select></th>
+              <th><button class="link-btn" type="button" id="clearTagFilters" hidden>Clear</button></th>
+            </tr></thead>
           <tbody id="tagRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
         </table>
+        </div>
       </section>
 
-      <section class="card" id="socialCard" style="grid-column:1 / -1">
+      <section class="card" id="fileTypesCard" style="grid-column:1 / -1" data-section="filetypes" data-collapse="filetypes">
+        <div class="card-head">
+          <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+          <h2 style="margin:0" data-collapse-title>File types <span id="ftCount" style="color:var(--muted);font-weight:400"></span></h2>
+        </div>
+        <div class="collapsible-body">
+          <p class="hint" style="margin:0 0 12px">Names for file extensions, used by the <b>File type</b> filter in the gallery. Extensions are matched without regard to case
+            (<code>.JPG</code> and <code>.jpg</code> are the same). Give several extensions the same name to group them. Files whose extension isn't listed show as <b>Other</b>.</p>
+          <form id="ftForm" autocomplete="off">
+            <table id="ftTable" class="ft-table">
+              <thead><tr><th>Extension</th><th>Name</th><th></th></tr></thead>
+              <tbody id="ftRows"></tbody>
+            </table>
+            <datalist id="ftNames"></datalist>
+            <div class="form-actions"><button class="btn" type="button" id="ftAdd">+ Add extension</button>
+              <button class="btn primary" type="submit" id="ftSave">Save file types</button><span id="ftMsg"></span></div>
+          </form>
+        </div>
+      </section>
+
+      <section class="card" id="socialCard" style="grid-column:1 / -1" data-section="social">
         <h2>Social media</h2>
         <p class="hint" style="margin:0 0 14px">Accounts filled in here are shown on the site, under the album list, as the icon and name, linking to the account. Leave one blank to hide it.</p>
         <form id="socialForm" autocomplete="off">
@@ -289,7 +365,7 @@
       </section>
     </div>
 
-    <section class="card" style="margin-top:20px" id="photosDbxCard">
+    <section class="card" style="margin-top:20px" id="photosDbxCard" data-section="photosDropbox">
       <h2>Dropbox for the photos</h2>
       <p id="pdbxStatus" style="margin:0 0 12px">Checking…</p>
       <div class="form-actions" style="margin-top:0" id="pdbxActions">
@@ -318,7 +394,7 @@
       </form>
     </section>
 
-    <section class="card" style="margin-top:20px" id="backupCard">
+    <section class="card" style="margin-top:20px" id="backupCard" data-section="backup">
       <h2>Hourly backup to Dropbox</h2>
       <p class="hint" style="margin:0 0 12px">Every hour a copy of all the site's data is saved to a Dropbox <b>app folder</b>. The last 48 hourly copies
         and one copy a day for 30 days are kept. (The nightly email backup is separate: see Email settings.)</p>
@@ -350,7 +426,7 @@
       </form>
     </section>
 
-    <section class="card" style="margin-top:20px">
+    <section class="card" style="margin-top:20px" id="payCard" data-section="payments">
       <h2>Paid downloads</h2>
       <form id="payForm" autocomplete="off">
         <label class="check" style="font-size:14px;margin-bottom:6px"><input type="checkbox" id="payCharging"> Charge for downloads</label>
@@ -460,7 +536,152 @@
       }
       ($('email').value ? $('password') : $('email')).focus();
     }
-    async function showAdmin() { $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false; await Promise.all([loadLinks(), loadVisitors(), loadSummary(), loadAllowances(), loadActivity(), loadMailSettings(), loadSocial(), loadTags(), loadPayments(), loadDropboxBackup(), loadPhotosDropbox()]); }
+    // Who is signed in decides what shows: the owner and listed admins see everything (and a "Power users can see this"
+    // box on each section); a power user sees only the sections the admin opened to them.
+    let me = { role: '', sections: [] };
+    const ROLE_NAMES = { owner: 'Site owner', admin: 'Admin', power: 'Power user' };
+    const LOADERS = { links: () => loadLinks(), visitors: () => loadVisitors(), summary: () => loadSummary(), allowances: () => loadAllowances(),
+      activity: () => loadActivity(), email: () => loadMailSettings(), social: () => loadSocial(), tags: () => loadTags(), filetypes: () => loadFileTypes(),
+      payments: () => loadPayments(), backup: () => loadDropboxBackup(), photosDropbox: () => loadPhotosDropbox() };
+    const can = (key) => me.sections.includes(key);
+    const isAdminRole = () => me.role === 'owner' || me.role === 'admin';
+    async function showAdmin(info) {
+      me = info || await api('GET', '/api/admin/me');
+      $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false;
+      $('whoAmI').textContent = `${me.email ? me.email + ' · ' : ''}${ROLE_NAMES[me.role] || ''}`;
+      document.querySelectorAll('[data-section]').forEach((el) => { el.hidden = !can(el.dataset.section); });
+      document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !isAdminRole(); });
+      const anySettings = ['email', 'tags', 'filetypes', 'social'].some(can);
+      $('settings').textContent = anySettings || isAdminRole() ? 'Settings' : 'Your account';
+      setupPowerBoxes();
+      setupPwCard();
+      const jobs = Object.entries(LOADERS).filter(([k]) => can(k)).map(([, f]) => f().catch((err) => console.warn(err)));
+      if (isAdminRole()) jobs.push(loadUsers());
+      await Promise.all(jobs);
+    }
+
+    // ---------------- which sections power users see (admins only)
+    function setupPowerBoxes() {
+      document.querySelectorAll('.power-box').forEach((b) => b.remove());
+      if (!isAdminRole()) return;
+      const open = new Set(me.powerSections || []);
+      document.querySelectorAll('[data-section]').forEach((card) => {
+        const key = card.dataset.section;
+        const label = document.createElement('label');
+        label.className = 'check power-box';
+        label.title = 'Let power users see and use this section';
+        label.innerHTML = `<input type="checkbox" data-power="${key}"${open.has(key) ? ' checked' : ''}> Power users can see this`;
+        card.prepend(label);
+      });
+    }
+    $('adminView').addEventListener('change', async (e) => {
+      const box = e.target.closest('[data-power]');
+      if (!box) return;
+      const key = box.dataset.power;
+      document.querySelectorAll(`[data-power="${key}"]`).forEach((b) => { b.checked = box.checked; }); // Links has two cards
+      const sections = [...new Set([...document.querySelectorAll('[data-power]:checked')].map((b) => b.dataset.power))];
+      try { me.powerSections = (await api('PUT', '/api/admin/power-sections', { sections })).sections; }
+      catch (err) { alert(err.message); box.checked = !box.checked; document.querySelectorAll(`[data-power="${key}"]`).forEach((b) => { b.checked = box.checked; }); }
+    });
+
+    // ---------------- collapsible cards (open or closed, remembered in this browser)
+    function setCollapsed(card, open, remember) {
+      card.classList.toggle('collapsed', !open);
+      const btn = card.querySelector('[data-collapse-btn]');
+      if (btn) { btn.setAttribute('aria-expanded', String(open)); btn.title = open ? 'Hide' : 'Show'; }
+      if (remember) try { localStorage.setItem(`ptp_open_${card.dataset.collapse}`, open ? '1' : '0'); } catch { /* private mode */ }
+    }
+    document.querySelectorAll('[data-collapse]').forEach((card) => {
+      let open = true;
+      try { open = localStorage.getItem(`ptp_open_${card.dataset.collapse}`) !== '0'; } catch { /* private mode */ }
+      setCollapsed(card, open, false);
+      const toggle = () => setCollapsed(card, card.classList.contains('collapsed'), true);
+      card.querySelector('[data-collapse-btn]')?.addEventListener('click', toggle);
+      card.querySelector('[data-collapse-title]')?.addEventListener('click', toggle);
+    });
+
+    // ---------------- power users and admins list
+    async function loadUsers() {
+      const rows = await api('GET', '/api/admin/users');
+      $('userCount').textContent = rows.length ? `(${rows.length})` : '';
+      $('userRows').innerHTML = rows.length ? rows.map((u) => `<tr>
+          <td>${esc(u.email)}</td>
+          <td><select data-user-role="${esc(u.email)}" aria-label="Role for ${esc(u.email)}">
+            <option value="power"${u.role === 'power' ? ' selected' : ''}>Power user</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></td>
+          <td>${u.passwordSet ? 'Set' : '<span class="hint" style="margin:0">Not yet: they set it on their next visit</span>'}</td>
+          <td style="white-space:nowrap">${esc(when(u.addedAt))}</td>
+          <td style="white-space:nowrap">${u.lastSignIn ? esc(when(u.lastSignIn)) : '—'}</td>
+          <td class="actions">${u.passwordSet ? `<button class="btn" type="button" data-user-reset="${esc(u.email)}" title="Clear their password: they confirm their email and choose a new one">Reset password</button>` : ''}
+            <button class="btn" type="button" data-user-remove="${esc(u.email)}">Remove</button></td></tr>`).join('')
+        : '<tr><td colspan="6" class="empty">No power users or admins yet.</td></tr>';
+    }
+    $('userForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('userAdd').disabled = true;
+      try {
+        await api('PUT', '/api/admin/users', { email: $('userEmail').value, role: $('userRole').value });
+        say('userMsg', `Added. Next time ${$('userEmail').value.trim()} opens the site they'll confirm their email and choose a password.`, true);
+        $('userEmail').value = '';
+        await loadUsers();
+      } catch (err) { say('userMsg', err.message, false); }
+      finally { $('userAdd').disabled = false; }
+    });
+    $('userRows').addEventListener('change', async (e) => {
+      const sel = e.target.closest('[data-user-role]');
+      if (!sel) return;
+      try { await api('PUT', '/api/admin/users', { email: sel.dataset.userRole, role: sel.value }); await loadUsers(); }
+      catch (err) { alert(err.message); loadUsers(); }
+    });
+    $('userRows').addEventListener('click', async (e) => {
+      const rm = e.target.closest('[data-user-remove]'), rs = e.target.closest('[data-user-reset]');
+      try {
+        if (rm) {
+          if (!confirm(`Remove ${rm.dataset.userRemove}? They go back to being a visitor and their tags stay.`)) return;
+          await api('DELETE', `/api/admin/users/${encodeURIComponent(rm.dataset.userRemove)}`);
+        } else if (rs) {
+          if (!confirm(`Reset the password for ${rs.dataset.userReset}? They're signed out and choose a new one after confirming their email.`)) return;
+          await api('POST', `/api/admin/users/${encodeURIComponent(rs.dataset.userReset)}/reset`);
+        } else return;
+        await loadUsers();
+      } catch (err) { alert(err.message); }
+    });
+
+    // ---------------- file types
+    function ftRow(t = { ext: '', name: '' }) {
+      return `<tr><td><input type="text" class="ft-ext" value="${esc(t.ext ? '.' + t.ext : '')}" placeholder=".jpg" maxlength="11" spellcheck="false" aria-label="Extension"></td>
+        <td><input type="text" class="ft-name" value="${esc(t.name)}" placeholder="Image" maxlength="30" list="ftNames" aria-label="Name"></td>
+        <td class="actions"><button class="btn row-icon" type="button" data-ft-del title="Remove" aria-label="Remove">×</button></td></tr>`;
+    }
+    function showFileTypes(map) {
+      const list = Object.entries(map).map(([ext, name]) => ({ ext, name }));
+      $('ftRows').innerHTML = list.map(ftRow).join('');
+      $('ftCount').textContent = `(${list.length})`;
+      $('ftNames').innerHTML = [...new Set(list.map((t) => t.name))].map((n) => `<option value="${esc(n)}">`).join('');
+    }
+    async function loadFileTypes() { showFileTypes(await api('GET', '/api/admin/file-types')); }
+    $('ftAdd').addEventListener('click', () => { $('ftRows').insertAdjacentHTML('beforeend', ftRow()); $('ftRows').lastElementChild.querySelector('input').focus(); });
+    $('ftRows').addEventListener('click', (e) => { if (e.target.closest('[data-ft-del]')) e.target.closest('tr').remove(); });
+    $('ftForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const types = [...$('ftRows').rows].map((r) => ({ ext: r.querySelector('.ft-ext').value, name: r.querySelector('.ft-name').value }))
+        .filter((t) => t.ext.trim() || t.name.trim());
+      $('ftSave').disabled = true;
+      try { showFileTypes(await api('PUT', '/api/admin/file-types', { types })); say('ftMsg', 'Saved.', true); }
+      catch (err) { say('ftMsg', err.message, false); }
+      finally { $('ftSave').disabled = false; }
+    });
+
+    // ---------------- show / hide password
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-eye]');
+      if (!b) return;
+      const input = $(b.dataset.eye), show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      b.title = show ? 'Hide password' : 'Show password';
+      input.focus();
+    });
 
     async function loadLinks() {
       links = await api('GET', '/api/links');
@@ -917,7 +1138,7 @@
       $('loginError').textContent = '';
       try {
         await api('POST', '/api/admin/login', { email: $('email').value, password: $('password').value });
-        $('password').value = '';
+        $('password').value = ''; $('password').type = 'password';
         await showAdmin();
       } catch (err) { $('loginError').textContent = err.message; }
     });
@@ -991,12 +1212,36 @@
     // ---------------- settings
     const say = (id, text, ok) => { const m = $(id); m.className = ok ? 'ok' : 'error'; m.textContent = text; };
 
+    // Change password: the signed-in person's own. Listed admins and power users get the strong-password rules.
+    const strongRules = () => me.role === 'admin' || me.role === 'power';
+    function pwRules(pw, email) {
+      const name = String(email || '').split('@')[0].toLowerCase();
+      return {
+        len: pw.length >= 12,
+        mix: [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length >= 3,
+        name: !(name.length >= 4 && pw.toLowerCase().includes(name)),
+        common: Boolean(pw) && !/(.)\1{3,}/.test(pw) && !/password|qwerty|123456|abcdef|letmein|welcome|philtang/i.test(pw.replace(/[^a-z0-9]/gi, '')),
+      };
+    }
+    function setupPwCard() {
+      const strong = strongRules();
+      $('pwRules').hidden = !strong;
+      $('pwNewLabel').textContent = strong ? 'New password' : 'New password (at least 8 characters)';
+      $('pwNew').minLength = $('pwConfirm').minLength = strong ? 12 : 8;
+      $('pwUser').value = me.email || '';
+    }
+    $('pwNew').addEventListener('input', () => {
+      const r = pwRules($('pwNew').value, me.email);
+      for (const li of $('pwRules').children) li.classList.toggle('ok', Boolean($('pwNew').value) && r[li.dataset.rule]);
+    });
     $('pwForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if ($('pwNew').value !== $('pwConfirm').value) return say('pwMsg', 'The new passwords don\'t match.', false);
+      if (strongRules() && !Object.values(pwRules($('pwNew').value, me.email)).every(Boolean)) return say('pwMsg', 'The new password doesn\'t meet every rule yet.', false);
       $('pwSave').disabled = true;
       try {
-        await api('POST', '/api/admin/password', { current: $('pwCurrent').value, next: $('pwNew').value });
+        await api('POST', '/api/admin/password', { current: $('pwCurrent').value, next: $('pwNew').value, confirm: $('pwConfirm').value });
+        for (const li of $('pwRules').children) li.classList.remove('ok');
         $('pwForm').reset();
         say('pwMsg', 'Password changed.', true);
       } catch (err) { say('pwMsg', err.message, false); }
@@ -1009,21 +1254,42 @@
       $('mailStatus').className = 'hint ' + (check.ok ? 'ok' : 'error');
     }
     // ---------------- team tags
+    // Column filters: the server searches every tag (not only the latest 200 shown).
+    const tagFilter = () => Object.fromEntries([...document.querySelectorAll('[data-tf]')].map((el) => [el.dataset.tf, el.value.trim()]).filter(([, v]) => v));
+    function fillSelect(sel, values, allLabel, label = (v) => v) {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">${allLabel}</option>` + values.map((v) => `<option value="${esc(v)}">${esc(label(v))}</option>`).join('');
+      if (cur && !values.includes(cur)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}">${esc(label(cur))}</option>`);
+      sel.value = cur;
+    }
     async function loadTags() {
-      const res = await fetch('/api/admin/tags');
+      const f = tagFilter();
+      const res = await fetch('/api/admin/tags?' + new URLSearchParams(f.day ? { ...f, tz: new Date(f.day + 'T12:00').getTimezoneOffset() } : f));
       if (res.status === 401) return showLogin();
-      const rows = await res.json();
-      const total = Number(res.headers.get('X-Total-Count')) || rows.length;
-      $('tagTotal').textContent = total ? `(${total.toLocaleString()}${total > rows.length ? `, latest ${rows.length} shown` : ''})` : '';
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not load the tags.');
+      const rows = data.rows;
+      const filtering = Object.keys(f).length > 0;
+      $('clearTagFilters').hidden = !filtering;
+      fillSelect(document.querySelector('[data-tf="team"]'), data.teams, 'All teams');
+      fillSelect(document.querySelector('[data-tf="by"]'), data.by, 'Anyone', (v) => (v === 'admin' ? 'You (site owner)' : v));
+      $('tagTotal').textContent = data.total ? `(${filtering ? `${data.matched.toLocaleString()} of ` : ''}${data.total.toLocaleString()}${data.matched > rows.length ? `, latest ${rows.length} shown` : ''})` : '';
       $('tagCap').value = (await api('GET', '/api/admin/tagging')).maxTeams;
       $('tagRows').innerHTML = rows.length ? rows.map((r) => `<tr>
           <td style="white-space:nowrap">${esc(when(r.t))}</td><td>${esc(r.team)}</td>
           <td><a href="/#a=${encodeURIComponent(r.linkId)}" target="_blank">${esc(r.album)}</a></td>
           <td class="url">${fileCell({ linkId: r.linkId, path: r.path })}</td>
-          <td>${r.email === 'admin' ? 'You' : esc(r.email)}</td>
+          <td>${r.email === 'admin' ? 'Site owner' : esc(r.email)}</td>
           <td class="actions"><button class="btn" type="button" data-untag='${esc(JSON.stringify({ id: r.linkId, path: r.path, team: r.team }))}'>Remove</button></td></tr>`).join('')
-        : '<tr><td colspan="6" class="empty">No tags yet.</td></tr>';
+        : `<tr><td colspan="6" class="empty">${filtering ? 'No tags match these filters.' : 'No tags yet.'}</td></tr>`;
     }
+    let tagFilterTimer = null;
+    $('tagFilters').addEventListener('input', (e) => {
+      if (!e.target.dataset.tf) return;
+      clearTimeout(tagFilterTimer);
+      tagFilterTimer = setTimeout(() => loadTags().catch((err) => alert(err.message)), e.target.type === 'search' ? 300 : 0);
+    });
+    $('clearTagFilters').addEventListener('click', () => { document.querySelectorAll('[data-tf]').forEach((el) => { el.value = ''; }); loadTags().catch((err) => alert(err.message)); });
     $('refreshTags').addEventListener('click', () => loadTags().catch((err) => alert(err.message)));
     $('tagRows').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-untag]');
@@ -1530,6 +1796,7 @@
     $('visitorRows').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-activity]');
       if (!b) return;
+      if (!can('activity')) return;
       activityEmail = b.dataset.activity;
       setActivityOpen(true);
       loadActivity().then(() => $('activityCard').scrollIntoView({ behavior: 'smooth' }));
@@ -1706,7 +1973,7 @@
       await Promise.all([loadAllowances(), loadVisitors()]);
     });
 
-    api('GET', '/api/admin/me').then((r) => (r.signedIn ? showAdmin() : showLogin())).catch(showLogin);
+    api('GET', '/api/admin/me').then((r) => (r.signedIn ? showAdmin(r) : showLogin())).catch(showLogin);
   })();
   </script>
 </body>

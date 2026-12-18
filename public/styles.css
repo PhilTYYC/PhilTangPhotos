@@ -799,3 +799,35 @@ body.bulk-on .viewer-body { padding-bottom: 80px; }
 .site-intro { max-width: 520px; margin: 28px auto 0; padding: 0 20px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 .site-intro h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .02em; }
 .site-intro p { margin: 0 0 8px; }
+
+/* ---- password fields with a show/hide eye, and the strength checklist */
+.pw-field { position: relative; }
+.pw-field input { width: 100%; padding-right: 42px; box-sizing: border-box; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 30px; display: grid; place-items: center;
+  background: none; border: 0; color: var(--muted); cursor: pointer; border-radius: 6px; padding: 0; }
+.pw-eye:hover { color: var(--text); background: rgba(255,255,255,.06); }
+.pw-eye .eye-off, .pw-eye[aria-pressed="true"] .eye-on { display: none; }
+.pw-eye[aria-pressed="true"] .eye-off { display: block; }
+.pw-rules { list-style: none; margin: 8px 0 12px; padding: 0; font-size: 12.5px; color: var(--muted); }
+.pw-rules li { padding-left: 20px; position: relative; margin: 3px 0; }
+.pw-rules li::before { content: '○'; position: absolute; left: 2px; }
+.pw-rules li.ok { color: #7bc47f; }
+.pw-rules li.ok::before { content: '✓'; }
+.pw-match { min-height: 18px; font-size: 12.5px; color: var(--muted); margin: 4px 0 8px; }
+.pw-match.ok { color: #7bc47f; }
+.gate-skip { margin-top: 10px; justify-content: center; }
+
+/* ---- admin: collapsible cards, power-user boxes, table filters, file types */
+.card.collapsed .collapsible-body { display: none; }
+.card.collapsed .visitor-head-bar > :not(.collapse-btn):not(h2) { display: none; }
+[data-collapse-title] { cursor: pointer; }
+label.check.power-box { float: right; margin: 0 0 6px 12px; font-size: 12px; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.power-box input { accent-color: var(--accent); }
+.col-filters th { padding-top: 4px; padding-bottom: 8px; }
+.col-filters input, .col-filters select { width: 100%; min-width: 90px; box-sizing: border-box; font-size: 12.5px; padding: 5px 7px; }
+.ft-table input { width: 100%; box-sizing: border-box; }
+.ft-table td:first-child { width: 140px; }
+#whoAmI { font-size: 12.5px; }
+#userForm { display: flex; gap: 8px; align-items: center; }
+#userForm input { flex: 1 1 240px; width: auto; }
+#userForm select { width: auto; flex: 0 0 auto; }
