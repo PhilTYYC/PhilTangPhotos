@@ -32,12 +32,12 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=886dbc21d1" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=e2d54492f9" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
     <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
-    <nav><span class="hint" id="whoAmI" style="margin:0"></span> &nbsp; <a href="/">← Back to site</a> &nbsp; <button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
+    <nav><span class="hint" id="whoAmI" style="margin:0"></span><a href="/">← Back to site</a><button class="link-btn" id="logout" type="button" hidden>Sign out</button></nav>
   </header>
 
   <!-- sign in -->
@@ -248,6 +248,39 @@
 
     <h2 class="settings-heading" id="settings">Settings</h2>
     <div class="settings-grid">
+      <section class="card" id="tagsCard" style="grid-column:1 / -1" data-section="tags" data-collapse="tags">
+        <div class="card-head" style="flex-wrap:wrap">
+          <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+          <h2 style="margin:0" data-collapse-title>Team tags <span id="tagTotal" style="color:var(--muted);font-weight:400"></span></h2>
+          <span style="flex:1"></span>
+          <button class="btn" type="button" id="refreshTags">Refresh</button>
+        </div>
+        <div class="collapsible-body">
+        <p class="hint" style="margin:0 0 12px">In albums with one or two teams every photo has those teams automatically. In other albums, power users and admins tag teams from the photo viewer,
+          picking from the team list; admins can also type a new team there. Visitors see the teams but can't change them. Power users can remove their own tags; admins can remove any.</p>
+        <form id="tagCapForm" class="form-actions" style="margin:0 0 14px" autocomplete="off">
+          <label for="tagCap" style="text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)">Most teams on one photo</label>
+          <input type="number" id="tagCap" min="1" max="100" step="1" style="width:90px">
+          <button class="btn primary" type="submit" id="tagCapSave">Save</button>
+          <span id="tagCapMsg"></span>
+        </form>
+        <table id="tagTable">
+          <thead><tr><th>When</th><th>Team</th><th>Album</th><th>File</th><th>Added by</th><th></th></tr>
+            <tr class="col-filters" id="tagFilters">
+              <th><input type="date" data-tf="day" aria-label="Filter by day" title="Tags added on this day"></th>
+              <th><select data-tf="team" aria-label="Filter by team"><option value="">All teams</option></select></th>
+              <th><input type="search" data-tf="album" placeholder="Search album" aria-label="Search by album"></th>
+              <th><input type="search" data-tf="file" placeholder="Search file" aria-label="Search by file name"></th>
+              <th><select data-tf="by" aria-label="Filter by who added it"><option value="">Anyone</option></select></th>
+              <th><button class="link-btn" type="button" id="clearTagFilters" hidden>Clear</button></th>
+            </tr></thead>
+          <tbody id="tagRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+        </table>
+        </div>
+      </section>
+
       <section class="card" id="pwCard">
         <h2>Change password</h2>
         <form id="pwForm" autocomplete="off">
@@ -292,39 +325,6 @@
           <p class="hint" id="mailStatus"></p>
           <p class="hint">Every night at midnight (Alberta time) a backup of all the site's data — albums, settings, visitors, activity, downloads and allowances — is emailed to your inbox.</p>
         </form>
-      </section>
-
-      <section class="card" id="tagsCard" style="grid-column:1 / -1" data-section="tags" data-collapse="tags">
-        <div class="card-head" style="flex-wrap:wrap">
-          <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-        </button>
-          <h2 style="margin:0" data-collapse-title>Team tags <span id="tagTotal" style="color:var(--muted);font-weight:400"></span></h2>
-          <span style="flex:1"></span>
-          <button class="btn" type="button" id="refreshTags">Refresh</button>
-        </div>
-        <div class="collapsible-body">
-        <p class="hint" style="margin:0 0 12px">In albums with one or two teams every photo has those teams automatically. In other albums, power users and admins tag teams from the photo viewer,
-          picking from the team list; admins can also type a new team there. Visitors see the teams but can't change them. Power users can remove their own tags; admins can remove any.</p>
-        <form id="tagCapForm" class="form-actions" style="margin:0 0 14px" autocomplete="off">
-          <label for="tagCap" style="text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)">Most teams on one photo</label>
-          <input type="number" id="tagCap" min="1" max="100" step="1" style="width:90px">
-          <button class="btn primary" type="submit" id="tagCapSave">Save</button>
-          <span id="tagCapMsg"></span>
-        </form>
-        <table id="tagTable">
-          <thead><tr><th>When</th><th>Team</th><th>Album</th><th>File</th><th>Added by</th><th></th></tr>
-            <tr class="col-filters" id="tagFilters">
-              <th><input type="date" data-tf="day" aria-label="Filter by day" title="Tags added on this day"></th>
-              <th><select data-tf="team" aria-label="Filter by team"><option value="">All teams</option></select></th>
-              <th><input type="search" data-tf="album" placeholder="Search album" aria-label="Search by album"></th>
-              <th><input type="search" data-tf="file" placeholder="Search file" aria-label="Search by file name"></th>
-              <th><select data-tf="by" aria-label="Filter by who added it"><option value="">Anyone</option></select></th>
-              <th><button class="link-btn" type="button" id="clearTagFilters" hidden>Clear</button></th>
-            </tr></thead>
-          <tbody id="tagRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
-        </table>
-        </div>
       </section>
 
       <section class="card" id="fileTypesCard" style="grid-column:1 / -1" data-section="filetypes" data-collapse="filetypes">
@@ -539,7 +539,6 @@
     // Who is signed in decides what shows: the owner and listed admins see everything (and a "Power users can see this"
     // box on each section); a power user sees only the sections the admin opened to them.
     let me = { role: '', sections: [] };
-    const ROLE_NAMES = { owner: 'Site owner', admin: 'Admin', power: 'Power user' };
     const LOADERS = { links: () => loadLinks(), visitors: () => loadVisitors(), summary: () => loadSummary(), allowances: () => loadAllowances(),
       activity: () => loadActivity(), email: () => loadMailSettings(), social: () => loadSocial(), tags: () => loadTags(), filetypes: () => loadFileTypes(),
       payments: () => loadPayments(), backup: () => loadDropboxBackup(), photosDropbox: () => loadPhotosDropbox() };
@@ -548,7 +547,7 @@
     async function showAdmin(info) {
       me = info || await api('GET', '/api/admin/me');
       $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false;
-      $('whoAmI').textContent = `${me.email ? me.email + ' · ' : ''}${ROLE_NAMES[me.role] || ''}`;
+      $('whoAmI').textContent = me.email || '';
       document.querySelectorAll('[data-section]').forEach((el) => { el.hidden = !can(el.dataset.section); });
       document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !isAdminRole(); });
       const anySettings = ['email', 'tags', 'filetypes', 'social'].some(can);

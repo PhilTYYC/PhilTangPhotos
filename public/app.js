@@ -2064,16 +2064,15 @@
     $('gateEmailStep').hidden = step !== 'email';
     $('gateCodeStep').hidden = step !== 'code';
     $('gatePwStep').hidden = step !== 'password';
-    $('gateSignInStep').hidden = step !== 'signin';
     $('gateError').textContent = '';
-    const focus = { email: 'gateEmail', code: 'gateCode', password: 'gatePw', signin: 'gateSignPw' }[step];
+    const focus = { email: 'gateEmail', code: 'gateCode', password: 'gatePw' }[step];
     setTimeout(() => $(focus).focus(), 0);
   }
 
   // ---- Power users and listed admins.
   // Added to the Users list by the admin: on their next visit they confirm their email again, then choose a password
-  // (roleSetup). Once it's set, a visit without their sign-in asks for it (roleSignIn). Either can be put off with
-  // "Not now" for this browser session, and they browse as a visitor.
+  // (roleSetup), which can be put off with "Not now" for this browser session. Once it's set, they browse as a visitor
+  // and sign in with it from the settings button (the admin page), like the site owner.
   const ROLE_WORDS = { power: ['a power user', 'power user'], admin: ['an admin', 'admin'] };
   let setupPass = '', setupRole = '';
   const skippedRole = () => { try { return sessionStorage.getItem('ptp_role_skip') === '1'; } catch { return false; } };
@@ -2096,15 +2095,6 @@
     checkPw();
     $('gateSkipRow').hidden = true;
     gateStep('password');
-  }
-  function showRoleSignIn(email, role) {
-    openGate();
-    gateEmail = email;
-    $('gateSignEmail').textContent = email; $('gateSignUser').value = email;
-    $('gateSignRole').textContent = ROLE_WORDS[role][0];
-    $('gateSignPw').value = '';
-    $('gateSkipRow').hidden = false;
-    gateStep('signin');
   }
   // The same rules as the server: 12+ characters, three kinds, not the email name, nothing common.
   function pwRules(pw, email) {
@@ -2144,23 +2134,6 @@
       $('gateError').textContent = err.message;
       gateBusy(btn, false, 'Save password');
       checkPw();
-    }
-  });
-  $('gateSignForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('gateSignBtn');
-    gateBusy(btn, true, 'Signing in…');
-    $('gateError').textContent = '';
-    try {
-      const res = await fetch('/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: gateEmail, password: $('gateSignPw').value }) });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || 'Wrong password.');
-      location.reload();
-    } catch (err) {
-      $('gateError').textContent = err.message;
-      $('gateSignPw').select();
-      gateBusy(btn, false, 'Sign in');
     }
   });
   $('gateSkip').addEventListener('click', () => {
@@ -2235,7 +2208,6 @@
       if (data.blocked) return showBlocked(data);
       if (!res.ok) throw new Error(data.error || 'That code is not right.');
       if (data.setupToken) return showPasswordStep(data.setupToken, data.roleSetup, data.email);
-      if (data.roleSignIn && !skippedRole()) { setVisitor(data.email); return showRoleSignIn(data.email, data.roleSignIn); }
       gate.hidden = true;
       document.body.classList.remove('gated');
       setVisitor(data.email);
@@ -2423,7 +2395,6 @@
     canTagUser = Boolean(me.canTag || me.admin);
     setVisitor(me.email);
     if (me.roleSetup && !skippedRole()) return showRoleSetup(me.email, me.roleSetup);
-    if (me.roleSignIn && !skippedRole()) return showRoleSignIn(me.email, me.roleSignIn);
     loadSite();
   })();
 })();

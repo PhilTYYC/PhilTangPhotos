@@ -831,3 +831,13 @@ label.check.power-box { float: right; margin: 0 0 6px 12px; font-size: 12px; col
 #userForm { display: flex; gap: 8px; align-items: center; }
 #userForm input { flex: 1 1 240px; width: auto; }
 #userForm select { width: auto; flex: 0 0 auto; }
+
+/* Admin header: the signed-in email may shrink (ending in …) so Back to site and Sign out always fit;
+   on phones the email sits on its own line above them. */
+body.admin-page .site-header nav { min-width: 0; gap: 0 12px; }
+body.admin-page .site-header nav > #whoAmI { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  body.admin-page .site-header nav { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
+  body.admin-page .site-header nav > #whoAmI { flex: 1 1 100%; text-align: right; font-size: 11.5px; }
+  body.admin-page .site-header nav > #whoAmI:empty { display: none; }
+}
