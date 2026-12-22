@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { loadSettings, POWER_SECTION_KEYS, VISITOR_COLUMNS } from './settings.js';
-import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
+import setupVisitors, { periodStart, clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
 import { testMail } from './visitors.js';
 import setupCredits from './credits.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
@@ -1239,6 +1239,24 @@ const MIME = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', pdf: 'application/pdf',
 };
+
+// The gallery noticed a visitor trying to save a photo, or what looks like a screenshot (a hint only: most screenshots
+// can't be seen by a web page). Recorded once per file, visitor and day; track() leaves admins out.
+const SIGNALS = { save: 'save_attempt', shot: 'screenshot' };
+const SIGNALS_PER_DAY = 300; // per visitor and kind, so the log can't be flooded
+app.post('/api/signal', requireVisitor, wrap(async (c) => {
+  const b = await body(c);
+  const type = Object.hasOwn(SIGNALS, b.kind) ? SIGNALS[b.kind] : '';
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  let p;
+  try { p = normPath(typeof b.path === 'string' ? b.path.slice(0, 1000) : ''); } catch { return c.json({ error: 'Bad request.' }, 400); }
+  if (!type || !link || !isUnlocked(c, link) || isHidden(link, p)) return c.json({ error: 'Bad request.' }, 400);
+  if (c.get('isAdmin')) return c.json({ ok: true });
+  const seen = await c.env.DB.prepare('SELECT COUNT(*) AS n, SUM(link_id = ?4 AND path = ?5) AS same FROM activity WHERE email = ?1 AND type = ?2 AND t >= ?3')
+    .bind(c.get('visitor'), type, periodStart(Date.now(), 'day'), link.id, p).first();
+  if (!seen?.same && (seen?.n || 0) < SIGNALS_PER_DAY) track(c, type, link, p);
+  return c.json({ ok: true });
+}));
 
 // Would downloading this file use a credit? (The visitor page asks before starting a download.)
 app.get('/api/credits/check', requireVisitor, requireUnlocked, requireShown, wrap(async (c) => {

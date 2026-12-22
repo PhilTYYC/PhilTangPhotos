@@ -1312,8 +1312,47 @@
   // Not foolproof (screenshots, developer tools), but stops right-click "Save image", long-press save and drag-out.
   const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
   const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas');
-  document.addEventListener('contextmenu', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
+  document.addEventListener('contextmenu', (e) => {
+    if (!protectedMedia(e.target)) return;
+    e.preventDefault();
+    signal('save', openFile() || e.target.closest('[data-file]')?.dataset.file);
+  });
   document.addEventListener('dragstart', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
+
+  // ---- Signs that someone wants to keep a photo, for the admin's Activity table: a save attempt (right-click, or a long
+  // press where the browser reports one) and a likely screenshot. No page can see screenshots as such, only some of the
+  // keys that take them on a computer, so these are a minimum. The server keeps one per file, visitor and day.
+  const signalled = new Set();
+  const openFile = () => (lbIndex >= 0 ? mediaItems[lbIndex]?.path : undefined); // the file in the full-screen viewer
+  function signal(kind, file) {
+    if (isAdmin || !file) return;
+    const t = target(file), key = `${kind}|${t.id}|${t.path}`;
+    if (!t.id || signalled.has(key)) return;
+    signalled.add(key);
+    fetch('/api/signal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id: t.id, path: t.path }), keepalive: true })
+      .catch(() => { signalled.delete(key); });
+  }
+  // With no photo open, a screenshot is of the album's page: recorded against the folder on screen.
+  function screenshotTaken() {
+    if (!current?.link || aboutOpen || document.body.classList.contains('gated')) return;
+    signal('shot', openFile() || (inFav() ? '' : current.path || '/'));
+  }
+  // Print Screen (Windows reports its release). Win+Shift+S: the snipping tool takes the focus while both keys are down.
+  // Mac Cmd+Shift+3/4/5: macOS keeps the number to itself, so Cmd+Shift goes down and up with no other key between.
+  const onMac = /Mac/i.test(navigator.platform) && !navigator.maxTouchPoints;
+  let comboAt = 0; // when Win/Cmd and Shift were both down with nothing else pressed
+  document.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    const mod = e.key === 'Meta' || e.key === 'Shift';
+    if (mod) comboAt = e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey ? Date.now() : 0;
+    else if (comboAt && (onMac ? /^Digit[345]$/ : /^KeyS$/).test(e.code)) { comboAt = 0; screenshotTaken(); }
+    else comboAt = 0;
+  }, true);
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'PrintScreen') screenshotTaken();
+    else if (comboAt && (e.key === 'Meta' || e.key === 'Shift')) { comboAt = 0; if (onMac && document.hasFocus()) screenshotTaken(); }
+  }, true);
+  window.addEventListener('blur', () => { if (comboAt && !onMac && Date.now() - comboAt < 3000) screenshotTaken(); comboAt = 0; });
 
   // ------------------------------------------------------------ lightbox
   // Takes the photo or video off the stage (an AVI player also stops loading and playing).
