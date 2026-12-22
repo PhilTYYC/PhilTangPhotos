@@ -353,7 +353,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 td.actions { white-space: nowrap; text-align: right; }
 td .url { color: var(--muted); font-size: 12px; word-break: break-all; }
 .visitor-head-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-.visitor-head-bar .visitor-search { width: 200px; padding: 7px 10px; }
+.visitor-head-bar input.visitor-search { width: 200px; padding: 7px 10px; }
 .visitor-head-bar .visitor-org-filter { width: auto; max-width: 220px; padding: 7px 10px; }
 @media (max-width: 700px) { .visitor-head-bar .visitor-search { flex: 1 1 100%; width: auto; order: 5; } .visitor-head-bar .visitor-org-filter { flex: 1 1 auto; max-width: none; order: 6; } }
 .summary-wrap { overflow-x: auto; }
@@ -862,3 +862,14 @@ body.admin-page .site-header nav > #whoAmI { flex: 0 1 auto; min-width: 0; overf
 .af-last select { flex: 1; min-width: 0; }
 #activityFilters #afDates { min-width: 175px; }
 #activityFilters #afAlbum { max-width: 240px; }
+#powerColList { width: 250px; }
+#powerColList .hint { margin: 0; line-height: 1.4; }
+#powerColList .error:empty { display: none; }
+.col-menu-links { display: flex; gap: 16px; }
+span.power-box { cursor: default; }
+/* On phones the Columns and Power users menus line up with the card instead of their button, so they aren't cut off. */
+@media (max-width: 760px) {
+  .visitor-head-bar { position: relative; }
+  .visitor-head-bar .col-menu { position: static; }
+  .visitor-head-bar .col-menu-list { left: 0; right: auto; top: 92px; }
+}

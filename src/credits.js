@@ -15,7 +15,7 @@ const body = (c) => c.req.json().catch(() => ({}));
 
 class PayError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export default function setupCredits(app, { requireVisitor, requireAdmin, requireSection, track }) {
+export default function setupCredits(app, { requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track }) {
   // ------------------------------------------------------------ ledger
   const balanceOf = async (db, email) =>
     (await db.prepare('SELECT COALESCE(SUM(delta), 0) AS b FROM credits WHERE email = ?1').bind(email).first())?.b || 0;
@@ -232,7 +232,10 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   // ------------------------------------------------------------ admin endpoints
   app.get('/api/admin/credits', requireSection('visitors'), async (c) => {
     const p = c.get('settings').getPayments();
-    const { results } = await c.env.DB.prepare(`SELECT email,
+    // Power users get only what their Visitors columns show.
+    const cols = visitorColumns(c), left = cols.includes('credits');
+    if (!left && !cols.includes('unlimited')) return c.json({ accounts: {}, unlimited: [], domainRules: [], charging: p.charging });
+    const { results } = !left ? { results: [] } : await c.env.DB.prepare(`SELECT email,
         SUM(delta) AS balance,
         SUM(CASE WHEN kind = 'purchase' THEN delta ELSE 0 END) AS purchased,
         SUM(CASE WHEN kind = 'download' THEN -delta WHEN kind = 'refund' THEN -delta ELSE 0 END) AS used,
@@ -241,10 +244,10 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const accounts = {};
     for (const r of results) accounts[r.email] = { balance: r.balance, purchased: r.purchased, used: r.used, granted: r.granted };
     const { results: un } = await c.env.DB.prepare('SELECT email FROM allowances WHERE unlimited = 1').all();
-    return c.json({ accounts, unlimited: un.map((r) => r.email), domainRules: p.domainRules, charging: p.charging });
+    return c.json({ accounts, unlimited: un.map((r) => r.email), domainRules: left ? p.domainRules : [], charging: p.charging });
   });
 
-  app.post('/api/admin/credits/:email', requireSection('visitors'), async (c) => {
+  app.post('/api/admin/credits/:email', requireVisitorColumn('credits'), async (c) => {
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const b = await body(c);
     const delta = Math.round(Number(b.delta));
@@ -258,7 +261,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   });
 
   // Set how many downloads a visitor has left. Recorded as an adjustment, so the history still adds up.
-  app.put('/api/admin/credits/:email/balance', requireSection('visitors'), async (c) => {
+  app.put('/api/admin/credits/:email/balance', requireVisitorColumn('credits'), async (c) => {
     const db = c.env.DB;
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const want = Number((await body(c)).balance);
@@ -284,16 +287,20 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   });
 
   // Add or change one. If they have already signed in, a number of downloads is given straight away.
-  app.put('/api/admin/allowances/:email', requireSection('allowances'), async (c) => {
+  // (A power user with only the Unlimited column can turn Unlimited on and off, nothing else.)
+  const requireAllowanceOrColumn = (c, next) => (canSection(c, 'allowances') ? next() : requireVisitorColumn('unlimited')(c, next));
+  app.put('/api/admin/allowances/:email', requireAllowanceOrColumn, async (c) => {
     const db = c.env.DB;
     const email = String(c.req.param('email') || '').trim().toLowerCase();
     const b = await body(c);
     if (!EMAIL_RE.test(email) || email.length > 254) return c.json({ error: 'Enter a valid email address.' }, 400);
     const unlimited = Boolean(b.unlimited);
+    const full = canSection(c, 'allowances');
+    if (!full && !unlimited) return c.json({ error: 'Download allowances are not open to power users.' }, 403);
     const downloads = Math.round(Number(b.downloads ?? 0));
     if (!unlimited && (!Number.isInteger(downloads) || downloads < 0 || downloads > 10000)) return c.json({ error: 'Enter a number of downloads from 0 to 10000.' }, 400);
-    const note = typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
-    const cur = await db.prepare('SELECT applied_at FROM allowances WHERE email = ?1').bind(email).first();
+    const cur = await db.prepare('SELECT applied_at, note FROM allowances WHERE email = ?1').bind(email).first();
+    const note = !full ? cur?.note || '' : typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
     if (cur?.applied_at) {
       // Downloads already given: only Unlimited and the note can change ("Downloads left" in Visitors adjusts the rest).
       await db.prepare('UPDATE allowances SET unlimited = ?2, note = ?3 WHERE email = ?1').bind(email, unlimited ? 1 : 0, note).run();
@@ -307,9 +314,9 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return c.json({ ok: true, given, joined: Boolean(joined) });
   });
 
-  app.delete('/api/admin/allowances/:email', requireSection('allowances'), async (c) => {
+  app.delete('/api/admin/allowances/:email', requireAllowanceOrColumn, async (c) => {
     const email = String(c.req.param('email') || '').trim().toLowerCase();
-    await c.env.DB.prepare('DELETE FROM allowances WHERE email = ?1').bind(email).run();
+    await c.env.DB.prepare(`DELETE FROM allowances WHERE email = ?1${canSection(c, 'allowances') ? '' : ' AND unlimited = 1'}`).bind(email).run();
     return c.json({ ok: true });
   });
 

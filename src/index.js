@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { loadSettings, POWER_SECTION_KEYS } from './settings.js';
+import { loadSettings, POWER_SECTION_KEYS, VISITOR_COLUMNS } from './settings.js';
 import setupVisitors, { clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
 import { testMail } from './visitors.js';
 import setupCredits from './credits.js';
@@ -122,6 +122,10 @@ const requireSection = (key) => async (c, next) => {
   if (canSection(c, key)) return next();
   return c.get('isPower') ? c.json({ error: 'This part of the admin page is not open to power users.' }, 403) : c.json({ error: 'Not signed in.' }, 401);
 };
+// The Visitors table's columns this person may see (and, for Block, Organizations, Downloads left and Unlimited, change).
+const visitorColumns = (c) => (c.get('isAdmin') ? VISITOR_COLUMNS : c.get('isPower') ? c.get('settings').getPowerVisitorColumns() : []);
+const requireVisitorColumn = (key) => async (c, next) => (visitorColumns(c).includes(key) ? next()
+  : c.get('isPower') ? c.json({ error: 'This part of the Visitors table is not open to power users.' }, 403) : c.json({ error: 'Not signed in.' }, 401));
 const requireAnySection = (...keys) => async (c, next) => (keys.some((k) => canSection(c, k)) ? next() : requireSection(keys[0])(c, next));
 async function requireTagger(c, next) {
   if (canTag(c)) return next();
@@ -336,9 +340,9 @@ async function listFolder(c, link, folderPath) {
 
 // ---------------------------------------------------------------- visitors & credits
 // `credits` is set up just below; the visitor code only calls this after a sign-in, by which time it exists.
-const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
+const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, requireVisitorColumn, visitorColumns, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
   roleInfo: (c, email) => roleInfo(c, email), afterVerify: (c, email) => afterVerify(c, email) });
-const credits = setupCredits(app, { requireVisitor, requireAdmin, requireSection, track });
+const credits = setupCredits(app, { requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track });
 
 // ---------------------------------------------------------------- album passwords
 // An album with a password stays listed, but its photos only load for visitors who have entered it.
@@ -478,6 +482,8 @@ app.get('/api/admin/me', (c) => {
   const role = c.get('role') || '';
   return c.json({ signedIn: Boolean(c.get('isAdmin') || c.get('isPower')), role, email: c.get('userEmail') || (role === 'owner' ? (c.env.ADMIN_EMAIL || '') : ''),
     sections: c.get('isAdmin') ? POWER_SECTION_KEYS : c.get('isPower') ? c.get('settings').getPowerSections() : [],
+    visitorColumns: visitorColumns(c),
+    powerVisitorColumns: c.get('isAdmin') ? c.get('settings').getPowerVisitorColumns() : undefined,
     powerSections: c.get('isAdmin') ? c.get('settings').getPowerSections() : undefined });
 });
 
@@ -542,6 +548,9 @@ app.post('/api/admin/users/:email/reset', requireAdmin, async (c) => {
 });
 // Which admin-page sections power users see.
 app.put('/api/admin/power-sections', requireAdmin, async (c) => c.json({ sections: await c.get('settings').setPowerSections((await body(c)).sections) }));
+
+// Which Visitors columns they see: none hides the table; the Activity button's column also opens the Activity table.
+app.put('/api/admin/power-visitor-columns', requireAdmin, async (c) => c.json({ columns: await c.get('settings').setPowerVisitorColumns((await body(c)).columns) }));
 
 // File type names (case-insensitive extensions), for the gallery's File type filter.
 app.get('/api/admin/file-types', requireSection('filetypes'), (c) => c.json(c.get('settings').getFileTypes()));

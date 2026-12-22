@@ -6,6 +6,9 @@ import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 // Admin-page sections the admin can open to power users (the Users list and site pages never are).
+// The Visitors table's columns ('activity' is the Activity button). Power users see the ones an admin ticked.
+export const VISITOR_COLUMNS = ['blocked', 'email', 'organizations', 'credits', 'unlimited', 'firstSeen', 'lastSeen', 'albums', 'photos', 'videos', 'uniqueDownloads', 'downloads', 'activity'];
+const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'activity']; // they act on, or open, one visitor
 export const POWER_SECTION_KEYS = ['links', 'visitors', 'summary', 'allowances', 'activity', 'email', 'tags', 'filetypes', 'social', 'photosDropbox', 'backup', 'payments'];
 // File type names until the admin edits the list.
 export const DEFAULT_FILE_TYPES = {
@@ -237,9 +240,28 @@ export function createSettings(env, data) {
   }
 
   // ---------------------------------------------------------------- power users: which admin-page sections they see
-  const getPowerSections = () => (Array.isArray(data.powerSections) ? data.powerSections.filter((k) => POWER_SECTION_KEYS.includes(k)) : []);
+  // Visitors shows when at least one of its columns does, and Activity when the Activity button does.
+  const fromColumns = (k) => k === 'visitors' || k === 'activity';
+  const getPowerVisitorColumns = () => {
+    if (Array.isArray(data.powerVisitorColumns)) return data.powerVisitorColumns.filter((k) => VISITOR_COLUMNS.includes(k));
+    const old = data.powerSections || []; // from before columns could be chosen: a checkbox for each of the two sections
+    if (old.includes('visitors')) return VISITOR_COLUMNS.filter((k) => k !== 'activity' || old.includes('activity'));
+    return old.includes('activity') ? ['email', 'activity'] : [];
+  };
+  async function setPowerVisitorColumns(keys) {
+    const want = new Set(Array.isArray(keys) ? keys : []);
+    if (NEED_EMAIL.some((k) => want.has(k))) want.add('email');
+    data.powerVisitorColumns = VISITOR_COLUMNS.filter((k) => want.has(k));
+    await save();
+    return getPowerVisitorColumns();
+  }
+  const getPowerSections = () => {
+    const cols = getPowerVisitorColumns(), on = Array.isArray(data.powerSections) ? data.powerSections : [];
+    return POWER_SECTION_KEYS.filter((k) => (k === 'visitors' ? cols.length > 0 : k === 'activity' ? cols.includes('activity') : on.includes(k)));
+  };
   async function setPowerSections(keys) {
-    data.powerSections = POWER_SECTION_KEYS.filter((k) => Array.isArray(keys) && keys.includes(k));
+    data.powerVisitorColumns = getPowerVisitorColumns(); // settled before the old checkboxes are dropped
+    data.powerSections = POWER_SECTION_KEYS.filter((k) => !fromColumns(k) && Array.isArray(keys) && keys.includes(k));
     await save();
     return getPowerSections();
   }
@@ -276,6 +298,6 @@ export function createSettings(env, data) {
     return getTagging();
   }
 
-  return { getPowerSections, setPowerSections, getFileTypes, setFileTypes, hashPassword, checkPassword, getTagging, setTagging, getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
+  return { getPowerSections, setPowerSections, getPowerVisitorColumns, setPowerVisitorColumns, getFileTypes, setFileTypes, hashPassword, checkPassword, getTagging, setTagging, getDropboxPhotos, setDropboxPhotos, verifyPassword, setAdminPassword, sessionVersion, getSmtp, getSmtpPublic, setSmtp, encrypt, decrypt,
     getPayments, getPaymentsPublic, setPayments, normDomain, getSocial, getSocialPublic, setSocial };
 }

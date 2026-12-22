@@ -121,7 +121,7 @@ export function visitorTokens(sign) {
   };
 }
 
-export default function setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, onFirstSignIn, roleInfo, afterVerify }) {
+export default function setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, requireVisitorColumn, visitorColumns, onFirstSignIn, roleInfo, afterVerify }) {
   const tokens = visitorTokens(sign);
   const hashCode = (email, code) => sign(`code:${email}:${code}`);
   const blockedReply = (c) => ({ error: BLOCKED_MSG, blocked: true, contact: c.get('settings').getSmtp().from || '' });
@@ -302,11 +302,15 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
       files: n[v.email]?.open_file || 0,
       blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', organizations: parseOrgs(v.organizations),
     })).sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
-    return c.json(rows);
+    if (c.get('isAdmin')) return c.json(rows);
+    // Power users: only the columns opened to them leave the server.
+    const cols = visitorColumns(c);
+    const keys = cols.flatMap((k) => (k === 'blocked' ? ['blocked', 'blockedAt'] : k in (rows[0] || {}) ? [k] : []));
+    return c.json(rows.map((r) => Object.fromEntries(keys.map((k) => [k, r[k]]))));
   });
 
   // Block or unblock a visitor. Takes effect on their next request; they can't get a new code for that email either.
-  app.put('/api/admin/visitors/:email/block', requireSection('visitors'), async (c) => {
+  app.put('/api/admin/visitors/:email/block', requireVisitorColumn('blocked'), async (c) => {
     const email = normEmail(c.req.param('email'));
     const on = Boolean((await body(c)).blocked);
     const r = await c.env.DB.prepare('UPDATE visitors SET blocked = ?2, blocked_at = ?3 WHERE email = ?1')
@@ -316,7 +320,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
   });
 
   // Organizations (schools, teams, clubs…): a list set by the admin, kept as JSON. An empty list clears it.
-  app.put('/api/admin/visitors/:email/organizations', requireSection('visitors'), async (c) => {
+  app.put('/api/admin/visitors/:email/organizations', requireVisitorColumn('organizations'), async (c) => {
     const email = normEmail(c.req.param('email'));
     const b = await body(c);
     if (!Array.isArray(b.organizations)) return c.json({ error: 'Send a list of organizations.' }, 400);

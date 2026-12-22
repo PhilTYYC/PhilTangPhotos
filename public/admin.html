@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=3993b5b656" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=f6c8d6ed1f" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -142,6 +142,10 @@
           <summary class="btn">Columns</summary>
           <div class="col-menu-list" id="visitorColList"></div>
         </details>
+        <details class="col-menu" id="powerCols" data-admin-only>
+          <summary class="btn" title="Choose what power users see in this table"><span id="powerColsLabel">Power users</span></summary>
+          <div class="col-menu-list" id="powerColList"></div>
+        </details>
         <button class="btn" type="button" id="refreshVisitors" title="Load the latest visitor data">Refresh</button>
       </div>
       <div class="collapsible-body">
@@ -159,7 +163,7 @@
           <th aria-sort="none" data-col="videos"><button type="button" class="sort-btn" data-sort="videos">Videos</button></th>
           <th aria-sort="none" data-col="uniqueDownloads" title="Different files downloaded: each file counts once"><button type="button" class="sort-btn" data-sort="uniqueDownloads">Unique downloads</button></th>
           <th aria-sort="none" data-col="downloads" title="Every download, including the same file again"><button type="button" class="sort-btn" data-sort="downloads">Total downloads</button></th>
-          <th></th></tr></thead>
+          <th data-col="activity"></th></tr></thead>
         <tbody id="visitorRows"></tbody>
       </table>
       <div class="pager" id="visitorPager">
@@ -583,6 +587,8 @@
       const anySettings = ['email', 'tags', 'filetypes', 'social'].some(can);
       $('settings').textContent = anySettings || isAdminRole() ? 'Settings' : 'Your account';
       setupPowerBoxes();
+      setupPowerCols();
+      applyVisitorCols();
       setupPwCard();
       const jobs = Object.entries(LOADERS).filter(([k]) => can(k)).map(([, f]) => f().catch((err) => console.warn(err)));
       if (isAdminRole()) jobs.push(loadUsers());
@@ -596,6 +602,11 @@
       const open = new Set(me.powerSections || []);
       document.querySelectorAll('[data-section]').forEach((card) => {
         const key = card.dataset.section;
+        if (key === 'visitors') return; // has its own button, with a checkbox per column
+        if (key === 'activity') { // follows the Activity button's column in Visitors
+          card.insertAdjacentHTML('afterbegin', '<span class="power-box" id="powerActivity"></span>');
+          return;
+        }
         const label = document.createElement('label');
         label.className = 'check power-box';
         label.title = 'Let power users see and use this section';
@@ -611,6 +622,44 @@
       const sections = [...new Set([...document.querySelectorAll('[data-power]:checked')].map((b) => b.dataset.power))];
       try { me.powerSections = (await api('PUT', '/api/admin/power-sections', { sections })).sections; }
       catch (err) { alert(err.message); box.checked = !box.checked; document.querySelectorAll(`[data-power="${key}"]`).forEach((b) => { b.checked = box.checked; }); }
+    });
+
+    // ---------------- which Visitors columns power users see (admins only). None: they don't get the table at all.
+    const POWER_COLS = () => VISITOR_COLS.toSpliced(1, 0, ['email', 'Email']).concat([['activity', 'Activity button and table']]);
+    const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'activity']; // these work on one visitor, so Email comes with them
+    let powerColsSaving = Promise.resolve();
+    function setupPowerCols() {
+      if (!isAdminRole()) return;
+      $('powerColList').innerHTML = '<p class="hint">Tick what power users see here. With nothing ticked, they don\'t see the Visitors table.</p>'
+        + POWER_COLS().map(([k, label]) => `<label class="check"><input type="checkbox" data-powercol="${k}"> ${esc(label)}</label>`).join('')
+        + '<p class="hint">They can also change Block, Organizations, Downloads left and Unlimited if you show them. Those and Activity need Email.</p>'
+        + '<div class="col-menu-links"><button type="button" class="link-btn" data-powercols="all">Tick all</button><button type="button" class="link-btn" data-powercols="none">Clear all</button></div>'
+        + '<span class="error" id="powerColsMsg"></span>';
+      showPowerCols(me.powerVisitorColumns || []);
+    }
+    function showPowerCols(cols) {
+      const on = new Set(cols), needEmail = NEED_EMAIL.some((k) => on.has(k));
+      $('powerColList').querySelectorAll('[data-powercol]').forEach((b) => {
+        b.checked = on.has(b.dataset.powercol);
+        if (b.dataset.powercol === 'email') b.disabled = needEmail;
+      });
+      $('powerColsLabel').textContent = `Power users: ${on.size ? `${on.size} column${on.size === 1 ? '' : 's'}` : 'hidden'}`;
+      if ($('powerActivity')) $('powerActivity').textContent = `Power users ${on.has('activity') ? 'can' : "can't"} see this (set in Visitors)`;
+    }
+    function savePowerCols(cols) {
+      if (NEED_EMAIL.some((k) => cols.includes(k)) && !cols.includes('email')) cols.push('email');
+      showPowerCols(cols);
+      $('powerColsMsg').textContent = '';
+      // One at a time, so quick clicks are saved in the order they were made.
+      powerColsSaving = powerColsSaving.then(async () => {
+        try { me.powerVisitorColumns = (await api('PUT', '/api/admin/power-visitor-columns', { columns: cols })).columns; }
+        catch (err) { showPowerCols(me.powerVisitorColumns || []); $('powerColsMsg').textContent = err.message; }
+      });
+    }
+    $('powerColList').addEventListener('change', () => savePowerCols([...$('powerColList').querySelectorAll('[data-powercol]:checked')].map((b) => b.dataset.powercol)));
+    $('powerColList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-powercols]');
+      if (b) savePowerCols(b.dataset.powercols === 'all' ? POWER_COLS().map(([k]) => k) : []);
     });
 
     // ---------------- collapsible cards (open or closed, remembered in this browser)
@@ -1596,7 +1645,12 @@
     const colStyle = document.createElement('style');
     document.head.append(colStyle);
     function applyVisitorCols() {
-      colStyle.textContent = [...hiddenVisitorCols].map((k) => `#visitorTable [data-col="${k}"] { display: none; }`).join('\n');
+      // Columns not open to this power user stay hidden whatever they pick (the server doesn't send them either).
+      const closed = me.role ? ['email', 'activity', ...VISITOR_COLS.map(([k]) => k)].filter((k) => !me.visitorColumns.includes(k)) : [];
+      $('visitorColList').querySelectorAll('[data-showcol]').forEach((b) => { b.closest('label').hidden = closed.includes(b.dataset.showcol); });
+      $('visitorSearch').hidden = closed.includes('email');
+      $('visitorOrgFilter').hidden = closed.includes('organizations');
+      colStyle.textContent = [...new Set([...hiddenVisitorCols, ...closed])].map((k) => `#visitorTable [data-col="${k}"] { display: none; }`).join('\n');
       try { localStorage.setItem(VISITOR_COLS_KEY, JSON.stringify([...hiddenVisitorCols])); } catch {}
     }
     $('visitorColList').innerHTML = VISITOR_COLS.map(([k, label]) =>
@@ -1615,10 +1669,11 @@
       applyVisitorCols();
     });
     // Close the menu when clicking anywhere else.
-    document.addEventListener('click', (e) => { if (!$('visitorCols').contains(e.target)) $('visitorCols').open = false; });
+    document.addEventListener('click', (e) => { for (const id of ['visitorCols', 'powerCols']) if (!$(id).contains(e.target)) $(id).open = false; });
     applyVisitorCols();
 
     async function loadVisitors() {
+      if (!can('visitors')) return;
       const [rows, ci] = await Promise.all([api('GET', '/api/admin/visitors'), api('GET', '/api/admin/credits')]);
       creditInfo = ci;
       visitorList = rows;
@@ -1680,7 +1735,7 @@
             aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay. Also listed under Download allowances."></td>
           <td data-col="firstSeen">${esc(when(v.firstSeen))}</td><td data-col="lastSeen">${esc(when(v.lastSeen))}</td>
           <td data-col="albums">${v.albums}</td><td data-col="photos">${v.photos}</td><td data-col="videos">${v.videos}</td><td data-col="uniqueDownloads">${v.uniqueDownloads}</td><td data-col="downloads">${v.downloads}</td>
-          <td class="actions"><button class="btn" type="button" data-activity="${esc(v.email)}">Activity</button></td></tr>`).join('')
+          <td class="actions" data-col="activity"><button class="btn" type="button" data-activity="${esc(v.email)}">Activity</button></td></tr>`).join('')
         : `<tr><td colspan="99" class="empty">${filtered ? 'No visitors match.' : 'No visitors yet.'}</td></tr>`;
       $('visitorRows').querySelectorAll('[data-org-add]').forEach(wireOrgInput);
     }
@@ -1698,6 +1753,7 @@
     // ---- Summary: totals and top lists for today, this week, this month and all time
     const PERIODS = ['today', 'week', 'month', 'all'];
     async function loadSummary() {
+      if (!can('summary')) return;
       let d;
       try { d = await api('GET', '/api/admin/summary'); $('summaryMsg').textContent = ''; }
       catch (err) { $('summaryMsg').className = 'hint error'; $('summaryMsg').textContent = err.message; return; }
@@ -1846,6 +1902,7 @@
     $('activityNext').addEventListener('click', () => { activityPage++; showActivity(); });
 
     async function loadActivity(withValues = true) {
+      if (!can('activity')) return;
       if (withValues) await loadActivityValues();
       const token = ++activityToken;
       const start = activityPage * activityPageSize;
@@ -2117,6 +2174,7 @@
     // ---------------- download allowances (set before or after a visitor signs in)
     let allowances = [];
     async function loadAllowances() {
+      if (!can('allowances')) return;
       allowances = await api('GET', '/api/admin/allowances');
       $('allowanceCount').textContent = `(${allowances.length})`;
       $('allowRows').innerHTML = allowances.length ? allowances.map((a) => {
