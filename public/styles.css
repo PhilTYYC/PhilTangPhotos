@@ -858,3 +858,7 @@ body.admin-page .site-header nav > #whoAmI { flex: 0 1 auto; min-width: 0; overf
 .file-dlg-stage iframe { width: 90vw; height: calc(94vh - 56px); border: 0; background: #fff; }
 .file-dlg-stage .avi-player { position: relative; overflow: hidden; background: #000; aspect-ratio: var(--ar, 4 / 3); width: min(94vw, calc((94vh - 56px) * var(--ar-n, 1.3333))); }
 .file-dlg-msg { padding: 30px 24px; margin: 0; color: var(--muted); text-align: center; max-width: 420px; }
+.af-last { display: flex; align-items: center; gap: 8px; }
+.af-last select { flex: 1; min-width: 0; }
+#activityFilters #afDates { min-width: 175px; }
+#activityFilters #afAlbum { max-width: 240px; }

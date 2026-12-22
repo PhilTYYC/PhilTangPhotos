@@ -366,13 +366,48 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
 
   const eventRow = (r) => ({ t: r.t, email: r.email, type: r.type, linkId: r.link_id, album: r.album, path: r.path, ip: r.ip, detail: r.detail || '' });
 
+  // What the Activity table can be narrowed by: visitor, time (from <= t < to, ISO), action, album and file type (the
+  // names under File types in the admin; "Other" = any extension not listed there).
+  const IS_FILE = "path LIKE '/%.%' AND type NOT IN ('open_album', 'open_folder')";
+  const EXT = "LOWER(REPLACE(path, RTRIM(path, REPLACE(path, '.', '')), ''))"; // what follows the last dot
+  function activityWhere(c) {
+    const q = c.req.query(), where = [], args = [];
+    const add = (sql, v) => { args.push(v); where.push(sql.replace('?', `?${args.length}`)); };
+    const iso = (v) => { const t = Date.parse(v || ''); return Number.isNaN(t) ? '' : new Date(t).toISOString(); };
+    if (normEmail(q.email)) add('email = ?', normEmail(q.email));
+    if (iso(q.from)) add('t >= ?', iso(q.from));
+    if (iso(q.to)) add('t < ?', iso(q.to));
+    if (q.action) add('type = ?', q.action);
+    if (q.album) add('link_id = ?', q.album);
+    if (q.fileType) {
+      const known = Object.entries(c.get('settings').getFileTypes()).filter(([ext]) => /^[a-z0-9]+$/.test(ext));
+      const list = (rows) => rows.map(([ext]) => `'${ext}'`).join(',');
+      const mine = known.filter(([, name]) => name === q.fileType);
+      where.push(IS_FILE, mine.length ? `${EXT} IN (${list(mine)})` : q.fileType === 'Other' ? `${EXT} NOT IN (${list(known)})` : '0');
+    }
+    return { sql: where.length ? `WHERE ${where.join(' AND ')}` : '', args };
+  }
+  // The values that occur in one visitor's history (or everyone's), for the table's dropdowns.
+  app.get('/api/admin/activity/values', requireSection('activity'), async (c) => {
+    const email = normEmail(c.req.query('email'));
+    const stmt = c.env.DB.prepare(`SELECT type, link_id, album, CASE WHEN ${IS_FILE} THEN ${EXT} END AS ext, MAX(id) AS last
+      FROM activity ${email ? 'WHERE email = ?1' : ''} GROUP BY 1, 2, 4`);
+    const { results } = await (email ? stmt.bind(email) : stmt).all();
+    const names = c.get('settings').getFileTypes();
+    const albums = new Map(), types = new Set();
+    for (const r of results) {
+      if (r.link_id && (albums.get(r.link_id)?.last ?? -1) < r.last) albums.set(r.link_id, { last: r.last, name: r.album }); // its latest name
+      if (r.ext) types.add(names[r.ext] || 'Other');
+    }
+    return c.json({ actions: [...new Set(results.map((r) => r.type))], albums: [...albums].map(([id, a]) => ({ id, name: a.name })), fileTypes: [...types] });
+  });
+
   app.get('/api/admin/activity', requireSection('activity'), async (c) => {
     const db = c.env.DB;
-    const email = normEmail(c.req.query('email'));
     const limit = Math.min(Math.max(Math.floor(Number(c.req.query('limit'))) || 500, 1), 5000);
     const offset = Math.min(Math.max(Math.floor(Number(c.req.query('offset'))) || 0, 0), 1e9);
-    const where = email ? 'WHERE email = ?1' : '';
-    const bind = (s) => (email ? s.bind(email) : s);
+    const { sql: where, args } = activityWhere(c);
+    const bind = (s) => (args.length ? s.bind(...args) : s);
     const [total, rows] = await db.batch([
       bind(db.prepare(`SELECT COUNT(*) AS n FROM activity ${where}`)),
       bind(db.prepare(`SELECT * FROM activity ${where} ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`)),
@@ -381,11 +416,12 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
     return c.json(rows.results.map(eventRow));
   });
 
-  // Full activity as a spreadsheet; ?email=… limits it to one visitor.
+  // Full activity as a spreadsheet; takes the same filters as the table.
   app.get('/api/admin/activity.csv', requireSection('activity'), async (c) => {
     const email = normEmail(c.req.query('email'));
-    const stmt = c.env.DB.prepare(`SELECT * FROM activity ${email ? 'WHERE email = ?1' : ''} ORDER BY id`);
-    const { results } = await (email ? stmt.bind(email) : stmt).all();
+    const { sql: where, args } = activityWhere(c);
+    const stmt = c.env.DB.prepare(`SELECT * FROM activity ${where} ORDER BY id`);
+    const { results } = await (args.length ? stmt.bind(...args) : stmt).all();
     const name = email ? `photo-activity-${email.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv` : 'photo-activity.csv';
     const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = ['time,email,action,album,path,detail,ip', ...results.map((e) => [e.t, e.email, e.type, e.album, e.path, e.detail, e.ip].map(cell).join(','))].join('\r\n');

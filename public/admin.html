@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=773585aa2e" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=3993b5b656" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -184,7 +184,15 @@
       </div>
       <div id="activityBody">
       <table>
-        <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr></thead>
+        <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr>
+          <tr class="col-filters" id="activityFilters">
+            <th><input type="text" id="afDates" placeholder="Any date" aria-label="Filter by date range" title="Pick the first and last day (click one day twice for just that day)" autocomplete="off"></th>
+            <th></th>
+            <th><select id="afAction" aria-label="Filter by action"><option value="">All actions</option></select></th>
+            <th><select id="afAlbum" aria-label="Filter by album"><option value="">All albums</option></select></th>
+            <th><div class="af-last"><select id="afFileType" aria-label="Filter by file type"><option value="">All file types</option></select>
+              <button class="link-btn" type="button" id="clearActivityFilters" hidden>Clear</button></div></th>
+          </tr></thead>
         <tbody id="activityRows"></tbody>
       </table>
       <div class="pager" id="activityPager">
@@ -1783,7 +1791,50 @@
     const ACTIVITY_SIZES = [10, 25, 50, 100];
     let activityPage = 0, activityPageSize = 25, activityToken = 0;
     try { const n = Number(localStorage.getItem('ptp_activity_page_size')); if (ACTIVITY_SIZES.includes(n)) activityPageSize = n; } catch {}
-    const showActivity = () => loadActivity().catch((err) => alert(err.message));
+    const showActivity = () => loadActivity(false).catch((err) => alert(err.message));
+
+    // ---- column filters: the server searches the whole history. The dropdowns offer only what occurs in it.
+    let activityDays = []; // first and last day picked
+    const dayPicker = typeof flatpickr === 'function' ? flatpickr($('afDates'), { mode: 'range', dateFormat: 'M j, Y', maxDate: 'today', locale: { rangeSeparator: ' – ' },
+      onClose: (days, _text, fp) => {
+        if (days.length === 1) { const d = days[0]; days = [d, d]; setTimeout(() => fp.setDate([d, d], false)); } // one day picked, then clicked away
+        if (String(days) === String(activityDays)) return;
+        activityDays = [...days]; activityPage = 0; showActivity();
+      } }) : null;
+    if (!dayPicker) $('afDates').disabled = true; // its script never loaded
+    function activityQuery() {
+      const q = new URLSearchParams();
+      if (activityEmail) q.set('email', activityEmail);
+      if (activityDays.length) {
+        const [a, b] = activityDays;
+        q.set('from', new Date(a.getFullYear(), a.getMonth(), a.getDate()).toISOString());
+        q.set('to', new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1).toISOString()); // up to the end of the last day
+      }
+      for (const [k, id] of [['action', 'afAction'], ['album', 'afAlbum'], ['fileType', 'afFileType']]) if ($(id).value) q.set(k, $(id).value);
+      return q;
+    }
+    function resetActivityFilters() {
+      activityPage = 0; activityDays = []; dayPicker?.clear(false);
+      for (const id of ['afAction', 'afAlbum', 'afFileType']) $(id).value = '';
+    }
+    async function loadActivityValues() {
+      const email = activityEmail;
+      const v = await api('GET', '/api/admin/activity/values' + (email ? '?email=' + encodeURIComponent(email) : ''));
+      if (email !== activityEmail) return; // another visitor was picked meanwhile
+      const fill = (id, all, list) => {
+        const sel = $(id), cur = sel.value;
+        sel.innerHTML = `<option value="">${all}</option>` + list.sort((a, b) => (a[0] === 'Other') - (b[0] === 'Other') || a[1].localeCompare(b[1])).map(([val, text]) => `<option value="${esc(val)}">${esc(text)}</option>`).join('');
+        sel.value = cur;
+        if (sel.selectedIndex < 0) sel.value = '';
+      };
+      const same = v.albums.reduce((m, a) => m.set(a.name, (m.get(a.name) || 0) + 1), new Map());
+      const date = (id) => links.find((l) => l.id === id)?.date;
+      fill('afAction', 'All actions', v.actions.map((t) => [t, ACTIONS[t] || t]));
+      fill('afAlbum', 'All albums', v.albums.map((a) => [a.id, (a.name || '(no name)') + (same.get(a.name) > 1 && date(a.id) ? ` (${date(a.id)})` : '')])); // same name twice: tell them apart by date
+      fill('afFileType', 'All file types', v.fileTypes.map((n) => [n, n]));
+    }
+    $('activityFilters').addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') { activityPage = 0; showActivity(); } });
+    $('clearActivityFilters').addEventListener('click', () => { resetActivityFilters(); showActivity(); });
     $('activityPageSize').addEventListener('change', (e) => {
       const first = activityPage * activityPageSize; // keep the top row on screen
       activityPageSize = Number(e.target.value);
@@ -1794,11 +1845,13 @@
     $('activityPrev').addEventListener('click', () => { activityPage = Math.max(0, activityPage - 1); showActivity(); });
     $('activityNext').addEventListener('click', () => { activityPage++; showActivity(); });
 
-    async function loadActivity() {
+    async function loadActivity(withValues = true) {
+      if (withValues) await loadActivityValues();
       const token = ++activityToken;
       const start = activityPage * activityPageSize;
-      const q = new URLSearchParams({ limit: String(activityPageSize), offset: String(start) });
-      if (activityEmail) q.set('email', activityEmail);
+      const q = activityQuery();
+      const filtering = [...q.keys()].some((k) => k !== 'email'), filters = String(q);
+      q.set('limit', activityPageSize); q.set('offset', start);
       const res = await fetch('/api/admin/activity?' + q);
       if (res.status === 401) return showLogin();
       const events = await res.json();
@@ -1806,14 +1859,15 @@
       if (token !== activityToken) return; // a newer page or visitor was asked for meanwhile
       const total = Number(res.headers.get('X-Total-Count')) || events.length;
       const pages = Math.max(1, Math.ceil(total / activityPageSize));
-      if (activityPage >= pages) { activityPage = pages - 1; return loadActivity(); }
+      if (activityPage >= pages) { activityPage = pages - 1; return loadActivity(false); }
       $('activityPageSize').value = String(activityPageSize);
       $('activityPageInfo').textContent = total ? `${(start + 1).toLocaleString()}–${(start + events.length).toLocaleString()} of ${total.toLocaleString()} · page ${activityPage + 1} of ${pages.toLocaleString()}` : '';
       $('activityPrev').disabled = activityPage === 0;
       $('activityNext').disabled = activityPage >= pages - 1;
-      // The download follows the selection: one visitor's full history, or everyone's.
-      $('activityDownload').href = '/api/admin/activity.csv' + (activityEmail ? '?email=' + encodeURIComponent(activityEmail) : '');
-      $('activityDownload').textContent = activityEmail ? `Download all for ${activityEmail} (CSV)` : 'Download all activity (CSV)';
+      // The download follows the selection: one visitor's history or everyone's, and the filters.
+      $('clearActivityFilters').hidden = !filtering;
+      $('activityDownload').href = '/api/admin/activity.csv' + (filters ? '?' + filters : '');
+      $('activityDownload').textContent = filtering ? `Download these ${total.toLocaleString()} (CSV)` : activityEmail ? `Download all for ${activityEmail} (CSV)` : 'Download all activity (CSV)';
       $('activityTitle').innerHTML = activityEmail
         ? `Activity for ${esc(activityEmail)} <button class="link-btn" type="button" id="allActivity">show everyone</button>`
         : 'Recent activity';
@@ -1821,7 +1875,7 @@
         <tr><td style="white-space:nowrap">${esc(when(e.t))}</td><td>${esc(e.email)}</td><td>${esc(ACTIONS[e.type] || e.type)}${e.detail ? `: <b>${esc(e.detail)}</b>` : ''}</td>
           <td>${e.linkId ? `<a href="/#a=${encodeURIComponent(e.linkId)}" target="_blank">${esc(e.album)}</a>` : ''}</td>
           <td class="url">${fileCell(e)}${peekButton(e)}</td></tr>`).join('')
-        : '<tr><td colspan="5" class="empty">No activity yet.</td></tr>';
+        : `<tr><td colspan="5" class="empty">${filtering ? 'No activity matches these filters.' : 'No activity yet.'}</td></tr>`;
     }
 
     $('visitorRows').addEventListener('change', async (e) => {
@@ -1948,7 +2002,7 @@
       const b = e.target.closest('[data-activity]');
       if (!b) return;
       if (!can('activity')) return;
-      activityEmail = b.dataset.activity; activityPage = 0;
+      activityEmail = b.dataset.activity; resetActivityFilters();
       setActivityOpen(true);
       loadActivity().then(() => $('activityCard').scrollIntoView({ behavior: 'smooth' }));
     });
@@ -1972,7 +2026,7 @@
 
     $('activityTitle').addEventListener('click', (e) => {
       if (e.target.id !== 'allActivity') return setActivityOpen($('activityCard').classList.contains('collapsed'));
-      if (e.target.id === 'allActivity') { activityEmail = ''; activityPage = 0; showActivity(); }
+      if (e.target.id === 'allActivity') { activityEmail = ''; resetActivityFilters(); loadActivity().catch((err) => alert(err.message)); }
     });
     $('backupSend').addEventListener('click', async () => {
       $('backupSend').disabled = true;
