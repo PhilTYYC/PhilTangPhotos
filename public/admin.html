@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=e2d54492f9" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=773585aa2e" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -78,6 +78,9 @@
           <div class="row"><label for="albumPassword">Album password (optional)</label>
             <input type="text" id="albumPassword" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Blank = anyone verified can see it">
             <span class="hint" style="margin-top:4px">Visitors must enter this before the photos load. They only need to enter it once per device.</span></div>
+          <div class="row"><label for="orgInput">Organizations that skip the password</label>
+            <div class="chips" id="orgChips"><input type="text" id="orgInput" maxlength="120" placeholder="Add an organization, then press Enter"></div>
+            <span class="hint" id="orgHint" style="margin-top:4px">Visitors you've put in one of these organizations (in the Visitors table) see the photos without the password.</span></div>
         </div>
         <div class="form-actions">
           <button class="btn primary" type="submit" id="saveBtn">Add link</button>
@@ -170,6 +173,31 @@
       </div>
     </section>
 
+    <section class="card collapsed" id="activityCard" data-section="activity">
+      <div class="card-head">
+        <button class="collapse-btn" type="button" id="activityToggle" aria-expanded="false" aria-controls="activityBody" title="Show activity">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <h2 id="activityTitle" style="margin:0">Recent activity</h2>
+        <span style="flex:1"></span>
+        <a class="btn" id="activityDownload" href="/api/admin/activity.csv" download>Download all activity (CSV)</a>
+      </div>
+      <div id="activityBody">
+      <table>
+        <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr></thead>
+        <tbody id="activityRows"></tbody>
+      </table>
+      <div class="pager" id="activityPager">
+        <label for="activityPageSize">Per page</label>
+        <select id="activityPageSize"><option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select>
+        <span style="flex:1"></span>
+        <span class="hint" id="activityPageInfo" style="margin:0"></span>
+        <button class="btn row-icon" type="button" id="activityPrev" title="Newer" aria-label="Previous page">‹</button>
+        <button class="btn row-icon" type="button" id="activityNext" title="Older" aria-label="Next page">›</button>
+      </div>
+      </div>
+    </section>
+
     <section class="card" id="summaryCard" data-section="summary">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
         <h2 style="margin:0">Summary</h2>
@@ -203,22 +231,6 @@
       <table>
         <thead><tr><th>Email</th><th>Downloads on sign-in</th><th>Unlimited</th><th>Status</th><th>Note</th><th></th></tr></thead>
         <tbody id="allowRows"></tbody>
-      </table>
-    </section>
-
-    <section class="card collapsed" id="activityCard" data-section="activity">
-      <div class="card-head">
-        <button class="collapse-btn" type="button" id="activityToggle" aria-expanded="false" aria-controls="activityBody" title="Show activity">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-        </button>
-        <h2 id="activityTitle" style="margin:0">Recent activity</h2>
-        <span style="flex:1"></span>
-        <span class="hint" id="activityShown" style="margin:0"></span>
-        <a class="btn" id="activityDownload" href="/api/admin/activity.csv" download>Download all activity (CSV)</a>
-      </div>
-      <table id="activityBody">
-        <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr></thead>
-        <tbody id="activityRows"></tbody>
       </table>
     </section>
 
@@ -472,6 +484,15 @@
     </section>
   </div>
 
+  <!-- a file from the Activity table -->
+  <dialog id="fileDlg" class="file-dlg" aria-labelledby="fileDlgName">
+    <div class="file-dlg-bar">
+      <span class="file-dlg-name" id="fileDlgName"></span>
+      <a id="fileDlgOpen" target="_blank">Open in album</a>
+      <button class="btn row-icon" type="button" id="fileDlgClose" title="Close" aria-label="Close">×</button>
+    </div>
+    <div class="file-dlg-stage" id="fileDlgStage"></div>
+  </dialog>
   <dialog id="folderDlg" class="folder-dlg" aria-labelledby="fdTitle">
     <h3 id="fdTitle">Choose a Dropbox folder</h3>
     <div class="fd-crumbs" id="fdCrumbs"></div>
@@ -484,6 +505,7 @@
       <button class="btn" type="button" id="fdCancel">Cancel</button>
     </div>
   </dialog>
+  <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
   <script src="/vendor/flatpickr/flatpickr.min.js?v=1eeab1cb77" onerror="ptpRetry(this)"></script>
   <script>
   'use strict';
@@ -858,7 +880,7 @@
       linkSorter.draw();
       $('rows').innerHTML = shown.length ? linkSorter.sort(shown).map((l) => `
         <tr>
-          <td><div>${l.password ? `<span class="lock-tag" title="Password: ${esc(l.password)}">🔒</span> ` : ''}${esc(l.alias)}</div><div class="url"><span title="Folder in your Dropbox">📁 ${esc(l.folder)}</span></div></td>
+          <td><div>${l.password ? `<span class="lock-tag" title="Password: ${esc(l.password)}${l.orgs?.length ? `\nNo password needed for: ${esc(l.orgs.join(', '))}` : ''}">🔒</span> ` : ''}${esc(l.alias)}</div><div class="url"><span title="Folder in your Dropbox">📁 ${esc(l.folder)}</span></div></td>
           <td data-col="date">${esc(l.date)}</td>
           <td data-col="location">${esc(l.location)}</td>
           <td data-col="city">${esc(l.city)}</td>
@@ -995,6 +1017,45 @@
       if (rm) { teams.splice(Number(rm.dataset.remove), 1); drawTeams(); }
       teamInput.focus();
     });
+    // Organizations that skip the album password: tags like the teams, suggesting every organization in use.
+    let albumOrgs = [], knownOrgs = [];
+    const orgInput = $('orgInput');
+    const hasOrg = (v) => albumOrgs.some((o) => o.toLowerCase() === v.toLowerCase());
+    function drawOrgs() {
+      $('orgChips').querySelectorAll('.chip').forEach((c) => c.remove());
+      for (const [i, o] of albumOrgs.entries()) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.innerHTML = `${esc(o)}<button type="button" data-org-remove="${i}" aria-label="Remove ${esc(o)}" title="Remove">×</button>`;
+        orgInput.before(chip);
+      }
+      orgInput.placeholder = albumOrgs.length ? 'Add another' : 'Add an organization, then press Enter';
+    }
+    function addAlbumOrg(raw) {
+      for (const part of String(raw).split(',')) {
+        let v = part.replace(/\s+/g, ' ').trim();
+        const same = knownOrgs.find((o) => o.toLowerCase() === v.toLowerCase());
+        if (same) v = same; // use the existing spelling when only the capitals differ
+        if (v && !hasOrg(v)) albumOrgs.push(v);
+      }
+      orgInput.value = '';
+      drawOrgs();
+    }
+    async function loadKnownOrgs() { try { knownOrgs = await api('GET', '/api/admin/organizations'); } catch { /* suggestions only */ } }
+    orgInput.addEventListener('focus', () => { if (!knownOrgs.length) loadKnownOrgs(); });
+    suggest(orgInput, () => knownOrgs.filter((v) => !hasOrg(v)), esc);
+    orgInput.addEventListener('change', () => { if (orgInput.value.trim()) addAlbumOrg(orgInput.value); });
+    orgInput.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented) return; // a suggestion was picked
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); if (orgInput.value.trim()) addAlbumOrg(orgInput.value); }
+      else if (e.key === 'Backspace' && !orgInput.value && albumOrgs.length) { albumOrgs.pop(); drawOrgs(); }
+    });
+    $('orgChips').addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-org-remove]');
+      if (rm) { albumOrgs.splice(Number(rm.dataset.orgRemove), 1); drawOrgs(); }
+      orgInput.focus();
+    });
+
     // ---------------- Dropbox folder picker
     // Folders come from the Dropbox account connected under "Dropbox for the photos".
     const dlg = $('folderDlg');
@@ -1123,6 +1184,7 @@
       editingId = null;
       $('linkForm').reset();
       teams = []; drawTeams();
+      albumOrgs = []; drawOrgs();
       datePicker.clear();
       $('formTitle').textContent = 'Add a Dropbox link';
       $('saveBtn').textContent = 'Add link';
@@ -1158,6 +1220,9 @@
       const body = Object.fromEntries(FIELDS.map((f) => [f, $(f).value]));
       body.password = $('albumPassword').value;
       body.teams = [...teams, teamInput.value].filter((t) => t.trim());
+      body.organizations = [...albumOrgs, orgInput.value].filter((o) => o.trim());
+      if (body.organizations.length && !body.password.trim()
+        && !confirm('This album has no password, so everyone can already see it and the organizations make no difference. Save anyway?')) return;
       try {
         if (editingId) await api('PUT', `/api/admin/links/${encodeURIComponent(editingId)}`, body);
         else await api('POST', '/api/admin/links', body);
@@ -1182,6 +1247,7 @@
         for (const f of FIELDS) if (f !== 'folder') $(f).value = l[f] || '';
         $('albumPassword').value = l.password || '';
         teams = [...(l.teams || [])]; teamInput.value = ''; drawTeams();
+        albumOrgs = [...(l.orgs || [])]; orgInput.value = ''; drawOrgs();
         datePicker.setDate(l.date || null, false);
         $('formTitle').textContent = `Add a Dropbox link (copy of “${l.alias}”)`;
         msg('Copied. Pick the Dropbox folder, check the details, then click Add link.', true);
@@ -1194,6 +1260,7 @@
         for (const f of FIELDS) $(f).value = l[f] || '';
         $('albumPassword').value = l.password || '';
         teams = [...(l.teams || [])]; teamInput.value = ''; drawTeams();
+        albumOrgs = [...(l.orgs || [])]; orgInput.value = ''; drawOrgs();
         datePicker.setDate(l.date || null, false);
         $('formTitle').textContent = `Edit “${l.alias}”`;
         $('saveBtn').textContent = 'Save changes';
@@ -1651,14 +1718,99 @@
       q.set('f', e.path);
       return `<a href="/#${esc(q.toString())}" target="_blank" title="Open in the album preview">${esc(e.path)}</a>`;
     }
+    // The eye beside the link: photos and videos open in a popup here. PDFs too, for admins only (opening one can cost
+    // a power user a download). Other files have nothing to show.
+    const PEEK_IMAGE = /\.(jpe?g|png|gif|webp|bmp|tiff?|heic|heif|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i, PEEK_VIDEO = /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i;
+    const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    function peekButton(e) {
+      const p = e.path || '';
+      if (!e.linkId || !p.startsWith('/') || !(PEEK_IMAGE.test(p) || PEEK_VIDEO.test(p) || (/\.pdf$/i.test(p) && isAdminRole()))) return '';
+      return `<button type="button" class="peek" data-peek="${esc(p)}" data-link="${esc(e.linkId)}" title="View here" aria-label="View ${esc(p.split('/').pop())} here">${EYE}</button>`;
+    }
+    const fileDlg = $('fileDlg');
+    let peekToken = 0, peekUrl = '';
+    function clearPeek() {
+      peekToken++;
+      for (const el of [...$('fileDlgStage').children]) {
+        if (el.destroy) el.destroy();
+        if (el.tagName === 'VIDEO') { el.pause(); el.removeAttribute('src'); el.load(); } // stops the download
+        el.remove();
+      }
+      if (peekUrl) { URL.revokeObjectURL(peekUrl); peekUrl = ''; }
+    }
+    async function openPeek(id, p, href) {
+      clearPeek();
+      const token = peekToken, stage = $('fileDlgStage'), name = p.split('/').pop();
+      const url = (kind, extra) => `/api/dropbox/${kind}?` + new URLSearchParams({ id, path: p, look: '1', ...extra });
+      const fail = (text) => { if (token === peekToken) stage.innerHTML = `<p class="file-dlg-msg">${esc(text)}</p>`; };
+      $('fileDlgName').textContent = name; $('fileDlgName').title = p;
+      $('fileDlgOpen').href = href;
+      if (!fileDlg.open) fileDlg.showModal();
+      if (/\.avi$/i.test(p) && window.AviPlayer) return stage.append(window.AviPlayer.create(url('file')));
+      if (PEEK_VIDEO.test(p)) {
+        const v = document.createElement('video');
+        v.controls = true; v.autoplay = true; v.playsInline = true;
+        v.addEventListener('error', () => fail("This video can't be played here. It may have been moved, or the browser can't play its format."));
+        v.src = url('file');
+        return stage.append(v);
+      }
+      if (/\.pdf$/i.test(p)) {
+        const f = document.createElement('iframe');
+        f.title = name; f.src = url('file');
+        return stage.append(f);
+      }
+      stage.innerHTML = '<div class="spinner"></div>';
+      try {
+        const res = await fetch(url('thumb', { size: 'w2048h1536' }));
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'This file could not be loaded.');
+        const blob = await res.blob();
+        if (token !== peekToken) return; // closed, or another file opened meanwhile
+        peekUrl = URL.createObjectURL(blob);
+        const img = new Image();
+        img.alt = name; img.src = peekUrl;
+        stage.replaceChildren(img);
+      } catch (err) { fail(err.message); }
+    }
+    $('activityRows').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-peek]');
+      if (b) openPeek(b.dataset.link, b.dataset.peek, b.parentElement.querySelector('a').getAttribute('href'));
+    });
+    $('fileDlgClose').addEventListener('click', () => fileDlg.close());
+    fileDlg.addEventListener('click', (e) => { if (e.target === fileDlg) fileDlg.close(); }); // a click outside the popup
+    fileDlg.addEventListener('close', () => { if (!fileDlg.open) clearPeek(); }); // (it fires late: another file may be open already)
+
+    // ---- paging, done by the server so a visitor's whole history can be browsed (page size remembered per browser)
+    const ACTIVITY_SIZES = [10, 25, 50, 100];
+    let activityPage = 0, activityPageSize = 25, activityToken = 0;
+    try { const n = Number(localStorage.getItem('ptp_activity_page_size')); if (ACTIVITY_SIZES.includes(n)) activityPageSize = n; } catch {}
+    const showActivity = () => loadActivity().catch((err) => alert(err.message));
+    $('activityPageSize').addEventListener('change', (e) => {
+      const first = activityPage * activityPageSize; // keep the top row on screen
+      activityPageSize = Number(e.target.value);
+      try { localStorage.setItem('ptp_activity_page_size', String(activityPageSize)); } catch {}
+      activityPage = Math.floor(first / activityPageSize);
+      showActivity();
+    });
+    $('activityPrev').addEventListener('click', () => { activityPage = Math.max(0, activityPage - 1); showActivity(); });
+    $('activityNext').addEventListener('click', () => { activityPage++; showActivity(); });
+
     async function loadActivity() {
-      const q = new URLSearchParams({ limit: '100' });
+      const token = ++activityToken;
+      const start = activityPage * activityPageSize;
+      const q = new URLSearchParams({ limit: String(activityPageSize), offset: String(start) });
       if (activityEmail) q.set('email', activityEmail);
       const res = await fetch('/api/admin/activity?' + q);
       if (res.status === 401) return showLogin();
       const events = await res.json();
+      if (!res.ok) throw new Error(events.error || 'Could not load the activity.');
+      if (token !== activityToken) return; // a newer page or visitor was asked for meanwhile
       const total = Number(res.headers.get('X-Total-Count')) || events.length;
-      $('activityShown').textContent = total > events.length ? `Latest ${events.length} of ${total.toLocaleString()}` : '';
+      const pages = Math.max(1, Math.ceil(total / activityPageSize));
+      if (activityPage >= pages) { activityPage = pages - 1; return loadActivity(); }
+      $('activityPageSize').value = String(activityPageSize);
+      $('activityPageInfo').textContent = total ? `${(start + 1).toLocaleString()}–${(start + events.length).toLocaleString()} of ${total.toLocaleString()} · page ${activityPage + 1} of ${pages.toLocaleString()}` : '';
+      $('activityPrev').disabled = activityPage === 0;
+      $('activityNext').disabled = activityPage >= pages - 1;
       // The download follows the selection: one visitor's full history, or everyone's.
       $('activityDownload').href = '/api/admin/activity.csv' + (activityEmail ? '?email=' + encodeURIComponent(activityEmail) : '');
       $('activityDownload').textContent = activityEmail ? `Download all for ${activityEmail} (CSV)` : 'Download all activity (CSV)';
@@ -1668,7 +1820,7 @@
       $('activityRows').innerHTML = events.length ? events.map((e) => `
         <tr><td style="white-space:nowrap">${esc(when(e.t))}</td><td>${esc(e.email)}</td><td>${esc(ACTIONS[e.type] || e.type)}${e.detail ? `: <b>${esc(e.detail)}</b>` : ''}</td>
           <td>${e.linkId ? `<a href="/#a=${encodeURIComponent(e.linkId)}" target="_blank">${esc(e.album)}</a>` : ''}</td>
-          <td class="url">${fileCell(e)}</td></tr>`).join('')
+          <td class="url">${fileCell(e)}${peekButton(e)}</td></tr>`).join('')
         : '<tr><td colspan="5" class="empty">No activity yet.</td></tr>';
     }
 
@@ -1796,7 +1948,7 @@
       const b = e.target.closest('[data-activity]');
       if (!b) return;
       if (!can('activity')) return;
-      activityEmail = b.dataset.activity;
+      activityEmail = b.dataset.activity; activityPage = 0;
       setActivityOpen(true);
       loadActivity().then(() => $('activityCard').scrollIntoView({ behavior: 'smooth' }));
     });
@@ -1820,7 +1972,7 @@
 
     $('activityTitle').addEventListener('click', (e) => {
       if (e.target.id !== 'allActivity') return setActivityOpen($('activityCard').classList.contains('collapsed'));
-      if (e.target.id === 'allActivity') { activityEmail = ''; loadActivity(); }
+      if (e.target.id === 'allActivity') { activityEmail = ''; activityPage = 0; showActivity(); }
     });
     $('backupSend').addEventListener('click', async () => {
       $('backupSend').disabled = true;

@@ -132,8 +132,9 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
     // A signed-in power user or listed admin counts as that verified visitor.
     let visitor = c.get('userEmail') || tokens.read(readCookie(c, VISITOR_COOKIE));
     if (visitor && !c.get('isAdmin')) {
-      const row = await c.env.DB.prepare('SELECT blocked FROM visitors WHERE email = ?1').bind(visitor).first();
+      const row = await c.env.DB.prepare('SELECT blocked, organizations FROM visitors WHERE email = ?1').bind(visitor).first();
       if (row?.blocked) { c.set('blockedEmail', visitor); visitor = ''; }
+      else c.set('visitorOrgs', parseOrgs(row?.organizations)); // for albums whose password permitted organizations skip
     }
     c.set('visitor', visitor);
     await next();
@@ -368,14 +369,15 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
   app.get('/api/admin/activity', requireSection('activity'), async (c) => {
     const db = c.env.DB;
     const email = normEmail(c.req.query('email'));
-    const limit = Math.min(Number(c.req.query('limit')) || 500, 5000);
+    const limit = Math.min(Math.max(Math.floor(Number(c.req.query('limit'))) || 500, 1), 5000);
+    const offset = Math.min(Math.max(Math.floor(Number(c.req.query('offset'))) || 0, 0), 1e9);
     const where = email ? 'WHERE email = ?1' : '';
     const bind = (s) => (email ? s.bind(email) : s);
     const [total, rows] = await db.batch([
       bind(db.prepare(`SELECT COUNT(*) AS n FROM activity ${where}`)),
-      bind(db.prepare(`SELECT * FROM activity ${where} ORDER BY id DESC LIMIT ${limit}`)),
+      bind(db.prepare(`SELECT * FROM activity ${where} ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`)),
     ]);
-    c.header('X-Total-Count', String(total.results[0]?.n || 0)); // so the page can say "latest 100 of N"
+    c.header('X-Total-Count', String(total.results[0]?.n || 0)); // for the pager: "26–50 of N"
     return c.json(rows.results.map(eventRow));
   });
 

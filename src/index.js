@@ -358,7 +358,13 @@ function readUnlocked(c) {
   if (x.length !== y.length || !crypto.timingSafeEqual(x, y)) return [];
   return b.split(',').filter(Boolean);
 }
-const isUnlocked = (c, link) => !link.passwordEnc || c.get('isAdmin') || readUnlocked(c).includes(unlockToken(c, link));
+// Visitors in one of the album's permitted organizations (set on the visitor in the admin's Visitors table) skip the password.
+const orgPass = (c, link) => {
+  if (!link.orgs?.length) return false;
+  const mine = new Set((c.get('visitorOrgs') || []).map((o) => o.toLowerCase()));
+  return link.orgs.some((o) => mine.has(o.toLowerCase()));
+};
+const isUnlocked = (c, link) => !link.passwordEnc || c.get('isAdmin') || orgPass(c, link) || readUnlocked(c).includes(unlockToken(c, link));
 
 async function requireUnlocked(c, next) {
   const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
@@ -385,8 +391,8 @@ async function requireShown(c, next) {
 }
 
 // Visitors never receive the Dropbox folder (they browse through /api/dropbox/*); only the admin does.
-const publicLink = (c) => ({ id, alias, date, location, city, eventType, eventSubType, league, teams, passwordEnc }) =>
-  ({ id, alias, date, location, city, eventType, eventSubType, league, teams: teams || [], ...(passwordEnc ? { locked: true, unlocked: isUnlocked(c, { id, passwordEnc }) } : {}) });
+const publicLink = (c) => ({ id, alias, date, location, city, eventType, eventSubType, league, teams, passwordEnc, orgs }) =>
+  ({ id, alias, date, location, city, eventType, eventSubType, league, teams: teams || [], ...(passwordEnc ? { locked: true, unlocked: isUnlocked(c, { id, passwordEnc, orgs }) } : {}) });
 const adminLink = (c) => ({ passwordEnc, ...l }) => ({
   ...l,
   password: passwordEnc ? c.get('settings').decrypt(passwordEnc) : '',
@@ -775,6 +781,25 @@ function setLinkPassword(c, record, pw) {
   if (value) record.passwordEnc = c.get('settings').encrypt(value);
   else delete record.passwordEnc;
 }
+// Organizations whose visitors don't need the album's password (compared without regard to case).
+function setLinkOrgs(record, list) {
+  const seen = new Set(), out = [];
+  for (const o of Array.isArray(list) ? list : []) {
+    const v = typeof o === 'string' ? o.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); }
+  }
+  if (out.length > 30) throw new Error('At most 30 organizations per album.');
+  if (out.length) record.orgs = out; else delete record.orgs;
+}
+// Every organization in use (on visitors and albums), for the album form's suggestions.
+app.get('/api/admin/organizations', requireSection('links'), async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT organizations FROM visitors WHERE organizations IS NOT NULL').all();
+  const seen = new Map();
+  const add = (o) => { if (typeof o === 'string' && o && !seen.has(o.toLowerCase())) seen.set(o.toLowerCase(), o); };
+  for (const r of results) { try { (JSON.parse(r.organizations) || []).forEach(add); } catch { /* skip */ } }
+  for (const l of await getLinks(c)) (l.orgs || []).forEach(add);
+  return c.json([...seen.values()].sort((a, b) => a.localeCompare(b)));
+});
 
 /** Another album already using this Dropbox folder (paths ignore case), or undefined. */
 const folderTakenBy = (links, folder, selfId) =>
@@ -788,6 +813,7 @@ app.post('/api/admin/links', requireSection('links'), async (c) => {
   if (taken) return c.json({ error: `That Dropbox folder is already used by “${taken.alias}”.` }, 400);
   const record = { id: crypto.randomUUID(), ...link, createdAt: new Date().toISOString() };
   setLinkPassword(c, record, b.password);
+  try { setLinkOrgs(record, b.organizations); } catch (e) { return c.json({ error: e.message }, 400); }
   await saveLink(c, record);
   return c.json(adminLink(c)(record), 201);
 });
@@ -803,6 +829,7 @@ app.put('/api/admin/links/:id', requireSection('links'), async (c) => {
   Object.assign(existing, link, { updatedAt: new Date().toISOString() });
   delete existing.url; delete existing.linkPasswordEnc; // left over from shared-link albums
   setLinkPassword(c, existing, b.password);
+  try { setLinkOrgs(existing, b.organizations); } catch (e) { return c.json({ error: e.message }, 400); }
   await saveLink(c, existing);
   return c.json(adminLink(c)(existing));
 });
@@ -1144,20 +1171,25 @@ const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768'
 // every bigger size has it burned in, whatever the page or a hand-edited address asks for.
 const PLAIN_SIZE = 'w256h256';
 
+// A file opened in the admin page's Activity popup (look=1): not recorded as a view, or the log would fill with its own readers.
+const isAdminLook = (c) => c.req.query('look') === '1' && canSection(c, 'activity');
+
 app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
   const link = await linkById(c, c.req.query('id'));
   const q = c.req.query();
   const size = THUMB_SIZES.includes(q.size) ? q.size : PLAIN_SIZE;
   const p = normPath(q.path);
   // The large size is what the full-screen viewer shows, so each one counts as a photo view.
-  const isView = size === 'w2048h1536' && !q.pre;
+  const look = isAdminLook(c);
+  const isView = size === 'w2048h1536' && !q.pre && !look;
   if (isView) track(c, 'view_photo', link, p);
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };
 
   // Where a preview comes from, fastest first: this data centre's edge cache, then R2 (kept for good, up to the cap),
   // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
-  const rev = typeof q.v === 'string' ? q.v.slice(0, 64) : '';
+  // The admin popup doesn't know the rev, so it is looked up: that finds the preview the gallery already made.
+  const rev = look ? String((await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, p) })).rev || '') : typeof q.v === 'string' ? q.v.slice(0, 64) : '';
   const large = size !== PLAIN_SIZE; // burned-in tiled watermark
   const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${large ? WM_TILED_VERSION : PLAIN_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
@@ -1217,7 +1249,7 @@ app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requ
     if (!check.allowed) return c.json({ error: 'You have no downloads left. Buy more to download this file.', needCredits: true }, 402);
   }
   // (A download is logged further down, only once Dropbox is actually sending the file.)
-  if (download) { /* logged below */ } else if (VIDEO_EXT.test(p)) { if (!range || /^bytes=0-/.test(range)) track(c, 'play_video', link, p); } // videos fetch in many ranged parts
+  if (download) { /* logged below */ } else if (VIDEO_EXT.test(p)) { if (isAdminLook(c)) { /* not a view */ } else if (!range || /^bytes=0-/.test(range)) track(c, 'play_video', link, p); } // videos fetch in many ranged parts
   else track(c, 'open_file', link, p);
   const upstream = await dbxContent(c.env, 'files/download', { path: inFolder(link, p) }, range ? { Range: range } : {});
   if (isOriginal && upstream.ok) { // only once Dropbox is actually sending it

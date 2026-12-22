@@ -841,3 +841,20 @@ body.admin-page .site-header nav > #whoAmI { flex: 0 1 auto; min-width: 0; overf
   body.admin-page .site-header nav > #whoAmI { flex: 1 1 100%; text-align: right; font-size: 11.5px; }
   body.admin-page .site-header nav > #whoAmI:empty { display: none; }
 }
+
+/* ---- admin: the eye beside a file in the Activity table, and the popup it opens */
+.peek { display: inline-grid; place-items: center; width: 28px; height: 24px; margin-left: 4px; padding: 0; vertical-align: middle;
+  background: none; border: 0; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.peek:hover { color: var(--accent); background: rgba(255,255,255,.06); }
+.file-dlg { width: fit-content; min-width: min(420px, 94vw); max-width: 94vw; max-height: 94vh; padding: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
+.file-dlg::backdrop { background: rgba(0,0,0,.75); }
+.file-dlg-bar { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 16px; font-size: 13px; }
+.file-dlg-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-dlg-bar a { color: var(--accent); flex: none; }
+.file-dlg-bar .row-icon { flex: none; font-size: 18px; line-height: 1; }
+.file-dlg-stage { display: grid; place-items: center; min-height: 200px; background: #0b0b0c; }
+.file-dlg-stage img, .file-dlg-stage video { display: block; max-width: 94vw; max-height: calc(94vh - 56px); }
+.file-dlg-stage iframe { width: 90vw; height: calc(94vh - 56px); border: 0; background: #fff; }
+.file-dlg-stage .avi-player { position: relative; overflow: hidden; background: #000; aspect-ratio: var(--ar, 4 / 3); width: min(94vw, calc((94vh - 56px) * var(--ar-n, 1.3333))); }
+.file-dlg-msg { padding: 30px 24px; margin: 0; color: var(--muted); text-align: center; max-width: 420px; }
