@@ -379,6 +379,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
     const add = (sql, v) => { args.push(v); where.push(sql.replace('?', `?${args.length}`)); };
     const iso = (v) => { const t = Date.parse(v || ''); return Number.isNaN(t) ? '' : new Date(t).toISOString(); };
     if (normEmail(q.email)) add('email = ?', normEmail(q.email));
+    if (normEmail(q.emailHas)) add('instr(email, ?) > 0', normEmail(q.emailHas).slice(0, 254)); // any part of the address
     if (iso(q.from)) add('t >= ?', iso(q.from));
     if (iso(q.to)) add('t < ?', iso(q.to));
     if (q.action) add('type = ?', q.action);

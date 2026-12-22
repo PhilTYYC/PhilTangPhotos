@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=f6c8d6ed1f" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=ec850e619b" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -191,7 +191,7 @@
         <thead><tr><th>When</th><th>Email</th><th>Action</th><th>Album</th><th>File / folder</th></tr>
           <tr class="col-filters" id="activityFilters">
             <th><input type="text" id="afDates" placeholder="Any date" aria-label="Filter by date range" title="Pick the first and last day (click one day twice for just that day)" autocomplete="off"></th>
-            <th></th>
+            <th><input type="text" id="afEmail" placeholder="Search email" aria-label="Search by email" autocomplete="off" spellcheck="false" autocapitalize="none"></th>
             <th><select id="afAction" aria-label="Filter by action"><option value="">All actions</option></select></th>
             <th><select id="afAlbum" aria-label="Filter by album"><option value="">All albums</option></select></th>
             <th><div class="af-last"><select id="afFileType" aria-label="Filter by file type"><option value="">All file types</option></select>
@@ -1861,6 +1861,7 @@
     function activityQuery() {
       const q = new URLSearchParams();
       if (activityEmail) q.set('email', activityEmail);
+      else if ($('afEmail').value.trim()) q.set('emailHas', $('afEmail').value.trim());
       if (activityDays.length) {
         const [a, b] = activityDays;
         q.set('from', new Date(a.getFullYear(), a.getMonth(), a.getDate()).toISOString());
@@ -1869,9 +1870,12 @@
       for (const [k, id] of [['action', 'afAction'], ['album', 'afAlbum'], ['fileType', 'afFileType']]) if ($(id).value) q.set(k, $(id).value);
       return q;
     }
+    let emailTimer; // search once the typing pauses
+    $('afEmail').addEventListener('input', () => { clearTimeout(emailTimer); emailTimer = setTimeout(() => { activityPage = 0; showActivity(); }, 400); });
     function resetActivityFilters() {
       activityPage = 0; activityDays = []; dayPicker?.clear(false);
-      for (const id of ['afAction', 'afAlbum', 'afFileType']) $(id).value = '';
+      clearTimeout(emailTimer);
+      for (const id of ['afEmail', 'afAction', 'afAlbum', 'afFileType']) $(id).value = '';
     }
     async function loadActivityValues() {
       const email = activityEmail;
@@ -1923,6 +1927,7 @@
       $('activityNext').disabled = activityPage >= pages - 1;
       // The download follows the selection: one visitor's history or everyone's, and the filters.
       $('clearActivityFilters').hidden = !filtering;
+      $('afEmail').hidden = Boolean(activityEmail); // one visitor's history: nothing to search
       $('activityDownload').href = '/api/admin/activity.csv' + (filters ? '?' + filters : '');
       $('activityDownload').textContent = filtering ? `Download these ${total.toLocaleString()} (CSV)` : activityEmail ? `Download all for ${activityEmail} (CSV)` : 'Download all activity (CSV)';
       $('activityTitle').innerHTML = activityEmail

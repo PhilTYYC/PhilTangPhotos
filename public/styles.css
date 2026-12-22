@@ -873,3 +873,4 @@ span.power-box { cursor: default; }
   .visitor-head-bar .col-menu { position: static; }
   .visitor-head-bar .col-menu-list { left: 0; right: auto; top: 92px; }
 }
+#activityFilters #afEmail { min-width: 150px; }
