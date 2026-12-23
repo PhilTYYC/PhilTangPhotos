@@ -45,7 +45,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=d2c170bff5" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=edc5c76f0a" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -130,8 +130,10 @@
         <h2 id="viewerTitle"></h2>
         <div class="spacer"></div>
         <label class="hide-tagged-opt" id="hideTaggedWrap" title="Hide photos that already have team tags, to see what's left to tag" hidden><input type="checkbox" id="hideTagged"> Hide tagged <span class="hide-tagged-n" id="hideTaggedN"></span></label>
+        <button type="button" class="btn" id="listRename" hidden>Rename</button>
+        <button type="button" class="btn danger" id="listDelete" hidden>Delete</button>
         <button type="button" class="btn slide-btn" id="slideBtn" title="Play these photos and videos as a slide show"><span aria-hidden="true">▶</span> Slide show</button>
-        <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select files to tag several at once" hidden>Select</button>
+        <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select several files at once" hidden>Select</button>
         <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
       </div>
       <nav class="crumbs" id="crumbs" hidden></nav>
@@ -156,6 +158,10 @@
     <button type="button" class="link-btn" id="bulkAll">Select all</button>
     <button type="button" class="link-btn" id="bulkNone">Clear</button>
     <span class="spacer"></span>
+    <button type="button" class="btn" id="bulkColl" aria-haspopup="dialog" hidden>Collection…</button>
+    <button type="button" class="btn" id="bulkRemove" hidden>Remove from collection</button>
+    <button type="button" class="btn" id="bulkLook" title="Use one look on every selected photo" hidden>Apply look…</button>
+    <button type="button" class="btn" id="bulkCal" title="Make a printable calendar from the selected photos" hidden>Calendar…</button>
     <button type="button" class="btn primary" id="bulkTeams" aria-haspopup="dialog" disabled>Teams…</button>
     <button type="button" class="btn" id="bulkDone">Done</button>
     <div class="tag-picker bulk-picker" id="bulkPicker" role="dialog" aria-label="Teams for the selected files" hidden>
@@ -171,7 +177,10 @@
       <span class="lb-name" id="lbName"></span>
       <span class="lb-meta"><span id="lbPos"></span><span class="lb-size" id="lbSize"></span></span>
       <button class="btn icon-btn lb-fav" id="lbFav" type="button" aria-pressed="false" aria-label="Add to favorites" title="Add to favorites"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg></button>
+      <button class="btn icon-btn" id="lbList" type="button" aria-label="Add to a collection" title="Add to a collection" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h7M4 18h7M17 12v8M13 16h8"/></svg></button>
       <button class="btn icon-btn" id="lbShare" type="button" aria-label="Share link" title="Share link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg></button>
+      <button class="btn icon-btn" id="lbFace" type="button" aria-label="Find this person" title="Find this person in other photos" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 17a4.5 4.5 0 0 1 9 0"/></svg></button>
+      <button class="btn icon-btn" id="lbMake" type="button" aria-label="Make a phone wallpaper" title="Make a phone wallpaper" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></button>
       <button class="btn icon-btn" id="lbEdit" type="button" aria-label="Edit and download" title="Edit and download" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
       <a class="btn icon-btn" id="lbDownload" aria-label="Download" title="Download"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></a>
       <button class="btn icon-btn" id="lbClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
@@ -277,8 +286,10 @@
   </div>
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
-  <script src="/avi.js?v=f54b870fbb" onerror="ptpRetry(this)"></script>
-  <script src="/premium.js?v=d79efd5885" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=015fc946d7" onerror="ptpRetry(this)"></script>
+  <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
+  <script src="/studio.js?v=ef887911ba" onerror="ptpRetry(this)"></script>
+  <script src="/faces.js?v=841757148b" onerror="ptpRetry(this)"></script>
+  <script src="/premium.js?v=b24dbf9636" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=fb1208d63a" onerror="ptpRetry(this)"></script>
 </body>
 </html>

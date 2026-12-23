@@ -122,7 +122,7 @@ const requireSection = (key) => async (c, next) => {
   if (canSection(c, key)) return next();
   return c.get('isPower') ? c.json({ error: 'This part of the admin page is not open to power users.' }, 403) : c.json({ error: 'Not signed in.' }, 401);
 };
-// The Visitors table's columns this person may see (and, for Block, Organizations, Downloads left and Unlimited, change).
+// The Visitors table's columns this person may see (and, for Block, Organizations, Downloads left, Unlimited and Premium, change).
 const visitorColumns = (c) => (c.get('isAdmin') ? VISITOR_COLUMNS : c.get('isPower') ? c.get('settings').getPowerVisitorColumns() : []);
 const requireVisitorColumn = (key) => async (c, next) => (visitorColumns(c).includes(key) ? next()
   : c.get('isPower') ? c.json({ error: 'This part of the Visitors table is not open to power users.' }, 403) : c.json({ error: 'Not signed in.' }, 401));
@@ -405,9 +405,11 @@ async function requireUnlocked(c, next) {
   return c.json({ error: 'This album needs a password.', locked: true }, 403);
 }
 
+// Staff (admins and power users) may list an album's files and get plain copies for the face search, premium or not.
+async function requirePremiumOrStaff(c, next) { return canTag(c) ? next() : requirePremium(c, next); }
 async function requirePremium(c, next) {
   if (await credits.isPremium(c)) return next();
-  return c.json({ error: 'This is for visitors with unlimited downloads.' }, 403);
+  return c.json({ error: 'This is a premium feature.' }, 403);
 }
 
 // ---------------------------------------------------------------- hidden folders and files
@@ -912,15 +914,15 @@ app.get('/api/dropbox/list', requireVisitor, requireUnlocked, requireShown, requ
   return c.json({ ...result, entries, admin: true, insideHidden: isHidden(link, p) });
 }));
 
-// ---------------------------------------------------------------- unlimited visitors: slide shows and edited downloads
-app.get('/api/premium/media', requireVisitor, requirePremium, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
+// ---------------------------------------------------------------- premium visitors: slide shows and edited downloads
+app.get('/api/premium/media', requireVisitor, requirePremiumOrStaff, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
   const link = await linkById(c, c.req.query('id'));
   const files = await listMedia(c, link, normPath(c.req.query('path')));
   return c.json(files.filter((f) => !isHidden(link, f.path))); // hidden files stay out of slide shows, the admin's too
 }));
 
 // Activity: a slide show is one entry (not one per photo), as is an edited photo saved from its preview.
-app.post('/api/premium/log', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/premium/log', requireVisitor, requirePremiumOrStaff, wrap(async (c) => {
   const b = await body(c);
   const link = (await getLinks(c)).find((l) => l.id === b.id);
   let p = '';
@@ -931,6 +933,10 @@ app.post('/api/premium/log', requireVisitor, requirePremium, wrap(async (c) => {
     const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
     track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
   } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
+  else if (b.kind === 'faces' && link && p && canTag(c)) { // who was looked for (the photo), and how widely
+    const n = Math.max(1, Math.min(10000, Math.floor(Number(b.count)) || 1));
+    track(c, 'face_search', link, p, '', `${n} album${n === 1 ? '' : 's'}`);
+  }
   else return c.json({ error: 'Bad request.' }, 400);
   return c.json({ ok: true });
 }));
@@ -974,6 +980,102 @@ app.get('/api/favorites', requireVisitor, async (c) => {
   }
   return c.json(out);
 });
+
+// ---------------------------------------------------------------- premium: collections (named lists, like Favorites) and saved looks
+const LIST_MAX = 100, LIST_FILES_MAX = 2000, LOOKS_MAX = 60;
+const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 60) : '');
+const myList = (c) => c.env.DB.prepare('SELECT id, name FROM collections WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).first();
+const nameTaken = (e) => /UNIQUE/i.test(String(e?.message || e));
+
+// Every list with its number of files; with ?id&path, `has` says which ones hold that file.
+app.get('/api/collections', requireVisitor, requirePremium, wrap(async (c) => {
+  const id = c.req.query('id') || '', p = id ? normPath(c.req.query('path')) : '';
+  const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
+      FROM collections l LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1 GROUP BY l.id ORDER BY l.name`).bind(favOwner(c), id, p).all();
+  return c.json(results.map((r) => ({ id: r.id, name: r.name, n: r.n, has: Boolean(r.has) })));
+}));
+app.post('/api/collections', requireVisitor, requirePremium, wrap(async (c) => {
+  const name = cleanName((await body(c)).name), email = favOwner(c), db = c.env.DB;
+  if (!name) return c.json({ error: 'Type a name.' }, 400);
+  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collections WHERE email = ?1').bind(email).first();
+  if (n >= LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections.` }, 400);
+  const id = crypto.randomUUID();
+  try { await db.prepare('INSERT INTO collections (id, email, name, created) VALUES (?1, ?2, ?3, ?4)').bind(id, email, name, new Date().toISOString()).run(); }
+  catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
+  return c.json({ id, name, n: 0, has: false });
+}));
+app.put('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+  const name = cleanName((await body(c)).name);
+  if (!name) return c.json({ error: 'Type a name.' }, 400);
+  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  try { await c.env.DB.prepare('UPDATE collections SET name = ?2 WHERE id = ?1').bind(c.req.param('id'), name).run(); }
+  catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
+  return c.json({ ok: true, name });
+}));
+app.delete('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  const db = c.env.DB, id = c.req.param('id');
+  await db.batch([db.prepare('DELETE FROM collection_items WHERE collection_id = ?1').bind(id), db.prepare('DELETE FROM collections WHERE id = ?1').bind(id)]);
+  return c.json({ ok: true });
+}));
+app.get('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  const { results } = await c.env.DB.prepare('SELECT * FROM collection_items WHERE collection_id = ?1 ORDER BY created DESC').bind(c.req.param('id')).all();
+  const byId = new Map((await getLinks(c)).map((l) => [l.id, l])), out = [];
+  for (const r of results) {
+    const link = byId.get(r.link_id);
+    if (!link || (!c.get('isAdmin') && isHidden(link, r.path))) continue;
+    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created, ...(isUnlocked(c, link) ? {} : { locked: true }) });
+  }
+  return c.json(out);
+}));
+// Put files in a list or take them out: { on, files: [{ id, path, name?, size?, rev? }] }.
+app.post('/api/collections/:id/files', requireVisitor, requirePremium, wrap(async (c) => {
+  const b = await body(c), db = c.env.DB, id = c.req.param('id');
+  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  if (!Array.isArray(b.files) || !b.files.length || b.files.length > 1000) return c.json({ error: 'Pick 1 to 1,000 files.' }, 400);
+  const byId = new Map((await getLinks(c)).map((l) => [l.id, l])), ops = [], now = new Date().toISOString();
+  for (const f of b.files) {
+    const link = byId.get(f?.id);
+    let p = '';
+    try { p = normPath(f?.path); } catch { /* skipped below */ }
+    if (!link || !p) continue;
+    if (!b.on) { ops.push(db.prepare('DELETE FROM collection_items WHERE collection_id = ?1 AND link_id = ?2 AND path = ?3').bind(id, link.id, p)); continue; }
+    if (!favVisible(c, link, p)) continue;
+    const name = p.split('/').pop();
+    ops.push(db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT DO NOTHING`)
+      .bind(id, link.id, p, name, kindOf(name), Number.isFinite(f.size) ? f.size : null, typeof f.rev === 'string' ? f.rev.slice(0, 100) : '', now));
+  }
+  if (b.on) {
+    const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collection_items WHERE collection_id = ?1').bind(id).first();
+    if (n + ops.length > LIST_FILES_MAX) return c.json({ error: `A collection can hold up to ${LIST_FILES_MAX.toLocaleString('en-CA')} files.` }, 400);
+  }
+  let changed = 0;
+  for (let i = 0; i < ops.length; i += 50) changed += (await db.batch(ops.slice(i, i + 50))).reduce((s, r) => s + (r.meta.changes || 0), 0);
+  return c.json({ ok: true, changed });
+}));
+
+// Saved looks: a filter, its strength and the light and colour settings.
+const LOOK_KEYS = ['bright', 'contrast', 'highlights', 'shadows', 'sat', 'warm', 'tint'];
+app.get('/api/looks', requireVisitor, requirePremium, wrap(async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT id, name, data FROM looks WHERE email = ?1 ORDER BY name').bind(favOwner(c)).all();
+  return c.json(results.map((r) => ({ id: r.id, name: r.name, ...JSON.parse(r.data) })));
+}));
+app.post('/api/looks', requireVisitor, requirePremium, wrap(async (c) => {
+  const b = await body(c), name = cleanName(b.name), email = favOwner(c), db = c.env.DB;
+  if (!name) return c.json({ error: 'Type a name.' }, 400);
+  const num = (v, lo) => Math.max(lo, Math.min(100, Math.round(Number(v)) || 0));
+  const look = { filter: /^[a-z0-9]{1,20}$/.test(b.filter || '') ? b.filter : 'none', strength: num(b.strength ?? 100, 0), adj: Object.fromEntries(LOOK_KEYS.map((k) => [k, num(b.adj?.[k], -100)]).filter(([, v]) => v)) };
+  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM looks WHERE email = ?1 AND name != ?2').bind(email, name).first();
+  if (n >= LOOKS_MAX) return c.json({ error: `You can save up to ${LOOKS_MAX} looks.` }, 400);
+  const row = await db.prepare(`INSERT INTO looks (id, email, name, data, created) VALUES (?1, ?2, ?3, ?4, ?5)
+      ON CONFLICT(email, name) DO UPDATE SET data = excluded.data, name = excluded.name RETURNING id`).bind(crypto.randomUUID(), email, name, JSON.stringify(look), new Date().toISOString()).first();
+  return c.json({ id: row.id, name, ...look });
+}));
+app.delete('/api/looks/:id', requireVisitor, requirePremium, wrap(async (c) => {
+  await c.env.DB.prepare('DELETE FROM looks WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).run();
+  return c.json({ ok: true });
+}));
 
 // Star or unstar one file: { id, path, on, name?, size?, rev? }.
 app.put('/api/favorites', requireVisitor, async (c) => {
@@ -1248,7 +1350,10 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const p = normPath(q.path);
   // The large size is what the full-screen viewer shows, so each one counts as a photo view.
   const look = isAdminLook(c);
-  const isView = size === 'w2048h1536' && !q.pre && !look;
+  // Staff's face search (faces.js) compares every photo of an album: plain copies straight from Dropbox, never shown, so
+  // they use no image transformations and no preview storage. Staff who see watermarks get a smaller copy.
+  const scan = q.scan === '1' && canTag(c);
+  const isView = size === 'w2048h1536' && !q.pre && !look && !scan;
   if (isView) track(c, 'view_photo', link, p);
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };
 
@@ -1256,10 +1361,14 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
   // The admin popup doesn't know the rev, so it is looked up: that finds the preview the gallery already made.
+  if (scan) {
+    const r = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path: inFolder(link, p) }, format: 'jpeg', size: (await credits.isUnmarked(c)) ? 'w2048h1536' : 'w1024h768', mode: 'fitone_bestfit' });
+    return r.ok ? new Response(r.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store' } }) : c.json({ error: 'This preview is not available right now.' }, r.status === 429 ? 429 : 502);
+  }
   const rev = look ? String((await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, p) })).rev || '') : typeof q.v === 'string' ? q.v.slice(0, 64) : '';
   // Unlimited visitors get every size without the watermark (kept apart from the marked ones). The admin popup shows
   // the picture other visitors get, which is usually already made.
-  const large = size !== PLAIN_SIZE && (look || !(await credits.isPremium(c))); // burned-in tiled watermark
+  const large = size !== PLAIN_SIZE && (look || !(await credits.isUnmarked(c))); // burned-in tiled watermark
   const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${large ? WM_TILED_VERSION : PLAIN_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
   const cache = caches.default;

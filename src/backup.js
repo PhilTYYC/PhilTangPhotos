@@ -20,6 +20,9 @@ const TABLES = [
   ['credits', 'downloads-ledger'],
   ['allowances', 'allowances'],
   ['favorites', 'favorites'],
+  ['collections', 'collections'],
+  ['collection_items', 'collection-files'],
+  ['looks', 'looks'],
   ['tags', 'team-tags'],
   ['teams', 'teams'],
 ];

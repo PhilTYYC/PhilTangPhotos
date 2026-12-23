@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=d2c170bff5" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=edc5c76f0a" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -156,6 +156,7 @@
           <th aria-sort="none" data-col="organizations"><button type="button" class="sort-btn" data-sort="organizations">Organizations</button></th>
           <th aria-sort="none" data-col="credits"><button type="button" class="sort-btn" data-sort="credits">Downloads left</button></th>
           <th aria-sort="none" data-col="unlimited"><button type="button" class="sort-btn" data-sort="unlimited">Unlimited</button></th>
+          <th aria-sort="none" data-col="premium" title="Slide shows and the photo editor. Watermarks stay unless Unlimited is ticked."><button type="button" class="sort-btn" data-sort="premium">Premium</button></th>
           <th aria-sort="none" data-col="firstSeen"><button type="button" class="sort-btn" data-sort="firstSeen">First seen</button></th>
           <th aria-sort="none" data-col="lastSeen"><button type="button" class="sort-btn" data-sort="lastSeen">Last seen</button></th>
           <th aria-sort="none" data-col="albums"><button type="button" class="sort-btn" data-sort="albums">Albums</button></th>
@@ -517,7 +518,7 @@
       <button class="btn" type="button" id="fdCancel">Cancel</button>
     </div>
   </dialog>
-  <script src="/avi.js?v=f54b870fbb" onerror="ptpRetry(this)"></script>
+  <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
   <script src="/vendor/flatpickr/flatpickr.min.js?v=1eeab1cb77" onerror="ptpRetry(this)"></script>
   <script>
   'use strict';
@@ -626,13 +627,13 @@
 
     // ---------------- which Visitors columns power users see (admins only). None: they don't get the table at all.
     const POWER_COLS = () => VISITOR_COLS.toSpliced(1, 0, ['email', 'Email']).concat([['activity', 'Activity button and table']]);
-    const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'activity']; // these work on one visitor, so Email comes with them
+    const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'premium', 'activity']; // these work on one visitor, so Email comes with them
     let powerColsSaving = Promise.resolve();
     function setupPowerCols() {
       if (!isAdminRole()) return;
       $('powerColList').innerHTML = '<p class="hint">Tick what power users see here. With nothing ticked, they don\'t see the Visitors table.</p>'
         + POWER_COLS().map(([k, label]) => `<label class="check"><input type="checkbox" data-powercol="${k}"> ${esc(label)}</label>`).join('')
-        + '<p class="hint">They can also change Block, Organizations, Downloads left and Unlimited if you show them. Those and Activity need Email.</p>'
+        + '<p class="hint">They can also change Block, Organizations, Downloads left, Unlimited and Premium if you show them. Those and Activity need Email.</p>'
         + '<div class="col-menu-links"><button type="button" class="link-btn" data-powercols="all">Tick all</button><button type="button" class="link-btn" data-powercols="none">Clear all</button></div>'
         + '<span class="error" id="powerColsMsg"></span>';
       showPowerCols(me.powerVisitorColumns || []);
@@ -1586,7 +1587,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.
@@ -1626,6 +1627,7 @@
       organizations: { get: (v) => (v.organizations || []).join(', '), kind: 'text' },
       credits: { get: (v) => creditsLeft(v.email), kind: 'num' },
       unlimited: { get: (v) => (creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
+      premium: { get: (v) => (v.premium || creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
       firstSeen: { get: (v) => time(v.firstSeen), kind: 'num' },
       lastSeen: { get: (v) => time(v.lastSeen), kind: 'num' },
       albums: { get: (v) => v.albums, kind: 'num' },
@@ -1636,7 +1638,7 @@
     }, () => { visitorPage = 0; renderVisitors(); }, (a, b) => collator.compare(a.email, b.email));
 
     // ---- which Visitors columns show (remembered per browser; Email and the Activity button always show)
-    const VISITOR_COLS = [['blocked', 'Block'], ['organizations', 'Organizations'], ['credits', 'Downloads left'], ['unlimited', 'Unlimited'], ['firstSeen', 'First seen'],
+    const VISITOR_COLS = [['blocked', 'Block'], ['organizations', 'Organizations'], ['credits', 'Downloads left'], ['unlimited', 'Unlimited'], ['premium', 'Premium'], ['firstSeen', 'First seen'],
       ['lastSeen', 'Last seen'], ['albums', 'Albums'], ['photos', 'Photos viewed'], ['videos', 'Videos'], ['uniqueDownloads', 'Unique downloads'], ['downloads', 'Total downloads']];
     const VISITOR_COLS_KEY = 'ptp_visitor_hidden_cols';
     let hiddenVisitorCols;
@@ -1732,7 +1734,10 @@
           <td data-col="organizations">${orgCell(v)}</td>
           <td style="white-space:nowrap" data-col="credits">${creditCell(v.email)}</td>
           <td class="block-cell" data-col="unlimited"><input type="checkbox" data-unlimited="${esc(v.email)}" ${creditInfo.unlimited.includes(v.email) ? 'checked' : ''}
-            aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay. Also listed under Download allowances."></td>
+            aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay, and see no watermarks. Also listed under Download allowances."></td>
+          <td class="block-cell" data-col="premium">${creditInfo.unlimited.includes(v.email)
+            ? `<input type="checkbox" checked disabled aria-label="Premium features for ${esc(v.email)}" title="Included with Unlimited">`
+            : `<input type="checkbox" data-premium="${esc(v.email)}" ${v.premium ? 'checked' : ''} aria-label="Premium features for ${esc(v.email)}" title="Premium features: slide shows and the photo editor. Watermarks and the download count stay unless Unlimited is ticked too.">`}</td>
           <td data-col="firstSeen">${esc(when(v.firstSeen))}</td><td data-col="lastSeen">${esc(when(v.lastSeen))}</td>
           <td data-col="albums">${v.albums}</td><td data-col="photos">${v.photos}</td><td data-col="videos">${v.videos}</td><td data-col="uniqueDownloads">${v.uniqueDownloads}</td><td data-col="downloads">${v.downloads}</td>
           <td class="actions" data-col="activity"><button class="btn" type="button" data-activity="${esc(v.email)}">Activity</button></td></tr>`).join('')
@@ -2039,6 +2044,16 @@
         else await api('DELETE', `/api/admin/allowances/${encodeURIComponent(email)}`);
       } catch (err) { box.checked = !on; alert(err.message); }
       await Promise.all([loadVisitors(), loadAllowances()]);
+    });
+    // Premium box: the premium features for this visitor.
+    $('visitorRows').addEventListener('change', async (e) => {
+      const box = e.target.closest('[data-premium]');
+      if (!box) return;
+      const email = box.dataset.premium, on = box.checked;
+      box.disabled = true;
+      try { await api('PUT', `/api/admin/visitors/${encodeURIComponent(email)}/premium`, { premium: on }); }
+      catch (err) { box.checked = !on; alert(err.message); }
+      await loadVisitors();
     });
     // Downloads-left box: save when it changes; Enter saves, Escape puts the old number back.
     $('visitorRows').addEventListener('change', async (e) => {

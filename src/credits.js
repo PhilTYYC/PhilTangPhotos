@@ -79,13 +79,17 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return rules.filter((r) => d === r.domain || d.endsWith('.' + r.domain))
       .sort((a, b) => b.domain.length - a.domain.length)[0] || null;
   }
-  /** Unlimited downloads (an allowance or a domain rule), or an admin: photos come without the watermark, and slide shows
-   *  and the photo editor are on. Doesn't depend on "Charge for downloads". */
+  /** Photos without the watermark: admins, and visitors with their own Unlimited allowance. Premium alone keeps the
+   *  watermark, and a domain rule set to Unlimited covers downloads only. */
+  const isUnmarked = async (c) => Boolean(c.get('isAdmin') || (c.get('visitor') && await isUnlimited(c.env.DB, c.get('visitor'))));
+  /** Premium features (slide shows and the photo editor): admins, visitors with Premium ticked, and visitors with their
+   *  own Unlimited allowance. Neither this nor isUnmarked depends on "Charge for downloads". */
   async function isPremium(c) {
     if (c.get('isAdmin')) return true;
     const email = c.get('visitor');
     if (!email) return false;
-    return Boolean(domainRuleFor(email, c.get('settings').getPayments().domainRules)?.unlimited) || isUnlimited(c.env.DB, email);
+    return Boolean((await c.env.DB.prepare(`SELECT EXISTS (SELECT 1 FROM visitors WHERE email = ?1 AND premium = 1)
+      OR EXISTS (SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1) AS yes`).bind(email).first())?.yes);
   }
   /** How downloads work for this request: off | admin | unlimited | domain | credits. */
   async function access(c) {
@@ -179,6 +183,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return c.json({
       ...(await access(c)),
       premium: await isPremium(c),
+      unmarked: await isUnmarked(c),
       canBuy: Boolean(p.stripeSecret),
       currency: p.currency,
       packs: p.packs.map((k) => ({ id: k.id, credits: k.credits, price: money(k.priceCents, p.currency) })),
@@ -243,7 +248,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const p = c.get('settings').getPayments();
     // Power users get only what their Visitors columns show.
     const cols = visitorColumns(c), left = cols.includes('credits');
-    if (!left && !cols.includes('unlimited')) return c.json({ accounts: {}, unlimited: [], domainRules: [], charging: p.charging });
+    if (!left && !cols.includes('unlimited') && !cols.includes('premium')) return c.json({ accounts: {}, unlimited: [], domainRules: [], charging: p.charging });
     const { results } = !left ? { results: [] } : await c.env.DB.prepare(`SELECT email,
         SUM(delta) AS balance,
         SUM(CASE WHEN kind = 'purchase' THEN delta ELSE 0 END) AS purchased,
@@ -350,5 +355,5 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return c.json({ ok: true });
   }));
 
-  return { checkDownload, chargeDownload, access, isPremium, onFirstSignIn };
+  return { checkDownload, chargeDownload, access, isPremium, isUnmarked, onFirstSignIn };
 }

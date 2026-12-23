@@ -413,7 +413,7 @@
     const wake = () => { el.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (playing) el.classList.add('idle'); }, 2500); };
     el.addEventListener('pointermove', wake); el.addEventListener('pointerdown', wake);
 
-    el.play = play; el.pause = pause;
+    el.play = play; el.pause = pause; el.seekTo = seekTo; el.picture = canvas; // for the video tools (studio.js)
     el.destroy = () => {
       dead = true; playing = false;
       ctrl.abort(); stopSound(); cancelAnimationFrame(raf); clearTimeout(idle);

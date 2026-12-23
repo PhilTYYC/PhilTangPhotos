@@ -7,8 +7,8 @@ import { Buffer } from 'node:buffer';
 
 // Admin-page sections the admin can open to power users (the Users list and site pages never are).
 // The Visitors table's columns ('activity' is the Activity button). Power users see the ones an admin ticked.
-export const VISITOR_COLUMNS = ['blocked', 'email', 'organizations', 'credits', 'unlimited', 'firstSeen', 'lastSeen', 'albums', 'photos', 'videos', 'uniqueDownloads', 'downloads', 'activity'];
-const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'activity']; // they act on, or open, one visitor
+export const VISITOR_COLUMNS = ['blocked', 'email', 'organizations', 'credits', 'unlimited', 'premium', 'firstSeen', 'lastSeen', 'albums', 'photos', 'videos', 'uniqueDownloads', 'downloads', 'activity'];
+const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'premium', 'activity']; // they act on, or open, one visitor
 export const POWER_SECTION_KEYS = ['links', 'visitors', 'summary', 'allowances', 'activity', 'email', 'tags', 'filetypes', 'social', 'photosDropbox', 'backup', 'payments'];
 // File type names until the admin edits the list.
 export const DEFAULT_FILE_TYPES = {
@@ -245,7 +245,7 @@ export function createSettings(env, data) {
   const getPowerVisitorColumns = () => {
     if (Array.isArray(data.powerVisitorColumns)) return data.powerVisitorColumns.filter((k) => VISITOR_COLUMNS.includes(k));
     const old = data.powerSections || []; // from before columns could be chosen: a checkbox for each of the two sections
-    if (old.includes('visitors')) return VISITOR_COLUMNS.filter((k) => k !== 'activity' || old.includes('activity'));
+    if (old.includes('visitors')) return VISITOR_COLUMNS.filter((k) => k !== 'premium' && (k !== 'activity' || old.includes('activity')));
     return old.includes('activity') ? ['email', 'activity'] : [];
   };
   async function setPowerVisitorColumns(keys) {

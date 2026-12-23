@@ -96,9 +96,17 @@ Sign in to `/admin` and scroll to **Settings** at the bottom.
 
 Saved settings override `.env`. To go back to the `.env` values, stop the server, delete `data/settings.json` and start it again. If you change `SESSION_SECRET`, re-enter the email password on the Settings page.
 
-## Unlimited visitors
+## Premium visitors
 
-Visitors with **Unlimited** ticked, everyone at a domain set to Unlimited, and admins get previews without the watermark, slide shows (any album, Favorites, or a custom mix) and **Edit and download** in the photo viewer. The page part is `public/premium.js`; the server decides who qualifies (`isPremium` in `src/credits.js`). Their unmarked previews are stored separately from the marked ones and don't use an image transformation.
+Visitors with **Premium** or **Unlimited** ticked in the Visitors table, and admins, get slide shows (any album, Favorites, or a custom mix) and **Edit and download** in the photo viewer. The page part is `public/premium.js`; the server decides who qualifies (`isPremium` in `src/credits.js`).
+
+Only **Unlimited** visitors and admins see previews without the watermark (`isUnmarked`); Premium alone keeps it, in slide shows and the editor too. A domain set to Unlimited covers downloads only: no premium features and no unmarked previews. Unmarked previews are stored separately from the marked ones and don't use an image transformation.
+
+`public/studio.js` adds season recaps, one look on many photos, video clips and frames, phone wallpapers and printable calendars; the editor also straightens, blurs backgrounds and keeps saved looks. Collections (named lists next to Favorites) and looks are in D1 (`collections`, `collection_items`, `looks`) and in the nightly backup. Anything saved from an original counts as a download of that file, once.
+
+## Find this person (staff)
+
+Admins and power users have a **Find this person** button on an open photo (`public/faces.js`). Faces are compared in the browser with the libraries in `public/vendor/`; no face data is sent to the server or stored. Each search is one Activity entry (the photo it started from and how many albums). The pictures it compares come straight from Dropbox without a watermark (`scan` in `/api/dropbox/thumb`): they are not shown, stored or counted as views, and staff without Unlimited get a smaller size.
 
 ## Paid downloads
 

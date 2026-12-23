@@ -300,7 +300,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
       // Every download counts in downloads; uniqueDownloads counts each file once (repeats are free).
       downloads: (n[v.email]?.download || 0) + (n[v.email]?.download_again || 0), uniqueDownloads: un[v.email] || 0,
       files: n[v.email]?.open_file || 0,
-      blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', organizations: parseOrgs(v.organizations),
+      blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', premium: Boolean(v.premium), organizations: parseOrgs(v.organizations),
     })).sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
     if (c.get('isAdmin')) return c.json(rows);
     // Power users: only the columns opened to them leave the server.
@@ -317,6 +317,16 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
       .bind(email, on ? 1 : 0, on ? new Date().toISOString() : null).run();
     if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
     return c.json({ ok: true, email, blocked: on });
+  });
+
+  // Premium features for one visitor (credits.isPremium). Takes effect the next time they load the page.
+  app.put('/api/admin/visitors/:email/premium', requireVisitorColumn('premium'), async (c) => {
+    const email = normEmail(c.req.param('email'));
+    const on = (await body(c)).premium;
+    if (typeof on !== 'boolean') return c.json({ error: 'Send premium as true or false.' }, 400);
+    const r = await c.env.DB.prepare('UPDATE visitors SET premium = ?2 WHERE email = ?1').bind(email, on ? 1 : 0).run();
+    if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
+    return c.json({ ok: true, email, premium: on });
   });
 
   // Organizations (schools, teams, clubs…): a list set by the admin, kept as JSON. An empty list clears it.

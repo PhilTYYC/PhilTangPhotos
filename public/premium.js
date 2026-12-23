@@ -1,11 +1,13 @@
-// For visitors with unlimited downloads (and admins): slide shows, custom slide shows from any albums, and the photo
-// editor behind "Edit and download". app.js creates this once it knows the visitor is unlimited; the server checks it too.
+// For premium visitors (and admins): slide shows, custom slide shows from any albums, and the photo
+// editor behind "Edit and download". app.js creates this once it knows the visitor is premium; the server checks it too.
 (() => {
   'use strict';
 
   const PREVIEW = 'w2048h1536';
   // The preview's address, as app.js builds it (so both share the browser's copy). `pre`: not counted as a photo view.
-  const previewUrl = (it) => '/api/dropbox/thumb?' + new URLSearchParams({ id: it.linkId, path: it.path, size: PREVIEW, v: it.rev || '', pre: '1', u: '1' });
+  // The server burns the watermark in unless this visitor has Unlimited; `unmarked` only gives those copies their own address.
+  let unmarked = () => ({});
+  const previewUrl = (it) => '/api/dropbox/thumb?' + new URLSearchParams({ id: it.linkId, path: it.path, size: PREVIEW, v: it.rev || '', pre: '1', ...unmarked() });
   const fileUrl = (it, extra = {}) => '/api/dropbox/file?' + new URLSearchParams({ id: it.linkId, path: it.path, ...extra });
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,17 +80,88 @@
       dst[p + 3] = src[p + 3];
     }
   }
-  // Draws a picture turned by `rot` quarter turns into a W×H space (its size after turning), moved by -x, -y.
-  function drawTurned(g, img, rot, W, H, x = 0, y = 0) {
+  // Where a picture lands when turned by `rot` quarter turns into a W×H space (its size after turning), moved by -x, -y.
+  // `tilt` (degrees) straightens it: turned around the middle and enlarged just enough to leave no empty corners.
+  function turnMatrix(rot, W, H, x = 0, y = 0, tilt = 0) {
+    const m = new DOMMatrix().translateSelf(-x, -y);
+    if (tilt) {
+      const a = Math.abs(tilt) * Math.PI / 180, grow = Math.cos(a) + Math.sin(a) * Math.max(W / H, H / W);
+      m.translateSelf(W / 2, H / 2).rotateSelf(tilt).scaleSelf(grow).translateSelf(-W / 2, -H / 2);
+    }
+    if (rot === 1) m.translateSelf(W, 0).rotateSelf(90);
+    else if (rot === 2) m.translateSelf(W, H).rotateSelf(180);
+    else if (rot === 3) m.translateSelf(0, H).rotateSelf(-90);
+    return m;
+  }
+  function drawTurned(g, img, rot, W, H, x = 0, y = 0, tilt = 0) {
     g.save();
-    g.translate(-x, -y);
-    if (rot === 1) { g.translate(W, 0); g.rotate(Math.PI / 2); }
-    else if (rot === 2) { g.translate(W, H); g.rotate(Math.PI); }
-    else if (rot === 3) { g.translate(0, H); g.rotate(-Math.PI / 2); }
+    g.setTransform(turnMatrix(rot, W, H, x, y, tilt));
     g.imageSmoothingQuality = 'high';
     if (rot % 2) g.drawImage(img, 0, 0, H, W); else g.drawImage(img, 0, 0, W, H);
     g.restore();
   }
+  const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+
+  // ================================================================ background blur
+  // `mask` is a canvas whose opacity says what stays sharp. The blurred background is made small (nothing sharp is needed
+  // in it) and without the people in it, so their colours don't glow around them.
+  function backdrop(pic, mask, amount) {
+    const pw = pic.naturalWidth || pic.width, ph = pic.naturalHeight || pic.height, k = 640 / Math.max(pw, ph), w = Math.max(2, Math.round(pw * k)), h = Math.max(2, Math.round(ph * k));
+    const c = newCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(mask, 0, 0, w, h);
+    const m = g.getImageData(0, 0, w, h).data;
+    g.clearRect(0, 0, w, h); g.drawImage(pic, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h), px = d.data, n = w * h;
+    const planes = [0, 1, 2, 3].map(() => new Float32Array(n)), tmp = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const o = 1.002 - m[i * 4 + 3] / 255; planes[3][i] = o; for (let j = 0; j < 3; j++) planes[j][i] = px[i * 4 + j] * o; }
+    const r = Math.max(1, Math.round(amount * 0.2));
+    const pass = (from, to, len, lines, step, jump) => { // a running average along each line
+      for (let l = 0; l < lines; l++) {
+        const s = l * jump; let sum = from[s] * (r + 1);
+        for (let i = 1; i <= r; i++) sum += from[s + Math.min(i, len - 1) * step];
+        for (let i = 0; i < len; i++) {
+          to[s + i * step] = sum / (2 * r + 1);
+          sum += from[s + Math.min(i + r + 1, len - 1) * step] - from[s + Math.max(i - r, 0) * step];
+        }
+      }
+    };
+    for (const p of planes) for (let t = 0; t < 3; t++) { pass(p, tmp, w, h, 1, w); pass(tmp, p, h, w, w, 1); }
+    for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) px[i * 4 + j] = planes[j][i] / planes[3][i];
+    g.putImageData(d, 0, 0);
+    return c;
+  }
+  // Draws `pic` with its background blurred, placed as drawTurned would.
+  function drawBlurred(g, pic, mask, amount, ...place) {
+    const layer = newCanvas(g.canvas.width, g.canvas.height), lg = layer.getContext('2d');
+    drawTurned(lg, pic, ...place);
+    lg.globalCompositeOperation = 'destination-in';
+    drawTurned(lg, mask, ...place);
+    drawTurned(g, backdrop(pic, mask, amount), ...place);
+    g.drawImage(layer, 0, 0);
+    layer.width = layer.height = 1;
+  }
+  // Finds the people in a picture, in the browser (public/vendor/mediapipe). Returns a mask canvas and how much of it is people.
+  let segmenter = null;
+  async function findPeople(pic) {
+    segmenter ||= (async () => {
+      const v = '/vendor/mediapipe/', { ImageSegmenter } = await import(v + 'vision_bundle.mjs');
+      return ImageSegmenter.createFromOptions({ wasmLoaderPath: v + 'vision_wasm_internal.js', wasmBinaryPath: v + 'vision_wasm_internal.wasm' },
+        { baseOptions: { modelAssetPath: v + 'selfie.tflite', delegate: 'CPU' }, runningMode: 'IMAGE', outputConfidenceMasks: true, outputCategoryMask: false });
+    })();
+    let seg;
+    try { seg = await segmenter; } catch (e) { segmenter = null; throw e; }
+    const pw = pic.naturalWidth || pic.width, ph = pic.naturalHeight || pic.height, k = Math.min(1, 1024 / Math.max(pw, ph));
+    const c = newCanvas(pw * k, ph * k), g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(pic, 0, 0, c.width, c.height);
+    const res = seg.segment(c), conf = res.confidenceMasks[0], a = conf.getAsFloat32Array(), out = g.createImageData(conf.width, conf.height);
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) { const t = clamp((a[i] - 0.3) / 0.4, 0, 1), v = t * t * (3 - 2 * t); sum += v; out.data[i * 4] = out.data[i * 4 + 1] = out.data[i * 4 + 2] = 255; out.data[i * 4 + 3] = 255 * v; }
+    c.width = conf.width; c.height = conf.height; g.putImageData(out, 0, 0);
+    res.close?.();
+    return { mask: c, share: sum / a.length };
+  }
+
   // A photo ready to draw. Previews can fail for a moment when Dropbox is busy, so it tries a few times.
   async function loadImage(url, tries = 3, alive = () => true) {
     for (let n = 0; ; n++) {
@@ -103,6 +176,7 @@
 
   function create(app) {
     const { esc, notice } = app;
+    unmarked = app.unmarked;
     const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 
     // ---------------------------------------------------------------- opening and closing
@@ -249,7 +323,7 @@
 
     function openCustom() {
       cf = app.pageFilters();
-      for (const id of [...chosen]) if (id !== 'fav' && !id.startsWith('team:') && !app.links().some((l) => l.id === id && !isLocked(l))) chosen.delete(id);
+      for (const id of [...chosen]) if (id.startsWith('list:') ? !app.lists().some((l) => `list:${l.id}` === id) : id !== 'fav' && !id.startsWith('team:') && !app.links().some((l) => l.id === id && !isLocked(l))) chosen.delete(id);
       request = { title: 'Custom slide show', log: {}, load: loadCustom, custom: true };
       openDlg('Custom slide show', 'Tick the albums to include. The filters narrow the list; albums you have ticked stay ticked.', true);
       dq('[data-pick]').innerHTML = `<details class="cs-fold"${matchMedia('(max-width: 760px)').matches ? '' : ' open'}><summary>Filters <span data-fcount></span></summary><div class="cs-filters" data-filters></div></details>
@@ -288,6 +362,7 @@
         <span class="cs-name">${name}</span><span class="cs-meta">${meta}</span>${n === '' ? '' : `<span class="node-count">${n}</span>`}</label>`;
       const favN = app.favorites().filter((f) => !f.locked).length, albums = shownAlbums();
       let html = row('fav', '★ Favorites', '', favN, !favN);
+      for (const l of app.lists()) html += row(`list:${l.id}`, `☰ ${esc(l.name)}`, '', l.n, !l.n);
       for (const t of cf.team) if (teamCount(t)) html += row(`team:${t}`, `Tagged photos · ${esc(t)}`, '', teamCount(t), false);
       html += albums.map((l) => row(l.id, app.lockIcon(l) + esc(l.alias), [l.date && app.fmtDate(l.date), l.location].filter(Boolean).map(esc).join(' · ') + (isLocked(l) ? ' (open it and enter its password first)' : ''), '', isLocked(l))).join('');
       if (!albums.length) html += '<p class="hint">No albums match these filters.</p>';
@@ -331,6 +406,7 @@
       const one = async (id) => {
         try {
           if (id === 'fav') out.push(...app.favorites().filter((f) => !f.locked));
+          else if (id.startsWith('list:')) out.push(...(await app.listFiles(id.slice(5))).filter((f) => !f.locked));
           else if (id.startsWith('team:')) out.push(...(await app.teamFiles(id.slice(5))).filter((f) => !f.locked));
           else {
             const l = app.links().find((x) => x.id === id);
@@ -365,15 +441,18 @@
     const sq = (s) => ss.querySelector(s), stage = sq('.ss-stage');
     let slides = [], at = 0, playing = false, token = 0, timer = null, misses = 0, title = '', warm = null, shownAt = -1, awake = null;
 
-    function play(name, list, log = {}) {
-      title = name; slides = arrange(list); at = 0; misses = 0; playing = true; shownAt = -1;
+    // fixed: a season recap. It keeps its own order and has title cards ({ kind: 'card', title, text }).
+    function play(name, list, log = {}, fixed = false) {
+      title = name; slides = fixed ? [...list] : arrange(list);
+      ss.classList.toggle('recap', fixed); at = 0; misses = 0; playing = true; shownAt = -1;
       stage.replaceChildren();
       sq('.ss-opts').innerHTML = optionFields();
+      if (fixed) sq('.ss-opts .so-order').remove();
       sq('.ss-title').textContent = name;
       ss.hidden = false;
       openLayer(shutShow, showKey);
       setFull(false); paintBar(); keepAwake();
-      postLog({ kind: 'slideshow', title: name, count: list.length, ...log });
+      postLog({ kind: 'slideshow', title: name, count: list.filter((s) => s.kind !== 'card').length, ...log });
       show(0);
       sq('[data-a="toggle"]').focus();
     }
@@ -423,7 +502,12 @@
         if (++misses >= Math.min(5, slides.length)) { playing = false; paintBar(); wake(); return message('The photos could not be loaded. Check your connection, then press play.'); }
         timer = setTimeout(() => advance(), 400);
       };
-      if (it.kind === 'video') {
+      box.classList.add(i % 2 ? 'odd' : 'even'); box.style.setProperty('--secs', `${prefs.secs + 1}s`);
+      if (it.kind === 'card') {
+        const card = el('<div class="ss-card"><h2></h2><p></p></div>');
+        card.querySelector('h2').textContent = it.title; card.querySelector('p').textContent = it.text || '';
+        box.append(card); misses = 0;
+      } else if (it.kind === 'video') {
         const avi = /\.avi$/i.test(it.name) && window.AviPlayer;
         video = avi ? window.AviPlayer.create(fileUrl(it), { autoplay: playing }) : document.createElement('video');
         if (!avi) { video.playsInline = true; video.preload = 'auto'; video.disablePictureInPicture = true; video.src = fileUrl(it); }
@@ -464,8 +548,8 @@
     function advance() {
       if (at + 1 < slides.length) return show(at + 1);
       if (prefs.repeat) {
-        if (prefs.order === 'random' && slides.length > 2) { const last = slides[at]; do shuffle(slides); while (slides[0] === last); }
-        if (slides.length === 1 && slides[0].kind === 'image') return schedule();
+        if (prefs.order === 'random' && slides.length > 2 && !ss.classList.contains('recap')) { const last = slides[at]; do shuffle(slides); while (slides[0] === last); }
+        if (slides.length === 1 && slides[0].kind !== 'video') return schedule();
         return show(0);
       }
       playing = false; paintBar(); wake();
@@ -549,6 +633,7 @@
 
     // ================================================================ photo editor
     // Works on the preview (quick); the full-size original is only fetched, changed and saved when Download is pressed.
+    const OWN = ['strength', 'tilt', 'blur']; // sliders kept in E itself; the rest are in E.adj
     const RATIOS = [['free', 'Free'], ['orig', 'Original shape'], ['1', 'Square'], ['1.25', '4 × 5 / 8 × 10'], ['1.4', '5 × 7'], ['1.5', '4 × 6'], ['1.29412', '8.5 × 11'], ['1.77778', '16 × 9']];
     const slider = (k, label, min = -100) => `<label class="ed-slider"><span>${label}</span><output data-out="${k}">0</output><input type="range" min="${min}" max="100" step="1" value="0" data-adj="${k}" aria-label="${label}"></label>`;
     const ed = el(`<div class="ed" role="dialog" aria-modal="true" aria-label="Edit photo" hidden>
@@ -562,25 +647,33 @@
         <section><h3>Crop</h3><div class="ed-croprow"><select data-e="ratio" aria-label="Crop shape">${RATIOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
           <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
           <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
-          <p class="hint ed-size"></p></section>
+          <p class="hint ed-size"></p>
+          <label class="ed-slider"><span>Straighten</span><output data-out="tilt">0</output><input type="range" min="-15" max="15" step="0.1" value="0" data-adj="tilt" aria-label="Straighten"></label></section>
+        <section><h3>My looks</h3><div class="ed-looks"></div><button class="btn" type="button" data-e="savelook">Save this look…</button></section>
         <section><h3>Filters</h3><div class="ed-filters"></div>${slider('strength', 'Filter strength', 0)}</section>
         <section><h3>Light and colour</h3>${ADJUST.map(([k, t]) => slider(k, t)).join('')}</section>
+        <section><h3>Background blur</h3>${slider('blur', 'Blur', 0)}
+          <div class="ed-brush" hidden><p class="hint">Not quite right? Paint on the photo to fix it.</p><div class="ed-croprow">
+            <button class="btn" type="button" data-brush="keep" aria-pressed="false">Paint sharp</button><button class="btn" type="button" data-brush="blur" aria-pressed="false">Paint blurred</button></div>${slider('brush', 'Brush size', 5)}</div></section>
       </div>
       <div class="ed-status" role="status" hidden></div></div>`);
     document.body.append(ed);
     const eq = (s) => ed.querySelector(s), frame = eq('.ed-frame'), canvas = eq('canvas'), cropBox = eq('.ed-crop');
     const g2 = canvas.getContext('2d', { willReadFrequently: true });
     let item = null, src = null, base = null, work = null, E = null, edToken = 0, busy = false, edDirty = false;
-    const fresh = () => ({ rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, ratio: 'free', tall: false, filter: 'none', strength: 100, adj: {} });
+    let mask = null, finding = false, brush = '', brushSize = 30, looks = [];
+    const fresh = () => ({ tilt: 0, blur: 0, rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, ratio: 'free', tall: false, filter: 'none', strength: 100, adj: {} });
     // The photo's size after turning.
     const turned = (img = src) => { const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height; return E.rot % 2 ? [h, w] : [w, h]; };
 
     async function openEditor(it) {
       const mine = ++edToken;
-      item = it; src = null; E = fresh(); busy = false; edDirty = false;
+      item = it; src = null; E = fresh(); busy = false; edDirty = false; mask = null; finding = false; setBrush('');
+      loadLooks().then((l) => { looks = l; drawLooks(); });
       eq('.ed-name').textContent = it.name;
       eq('.ed-stage .spinner').hidden = false; frame.hidden = true;
       status(''); ed.hidden = false; ed.classList.add('loading');
+      eq('[data-e=save]').title = app.paysPerDownload() ? 'Uses 1 download, unless you already downloaded this photo' : '';
       openLayer(() => { edToken++; ed.hidden = true; src = base = work = null; canvas.width = canvas.height = 1; }, (e) => { if (e.key === 'Escape') leaveEditor(); });
       paintControls();
       try {
@@ -601,7 +694,8 @@
     function rebase() {
       const [w, h] = turned(), k = Math.min(1, 1500 / Math.max(w, h));
       canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
-      drawTurned(g2, src, E.rot, canvas.width, canvas.height);
+      if (E.blur && mask) drawBlurred(g2, src, mask, E.blur, E.rot, canvas.width, canvas.height, 0, 0, E.tilt);
+      else drawTurned(g2, src, E.rot, canvas.width, canvas.height, 0, 0, E.tilt);
       base = g2.getImageData(0, 0, canvas.width, canvas.height);
       work = g2.createImageData(canvas.width, canvas.height);
       fit(); render(); paintCrop();
@@ -618,6 +712,7 @@
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         if (!base) return;
+        if (plain && E.blur) return drawTurned(g2, src, E.rot, canvas.width, canvas.height, 0, 0, E.tilt); // comparing: without the blur too
         applyRecipe(base.data, work.data, plain ? null : recipe(E.adj, E.filter, E.strength));
         g2.putImageData(work, 0, 0);
       });
@@ -638,15 +733,84 @@
     }
     function paintControls() {
       ed.querySelectorAll('[data-adj]').forEach((r) => {
-        const k = r.dataset.adj, v = k === 'strength' ? E.strength : E.adj[k] || 0;
-        r.value = v; eq(`[data-out="${k}"]`).textContent = k !== 'strength' && v > 0 ? `+${v}` : v;
+        const k = r.dataset.adj, v = OWN.includes(k) ? E[k] : k === 'brush' ? brushSize : E.adj[k] || 0;
+        r.value = v; eq(`[data-out="${k}"]`).textContent = k === 'tilt' ? `${v}°` : !OWN.includes(k) && k !== 'brush' && v > 0 ? `+${v}` : v;
       });
       eq('[data-adj="strength"]').closest('label').hidden = E.filter === 'none';
       eq('[data-e="ratio"]').value = E.ratio;
       eq('[data-e="flip"]').disabled = E.ratio === 'free' || E.ratio === 'orig' || E.ratio === '1';
       ed.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === E.filter)));
       eq('[data-e="save"]').disabled = busy;
+      eq('.ed-brush').hidden = !E.blur || !mask;
+      if (!E.blur && brush) setBrush('');
     }
+
+    // ---- saved looks: the filter and the light and colour sliders, kept on the server under a name
+    let looksGot = null;
+    const loadLooks = () => (looksGot ||= fetch('/api/looks').then((r) => (r.ok ? r.json() : [])).catch(() => []));
+    const looksChanged = (list) => { looks = list.sort((a, b) => a.name.localeCompare(b.name)); looksGot = Promise.resolve(looks); drawLooks(); };
+    function drawLooks() {
+      eq('.ed-looks').innerHTML = looks.length ? looks.map((l) => `<span class="ed-look"><button type="button" data-look="${esc(l.id)}">${esc(l.name)}</button><button type="button" data-unlook="${esc(l.id)}" aria-label="Delete ${esc(l.name)}" title="Delete">×</button></span>`).join('')
+        : '<p class="hint">Save your filter and slider settings to use them again, on one photo or many.</p>';
+    }
+    async function saveLook() {
+      if (E.filter === 'none' && !Object.values(E.adj).some(Boolean)) return status('Pick a filter or move a slider first.', true);
+      const name = prompt('Name this look:', '')?.trim();
+      if (!name) return;
+      if (looks.some((l) => l.name.toLowerCase() === name.toLowerCase()) && !confirm(`Replace your look “${name}”?`)) return;
+      const r = await fetch('/api/looks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, filter: E.filter, strength: E.strength, adj: E.adj }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return status(d.error || 'The look could not be saved.', true);
+      looksChanged([...looks.filter((l) => l.id !== d.id), d]);
+      status(`Saved “${d.name}”. To use it on many photos, press Select in an album.`);
+    }
+    async function dropLook(id) {
+      const l = looks.find((x) => x.id === id);
+      if (!l || !confirm(`Delete your look “${l.name}”?`)) return;
+      const r = await fetch(`/api/looks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (r.ok) looksChanged(looks.filter((x) => x.id !== id)); else status('The look could not be deleted.', true);
+    }
+
+    // ---- background blur: people stay sharp; the brushes correct what was found
+    async function needMask() {
+      if (mask || finding) return;
+      // These are saved from the preview: blurring would take its watermark off.
+      if (NO_DECODE.test(item.name) && !unmarked().u) { E.blur = 0; paintControls(); return status('Background blur isn’t available for this kind of file.', true); }
+      const mine = edToken; finding = true; status('Finding the people in the photo…');
+      try {
+        const r = await findPeople(src);
+        if (mine !== edToken) return;
+        mask = r.mask;
+        status(r.share < 0.005 ? 'No people were found. Use “Paint sharp” to mark what should stay sharp.' : '');
+      } catch (err) {
+        console.error(err);
+        if (mine === edToken) { E.blur = 0; status('Background blur could not start on this device.', true); }
+      } finally { if (mine === edToken) { finding = false; paintControls(); rebase(); } }
+    }
+    let rebaseRaf = 0;
+    const rebaseSoon = () => { cancelAnimationFrame(rebaseRaf); rebaseRaf = requestAnimationFrame(() => { if (src) rebase(); }); };
+    function setBrush(b) {
+      brush = b; ed.classList.toggle('brushing', Boolean(b));
+      ed.querySelectorAll('[data-brush]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.brush === b)));
+    }
+    let stroke = null;
+    function dab(e) {
+      const f = frame.getBoundingClientRect(), W = canvas.width, H = canvas.height;
+      const p = turnMatrix(E.rot, W, H, 0, 0, E.tilt).inverse().transformPoint(new DOMPoint((e.clientX - f.left) / f.width * W, (e.clientY - f.top) / f.height * H));
+      const x = p.x / (E.rot % 2 ? H : W) * mask.width, y = p.y / (E.rot % 2 ? W : H) * mask.height, r = Math.max(3, brushSize / 100 * 0.25 * Math.max(mask.width, mask.height));
+      const g = mask.getContext('2d'), from = stroke || { x, y }, n = Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / (r / 3)));
+      g.save(); g.globalCompositeOperation = brush === 'keep' ? 'source-over' : 'destination-out';
+      for (let i = 1; i <= n; i++) {
+        const cx = from.x + (x - from.x) * i / n, cy = from.y + (y - from.y) * i / n, soft = g.createRadialGradient(cx, cy, r * 0.6, cx, cy, r);
+        soft.addColorStop(0, 'rgba(255,255,255,1)'); soft.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = soft; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+      }
+      g.restore();
+      stroke = { x, y }; edDirty = true; rebaseSoon();
+    }
+    canvas.addEventListener('pointerdown', (e) => { if (!brush || !mask || busy || !e.isPrimary) return; e.preventDefault(); canvas.setPointerCapture(e.pointerId); stroke = null; dab(e); });
+    canvas.addEventListener('pointermove', (e) => { if (stroke) dab(e); });
+    for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { stroke = null; });
 
     // ---- crop: kept as fractions of the turned photo, so it fits the original whatever its size
     function ratio() { // width / height, or 0 for any
@@ -700,11 +864,17 @@
     ed.addEventListener('input', (e) => {
       const k = e.target.dataset.adj;
       if (!k || !src) return;
-      if (k === 'strength') E.strength = Number(e.target.value); else E.adj[k] = Number(e.target.value);
-      edDirty = true; paintControls(); render();
+      const v = Number(e.target.value);
+      if (k === 'brush') { brushSize = v; return paintControls(); }
+      if (OWN.includes(k)) E[k] = v; else E.adj[k] = v;
+      edDirty = true; paintControls();
+      if (k === 'blur' && v && !mask) return void needMask();
+      if (k === 'tilt') { frame.classList.add('level'); clearTimeout(levelTimer); levelTimer = setTimeout(() => frame.classList.remove('level'), 1200); }
+      if (k === 'tilt' || k === 'blur') rebaseSoon(); else render();
     });
+    let levelTimer = null;
     // Double-click a slider to put it back.
-    ed.addEventListener('dblclick', (e) => { const k = e.target.dataset.adj; if (!k) return; if (k === 'strength') E.strength = 100; else E.adj[k] = 0; paintControls(); render(); });
+    ed.addEventListener('dblclick', (e) => { const k = e.target.dataset.adj; if (!k || !src || k === 'brush') return; if (OWN.includes(k)) E[k] = k === 'strength' ? 100 : 0; else E.adj[k] = 0; paintControls(); rebaseSoon(); });
     ed.addEventListener('change', (e) => {
       if (e.target.dataset.e !== 'ratio' || !src) return;
       const [w, h] = turned();
@@ -719,13 +889,18 @@
       const f = e.target.closest('[data-filter]')?.dataset.filter, a = e.target.closest('[data-e]')?.dataset.e;
       if (a === 'close') return leaveEditor();
       if (!src || busy) return;
+      const b = e.target.closest('[data-brush]')?.dataset.brush, look = looks.find((l) => l.id === e.target.closest('[data-look]')?.dataset.look), un = e.target.closest('[data-unlook]')?.dataset.unlook;
+      if (b) return setBrush(brush === b ? '' : b);
+      if (un) return void dropLook(un);
+      if (look) { E.filter = FILTERS.some(([n]) => n === look.filter) ? look.filter : 'none'; E.strength = look.strength; E.adj = { ...look.adj }; edDirty = true; paintControls(); return render(); }
+      if (a === 'savelook') return void saveLook();
       if (f) { E.filter = f; E.strength = 100; edDirty = true; paintControls(); render(); }
       else if (a === 'flip') { E.tall = !E.tall; edDirty = true; fitCrop(); }
       else if (a === 'rotate') {
         const { x, y, w, h } = E.crop;
         E.rot = (E.rot + 1) % 4; E.crop = { x: 1 - y - h, y: x, w: h, h: w }; E.tall = !E.tall; edDirty = true;
         rebase();
-      } else if (a === 'reset') { const turn = E.rot; E = fresh(); edDirty = false; paintControls(); if (turn) rebase(); else { render(); paintCrop(); } }
+      } else if (a === 'reset') { E = fresh(); edDirty = false; mask = null; setBrush(''); paintControls(); rebase(); }
       else if (a === 'save') save();
     });
 
@@ -733,7 +908,7 @@
     // RAW and TIFF files can't be opened by a browser: those are saved from the preview.
     const NO_DECODE = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|tiff?)$/i;
     const smallCanvas = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
-    async function original(it, alive) {
+    async function original(it, alive, status) {
       const res = await fetch(fileUrl(it, { download: '1', edited: '1' }));
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || 'The photo could not be downloaded. Please try again.'); }
       const total = Number(res.headers.get('content-length')) || 0, parts = [], reader = res.body.getReader();
@@ -750,17 +925,26 @@
       const url = URL.createObjectURL(blob), img = new Image();
       try { img.src = url; await img.decode(); return img; } catch { return null; } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
     }
+    // For the other tools (studio.js): the full-size original, or the preview where the browser can't open the file.
+    async function fullSize(it, alive, say) {
+      const pic = NO_DECODE.test(it.name) ? null : await original(it, alive, say);
+      if (!alive()) return null;
+      if (pic) return { pic, small: false };
+      if (NO_DECODE.test(it.name)) postLog({ kind: 'edit', id: it.linkId, path: it.path });
+      return { pic: await loadImage(previewUrl(it), 3, alive), small: true };
+    }
     async function save() {
       const mine = edToken, alive = () => mine === edToken, it = item;
       busy = true; paintControls(); status('Getting the full-size photo…');
       let pic = null, note = '';
       try {
-        if (!NO_DECODE.test(it.name)) pic = await original(it, alive);
+        if (!NO_DECODE.test(it.name)) pic = await original(it, alive, status);
         if (!alive()) return;
         const [pw, ph] = turned(src);
         // Not readable here, or its shape doesn't match what was edited: use the preview, and say so.
         if (pic) { const [w, h] = turned(pic); if (Math.abs(w / h - pw / ph) > 0.02 * pw / ph) { pic.close?.(); pic = null; } }
-        if (!pic) { pic = src; note = ` This kind of file can't be edited at full size, so it was saved at preview size.`; if (NO_DECODE.test(it.name)) postLog({ kind: 'edit', id: it.linkId, path: it.path }); }
+        if (!pic && E.blur && !unmarked().u) throw new Error('This file can’t be opened at full size here, so it can’t be saved with a blurred background. Set the blur to 0 to save it.');
+        if (!pic) { pic = src; note = ` This kind of file can't be edited at full size, so it was saved at preview size${unmarked().u ? '' : ', with the watermark'}.`; if (NO_DECODE.test(it.name)) postLog({ kind: 'edit', id: it.linkId, path: it.path }); }
         status('Applying your changes…'); await wait(30);
         const [W0, H0] = turned(pic), c = E.crop;
         let k = 1;
@@ -769,7 +953,8 @@
         const W = W0 * k, H = H0 * k, w = Math.max(1, Math.round(W * c.w)), h = Math.max(1, Math.round(H * c.h));
         const out = document.createElement('canvas'), g = out.getContext('2d', { willReadFrequently: true });
         out.width = w; out.height = h;
-        drawTurned(g, pic, E.rot, W, H, Math.round(W * c.x), Math.round(H * c.y));
+        const place = [E.rot, W, H, Math.round(W * c.x), Math.round(H * c.y), E.tilt];
+        if (E.blur && mask) drawBlurred(g, pic, mask, E.blur, ...place); else drawTurned(g, pic, ...place);
         if (pic !== src) pic.close?.();
         const r = recipe(E.adj, E.filter, E.strength), rows = 256;
         if (r) for (let y = 0; y < h; y += rows) {
@@ -797,7 +982,9 @@
       }
     }
 
-    return { openShow, openCustom, openEditor, media, onPop };
+    const api = { openShow, openCustom, openEditor, media, onPop };
+    Object.assign(api, window.PtpStudio?.create(app, { el, play, prefs, goodSecs, savePrefs, media, fullSize, loadImage, previewUrl, fileUrl, loadLooks, recipe, applyRecipe, openLayer, closeLayer, newCanvas, FILTERS, smallCanvas, byDate, icons: I }));
+    return api;
   }
 
   window.PtpPremium = { create, recipe, applyRecipe };
