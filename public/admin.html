@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=edc5c76f0a" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=201d768e7e" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -1587,7 +1587,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.

@@ -104,9 +104,9 @@ Only **Unlimited** visitors and admins see previews without the watermark (`isUn
 
 `public/studio.js` adds season recaps, one look on many photos, video clips and frames, phone wallpapers and printable calendars; the editor also straightens, blurs backgrounds and keeps saved looks. Collections (named lists next to Favorites) and looks are in D1 (`collections`, `collection_items`, `looks`) and in the nightly backup. Anything saved from an original counts as a download of that file, once.
 
-## Find this person (staff)
+## Find a person or team (staff)
 
-Admins and power users have a **Find this person** button on an open photo (`public/faces.js`). Faces are compared in the browser with the libraries in `public/vendor/`; no face data is sent to the server or stored. Each search is one Activity entry (the photo it started from and how many albums). The pictures it compares come straight from Dropbox without a watermark (`scan` in `/api/dropbox/thumb`): they are not shown, stored or counted as views, and staff without Unlimited get a smaller size.
+Admins and power users have a **Find a person or team** button on an open photo (`public/faces.js`), by face or by uniform. By uniform (`public/uniforms.js`) finds the people in each photo and compares the colours of their tops; it doesn't read names or numbers. Faces are compared in the browser with the libraries in `public/vendor/`; no face data is sent to the server or stored. Each search is one Activity entry (the photo it started from and how many albums). The pictures it compares come straight from Dropbox without a watermark (`scan` in `/api/dropbox/thumb`): they are not shown, stored or counted as views, and staff without Unlimited get a smaller size.
 
 ## Paid downloads
 

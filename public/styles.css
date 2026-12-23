@@ -1062,3 +1062,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .studio-dlg .st-body { padding-right: 6px; } .faces:has(.fc-res:not([hidden])) .fc-photo img { max-height: 20vh; }
 .fc-tile .thumb.wm::after { content: ''; position: absolute; inset: 0; background: url(/wm/37.png) center / 80.4% auto no-repeat; pointer-events: none; }
 @media (max-width: 760px) { .st-phone { border-radius: 18px; border-width: 4px; } .st-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .faces .so-row .so-order { flex: 1 1 100%; } }
+.fc-mode { display: flex; gap: 6px; margin-bottom: 10px; } .fc-mode .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.fc-boxes button.other[aria-pressed="true"] { border-color: #ff5d52; } .fc-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; margin: -4px 0 12px; } .fc-kept:empty { display: none; }
+.fc-ex { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--accent); border-radius: 14px; padding: 3px 6px 3px 10px; } .fc-ex.other { border-color: #ff5d52; } .fc-ex i { width: 13px; height: 13px; border-radius: 3px; border: 1px solid rgba(255,255,255,.3); }
+.fc-ex button { all: unset; cursor: pointer; padding: 0 5px; color: var(--muted); }

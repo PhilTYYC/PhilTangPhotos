@@ -933,9 +933,9 @@ app.post('/api/premium/log', requireVisitor, requirePremiumOrStaff, wrap(async (
     const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
     track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
   } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
-  else if (b.kind === 'faces' && link && p && canTag(c)) { // who was looked for (the photo), and how widely
+  else if ((b.kind === 'faces' || b.kind === 'uniforms') && link && p && canTag(c)) { // who was looked for (the photo), and how widely
     const n = Math.max(1, Math.min(10000, Math.floor(Number(b.count)) || 1));
-    track(c, 'face_search', link, p, '', `${n} album${n === 1 ? '' : 's'}`);
+    track(c, b.kind === 'faces' ? 'face_search' : 'uniform_search', link, p, '', `${n} album${n === 1 ? '' : 's'}`);
   }
   else return c.json({ error: 'Bad request.' }, 400);
   return c.json({ ok: true });
