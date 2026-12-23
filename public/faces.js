@@ -16,11 +16,31 @@
         document.head.append(s);
       });
       const f = window.faceapi;
-      try { await f.tf.setBackend('webgl'); } catch { await f.tf.setBackend('cpu'); }
-      await f.tf.ready();
-      await Promise.all([f.nets.ssdMobilenetv1.loadFromUri(MODELS), f.nets.faceLandmark68Net.loadFromUri(MODELS), f.nets.faceRecognitionNet.loadFromUri(MODELS)]);
+      // Give graphics memory back above this much, instead of keeping it all for later: phones run out.
+      f.tf.env().set('WEBGL_DELETE_TEXTURE_THRESHOLD', 96 * 1024 * 1024);
+      await begin(f);
       return f;
     })().catch((e) => { engine = null; throw e; }));
+  }
+  const nets = (f) => [f.nets.ssdMobilenetv1, f.nets.faceLandmark68Net, f.nets.faceRecognitionNet];
+  // A phone or tablet can take the graphics chip away (short of memory, another app opened). Nothing fails then: every
+  // photo just seems to have no faces until the page is reloaded. So that is noticed, and the engine started again.
+  let gone = false, chip = null;
+  const lost = () => gone || Boolean(chip?.isContextLost());
+  async function begin(f) {
+    try { await f.tf.setBackend('webgl'); } catch { await f.tf.setBackend('cpu'); }
+    await f.tf.ready();
+    gone = false; chip = f.tf.getBackend() === 'webgl' ? f.tf.backend().gpgpu.gl : null;
+    const mine = chip;
+    mine?.canvas.addEventListener('webglcontextlost', () => { if (chip === mine) gone = true; });
+    await Promise.all(nets(f).map((n) => n.loadFromUri(MODELS)));
+  }
+  async function restart(f) {
+    const { factory, priority } = f.tf.engine().registryFactory.webgl;
+    for (const n of nets(f)) try { n.dispose(false); } catch { /* it went with the chip */ }
+    try { f.tf.removeBackend('webgl'); } catch { /* same */ }
+    if (!f.tf.engine().registryFactory.webgl) f.tf.registerBackend('webgl', factory, priority);
+    await begin(f);
   }
   // `scan`: a plain copy for this only, for staff and Unlimited visitors: not shown, not stored. Premium alone compares the
   // same watermarked previews the viewer shows (`pre`). Neither counts as a view.
@@ -51,6 +71,19 @@
     return areas;
   }
   async function findFaces(f, pic, areas) {
+    for (let n = 0; ; n++) {
+      if (lost()) await restart(f);
+      let out = null, bad = null, done = false;
+      // Taken away halfway, the answer never comes: stop waiting for it.
+      const untilLost = async () => { while (!done && !lost()) await wait(250); };
+      try { out = await Promise.race([facesIn(f, pic, areas), untilLost()]); } catch (e) { bad = e; }
+      done = true;
+      if (!lost()) { if (bad) throw bad; return out; }
+      if (n >= 2) throw new Error('This device ran out of graphics memory. Close other apps or tabs, reload the page and try again.');
+      await wait(400);
+    }
+  }
+  async function facesIn(f, pic, areas) {
     const W = pic.width, H = pic.height;
     const out = [], opts = new f.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 60 });
     for (const [x, y, w, h] of areas) {
@@ -179,7 +212,7 @@
         const got = await m.find(f, pic, parts(pic, true));
         if (!alive()) return;
         faces = got; say('');
-        if (!faces.length && !kept.length) { q('[data-hint]').textContent = m.none; return; }
+        if (!faces.length && !kept.length) { q('[data-hint]').textContent = m.none + (app.staff() && mode === 'face' ? ` (For the site owner: ${pic.width}×${pic.height}, ${f.tf.getBackend()}, ${plain ? 'plain' : 'marked'} copy.)` : ''); return; }
         faces.sort((a, b) => a.x - b.x);
         if (faces.length === 1 && !using.size) marks.set(0, true);
         drawBoxes();
