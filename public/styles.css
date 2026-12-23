@@ -878,7 +878,7 @@ span.power-box { cursor: default; }
 /* ---------- unlimited visitors: slide shows and the photo editor (public/premium.js) */
 .slide-btn, .viewer-bar.about-mode .slide-btn { display: none; }
 body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
-.slide-btn span { font-size: 11px; }
+.viewer-bar .ic { display: none; flex: none; } .viewer-bar .slide-btn .ic { display: block; width: 16px; height: 16px; }
 .show-dlg .gate-card { display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
 .show-dlg.wide .gate-card { max-width: 760px; }
 .show-dlg p[data-intro] { overflow-wrap: anywhere; }
@@ -1072,3 +1072,23 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-face { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 20px; } .fc-face.on { border-color: var(--accent); color: var(--accent); } .fc-face button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 3px 2px 3px 3px; font-size: 14px; }
 .fc-face button:focus-visible { outline: 2px solid var(--accent); border-radius: 20px; } .fc-face [data-forget] { padding: 6px 11px 6px 7px; color: var(--muted); } .fc-face img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; } .fc-face button:disabled { opacity: .5; cursor: default; }
 .faces .fc-new { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; margin: 0; } .faces .fc-new > * { width: auto; margin: 0; } .faces .fc-new input { flex: 1 1 150px; min-width: 0; } .faces .fc-new [hidden] { display: none; } .fc-face small { color: var(--muted); } .fc-new .btn:disabled { opacity: .5; }
+/* Phones: the album's buttons are icons (their names stay for screen readers); the picture view's tools get a row of their own. */
+@media (max-width: 760px) {
+  .viewer-bar { padding: 8px 12px; gap: 6px; } .viewer-bar h2 { flex: 1 1 0; min-width: 0; } .viewer-bar .spacer { display: none; }
+  .viewer-bar .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .viewer-bar > .btn, .viewer-bar .hide-tagged-opt { position: relative; flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .viewer-bar .ic, .viewer-bar .slide-btn .ic { display: block; width: 20px; height: 20px; }
+  .viewer-bar .select-btn[aria-pressed="false"] .on, .viewer-bar .select-btn[aria-pressed="true"] .off { display: none; }
+  .viewer-bar .hide-tagged-opt { border: 1px solid var(--line); border-radius: 6px; color: var(--text); } .viewer-bar .hide-tagged-opt[hidden] { display: none; }
+  .viewer-bar .hide-tagged-opt input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .viewer-bar .hide-tagged-opt:has(:checked) { border-color: var(--accent); color: var(--accent); } .viewer-bar .hide-tagged-opt:has(:focus-visible) { outline: 2px solid var(--accent); }
+  .viewer-bar .hide-tagged-n { position: absolute; right: 1px; bottom: 0; font-size: 10px; line-height: 1.2; pointer-events: none; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  body.premium .lightbox { --bar: 100px; }
+  body.premium .lightbox .lb-bar { flex-wrap: wrap; align-content: center; gap: 6px; }
+  body.premium .lightbox .lb-bar .lb-name { flex: 1 1 calc(100% - 140px); }
+  body.premium .lightbox .lb-bar #lbClose { order: 1; }
+  body.premium .lightbox .lb-bar::before { content: ''; order: 2; flex: 0 0 100%; height: 0; margin-top: -6px; }
+  body.premium .lightbox .lb-bar .icon-btn:not(#lbClose) { order: 3; flex: 1 1 0; width: auto; height: 40px; }
+}

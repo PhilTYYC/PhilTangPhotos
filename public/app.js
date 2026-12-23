@@ -723,7 +723,7 @@
     selected.clear(); lastSel = -1;
     $('viewer').classList.toggle('selecting', on);
     $('selectBtn').setAttribute('aria-pressed', String(on));
-    $('selectBtn').textContent = on ? 'Cancel' : 'Select';
+    $('selectBtn').querySelector('.lbl').textContent = on ? 'Cancel' : 'Select';
     $('bulkBar').hidden = !on;
     document.body.classList.toggle('bulk-on', on);
     closeBulkPicker();
