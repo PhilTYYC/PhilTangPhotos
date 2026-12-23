@@ -30,7 +30,11 @@
   };
   const valuesOf = (l, key) => [...new Set(FACETS[key].of(l).filter(Boolean))];
   // fileType doesn't pick albums: it narrows the files shown in the album (or Favorites) that is open.
-  const filters = { q: '', from: '', to: '', fileType: '', ...Object.fromEntries(Object.keys(FACETS).map((k) => [k, ''])) };
+  // Filters in MULTI hold a list and match any of the values ticked; the others hold one value.
+  const MULTI = new Set(['eventSubType', 'team', 'location', 'fileType']);
+  const noFilter = (k) => (MULTI.has(k) ? [] : '');
+  const isSet = (v) => (Array.isArray(v) ? v.length > 0 : Boolean(v));
+  const filters = Object.fromEntries(['q', 'from', 'to', 'fileType', ...Object.keys(FACETS)].map((k) => [k, noFilter(k)]));
   const selects = Object.fromEntries(Object.entries(FACETS).map(([k, f]) => [k, f.sel]));
   let current = null;     // { link, path }
   let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
@@ -73,27 +77,110 @@
       if (!m || (lo && m < lo) || (hi && m > hi)) return false;
     }
     for (const k of Object.keys(selects)) {
-      if (k !== skip && filters[k] && !valuesOf(l, k).includes(filters[k])) return false;
+      if (k === skip || !isSet(filters[k])) continue;
+      const wanted = [filters[k]].flat();
+      if (!valuesOf(l, k).some((v) => wanted.includes(v))) return false;
     }
     return true;
   }
 
+  // ---- Multi-select dropdown: a button that looks like the other dropdowns and opens a list of checkboxes.
+  // One popup serves every button (the filter panel and the custom slide show window).
+  const msText = (values, all) => (values.length ? `<span class="ms-text">${esc(values.join(', '))}</span>${values.length > 1 ? `<span class="ms-n">${values.length}</span>` : ''}` : `<span class="ms-text">${esc(all)}</span>`);
+  function paintMulti(btn, title, values, all) {
+    btn.innerHTML = msText(values, all);
+    btn.classList.toggle('on', values.length > 0);
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-label', `${title}: ${values.length ? values.join(', ') : all}`);
+  }
+  let multi = null; // { anchor(), pop, close(refocus) } while the list is open
+  function openMulti({ anchor, title, options, values, onChange }) { // options: [{ value, note }]
+    const again = multi && multi.anchor() === anchor();
+    multi?.close(again);
+    if (again) return; // a second click on the button closes it
+    const picked = new Set(values);
+    const pop = document.createElement('div');
+    pop.className = 'ms-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', title);
+    pop.innerHTML = `${options.length > 10 ? `<input type="text" class="ms-find" placeholder="Find…" aria-label="Find in ${esc(title)}">` : ''}
+      <div class="ms-list">${options.map((o) => `<label class="ms-row"><input type="checkbox" value="${esc(o.value)}"${picked.has(o.value) ? ' checked' : ''}><span>${esc(o.value)}</span>${o.note === undefined ? '' : `<span class="ms-note">${esc(String(o.note))}</span>`}</label>`).join('')}<p class="ms-none" hidden>Nothing matches.</p></div>
+      <div class="ms-foot"><button type="button" class="link-btn" data-clear>Clear</button><button type="button" class="link-btn" data-done>Done</button></div>`;
+    document.body.appendChild(pop);
+    const clearBtn = pop.querySelector('[data-clear]');
+    const place = () => {
+      const a = anchor(); if (!a) return;
+      const r = a.getBoundingClientRect(), gap = 4, edge = 8;
+      const w = Math.min(Math.max(r.width, 240), innerWidth - edge * 2);
+      const below = innerHeight - r.bottom - gap - edge, above = r.top - gap - edge;
+      const up = below < 260 && above > below;
+      pop.style.width = `${w}px`;
+      pop.style.left = `${Math.max(edge, Math.min(r.left, innerWidth - w - edge))}px`;
+      pop.style.maxHeight = `${Math.max(160, Math.min(380, up ? above : below))}px`;
+      pop.style.top = up ? 'auto' : `${r.bottom + gap}px`;
+      pop.style.bottom = up ? `${innerHeight - r.top + gap}px` : 'auto';
+    };
+    const send = () => { clearBtn.disabled = !picked.size; onChange(options.map((o) => o.value).filter((v) => picked.has(v))); anchor()?.setAttribute('aria-expanded', 'true'); place(); };
+    const outside = (e) => { if (!pop.contains(e.target) && !anchor()?.contains(e.target)) close(false); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(true); } };
+    function close(refocus) {
+      if (!multi || multi.pop !== pop) return;
+      multi = null; pop.remove();
+      document.removeEventListener('pointerdown', outside, true);
+      removeEventListener('keydown', key, true);
+      removeEventListener('resize', place); removeEventListener('scroll', place, true);
+      anchor()?.setAttribute('aria-expanded', 'false');
+      if (refocus) anchor()?.focus();
+    }
+    multi = { anchor, pop, close };
+    pop.addEventListener('change', (e) => {
+      if (e.target.type !== 'checkbox') return;
+      if (e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value);
+      send();
+    });
+    pop.addEventListener('input', (e) => {
+      if (!e.target.matches('.ms-find')) return;
+      const q = e.target.value.trim().toLowerCase(); let n = 0;
+      for (const row of pop.querySelectorAll('.ms-row')) { row.hidden = !row.firstElementChild.value.toLowerCase().includes(q); if (!row.hidden) n++; }
+      pop.querySelector('.ms-none').hidden = n > 0;
+    });
+    pop.addEventListener('click', (e) => {
+      if (e.target.closest('[data-done]')) close(true);
+      else if (e.target.closest('[data-clear]')) { picked.clear(); for (const b of pop.querySelectorAll('.ms-row input')) b.checked = false; send(); }
+    });
+    pop.addEventListener('focusout', (e) => { if (e.relatedTarget && !pop.contains(e.relatedTarget) && !anchor()?.contains(e.relatedTarget)) close(false); }); // the button closes it itself
+    document.addEventListener('pointerdown', outside, true);
+    addEventListener('keydown', key, true); // before the windows' own Escape
+    addEventListener('resize', place); addEventListener('scroll', place, true);
+    clearBtn.disabled = !picked.size;
+    anchor().setAttribute('aria-expanded', 'true');
+    place();
+    // Not the Find box: on a phone that would bring up the keyboard straight away.
+    (pop.querySelector('.ms-row input') || clearBtn).focus({ preventScroll: true });
+  }
+
   // Each dropdown shows values available given the *other* filters, with counts.
+  const multiOptions = {}; // the choices in each multi-select filter
   function renderSelects() {
     for (const [key, sel] of Object.entries(selects)) {
       // Hide filters no album uses yet (e.g. League before any league has been entered).
-      sel.closest('.row').hidden = !filters[key] && !links.some((l) => valuesOf(l, key).length);
+      sel.closest('.row').hidden = !isSet(filters[key]) && !links.some((l) => valuesOf(l, key).length);
       const counts = new Map();
       for (const l of links) if (matches(l, key)) for (const v of valuesOf(l, key)) counts.set(v, (counts.get(v) || 0) + 1);
-      if (filters[key] && !counts.has(filters[key])) counts.set(filters[key], 0);
+      for (const v of [filters[key]].flat()) if (v && !counts.has(v)) counts.set(v, 0);
       // Teams that only have tagged photos (no album lists them) can be picked too.
       const tagOnly = new Set();
       if (key === 'team') for (const t of Object.keys(teamsInfo.counts)) {
         if (teamsInfo.counts[t] > 0 && ![...counts.keys()].some((v) => v.toLowerCase() === t.toLowerCase())) { counts.set(t, 0); tagOnly.add(t); }
       }
       const values = [...counts.keys()].sort((a, b) => a.localeCompare(b));
-      sel.innerHTML = `<option value="">${FACETS[key].all}</option>` +
-        values.map((v) => `<option value="${esc(v)}">${esc(v)} (${key === 'team' && !counts.get(v) && taggedCount(v) ? 'tagged photos' : counts.get(v)})</option>`).join('');
+      const note = (v) => (key === 'team' && !counts.get(v) && taggedCount(v) ? 'tagged photos' : counts.get(v));
+      if (MULTI.has(key)) {
+        multiOptions[key] = values.map((v) => ({ value: v, note: note(v) }));
+        paintMulti(sel, FILTER_LABELS[key], filters[key], FACETS[key].all);
+        continue;
+      }
+      sel.innerHTML = `<option value="">${FACETS[key].all}</option>` + values.map((v) => `<option value="${esc(v)}">${esc(v)} (${note(v)})</option>`).join('');
       sel.value = filters[key];
     }
   }
@@ -107,10 +194,10 @@
 
   function renderList() {
     const shown = links.filter((l) => matches(l));
-    const filtering = Object.values(filters).some(Boolean);
+    const filtering = Object.values(filters).some(isSet);
     $('count').textContent = `${shown.length} of ${links.length} album${links.length === 1 ? '' : 's'}`;
     $('clearFilters').disabled = !filtering;
-    const active = Object.values(filters).filter(Boolean).length - (filters.from && filters.to ? 1 : 0); // a date range counts once
+    const active = Object.values(filters).filter(isSet).length - (filters.from && filters.to ? 1 : 0); // a date range counts once
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
     // The About me and FAQ pages: always the last nodes of the tree.
@@ -122,8 +209,8 @@
     const showNode = premiumUi ? `<li class="page-node custom-show"><button type="button" class="album" data-custom-show>
         <div class="alias"><span aria-hidden="true">▶</span> Custom slide show</div></button></li>` : '';
     // Favorites: right under the album tree.
-    const favNode = (filters.team ? `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(filters.team)}" aria-current="${inTeamView() && current.link.team === filters.team && !aboutOpen}">
-        <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(filters.team)} <span class="node-count">${taggedCount(filters.team)}</span></div></button></li>` : '')
+    const favNode = filters.team.map((team) => `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(team)}" aria-current="${inTeamView() && current.link.team === team && !aboutOpen}">
+        <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(team)} <span class="node-count">${taggedCount(team)}</span></div></button></li>`).join('')
       + `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !inTeamView() && !aboutOpen}">
         <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>` + showNode;
     if (!shown.length) {
@@ -503,10 +590,10 @@
     }
     if (files.length) {
       const thumbSize = gridThumbSize();
-      html += `<div class="section-title">${filters.fileType ? esc(filters.fileType) : 'Files'} · ${files.length}${files.length < allFiles.length ? ` of ${allFiles.length}` : ''}</div><div class="grid files">` +
+      html += `<div class="section-title">${filters.fileType.length ? esc(filters.fileType.join(', ')) : 'Files'} · ${files.length}${files.length < allFiles.length ? ` of ${allFiles.length}` : ''}</div><div class="grid files">` +
         files.map((f) => fileTile(f, thumbSize, admin)).join('') + '</div>';
     } else if (allFiles.length) {
-      html += `<div class="notice"><p>No ${esc(filters.fileType.toLowerCase())} files here. <button type="button" class="link-btn" id="allTypes">Show all file types</button></p></div>`;
+      html += `<div class="notice"><p>No ${esc(filters.fileType.join(' or ').toLowerCase())} files here. <button type="button" class="link-btn" id="allTypes">Show all file types</button></p></div>`;
     }
     viewer.innerHTML = html;
     watchGrid();
@@ -1556,7 +1643,7 @@
     if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tile.click(); }
   });
   $('viewer').addEventListener('click', (e) => {
-    if (e.target.id === 'allTypes') { filters.fileType = ''; $('fFileType').value = ''; renderList(); redrawView(); noteFilters(); return; }
+    if (e.target.id === 'allTypes') { filters.fileType = []; renderFileTypes(); renderList(); redrawView(); noteFilters(); return; }
     if (selecting) {
       const tile = e.target.closest('.tile[data-file]');
       if (tile) { e.preventDefault(); e.stopPropagation(); selectTile(tile, e.shiftKey); return; }
@@ -1604,25 +1691,31 @@
   });
 
   for (const [key, sel] of Object.entries(selects)) {
-    sel.addEventListener('change', () => { filters[key] = sel.value; refresh(); noteFilters(); });
+    if (!MULTI.has(key)) sel.addEventListener('change', () => { filters[key] = sel.value; refresh(); noteFilters(); });
+    else sel.addEventListener('click', () => openMulti({
+      anchor: () => sel, title: FILTER_LABELS[key], options: multiOptions[key] || [], values: filters[key],
+      onChange: (v) => { filters[key] = v; refresh(); noteFilters(); },
+    }));
   }
 
   // ---- File type: names for extensions come from the admin's list (case-insensitive); anything unlisted is "Other".
   const extOf = (name) => (String(name || '').match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || '';
   const typeOf = (f) => (config.fileTypes || {})[extOf(f.name || f.path)] || 'Other';
-  const typeFits = (f) => !filters.fileType || typeOf(f) === filters.fileType;
+  const typeFits = (f) => !filters.fileType.length || filters.fileType.includes(typeOf(f));
+  const typeNames = () => [...new Set([...Object.values(config.fileTypes || {}).sort((a, b) => a.localeCompare(b)), 'Other'])];
   function renderFileTypes() {
-    const sel = $('fFileType');
-    const names = [...new Set(Object.values(config.fileTypes || {}))].sort((a, b) => a.localeCompare(b));
-    sel.innerHTML = `<option value="">All file types</option>` + [...names, 'Other'].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-    sel.value = filters.fileType;
-    if (sel.value !== filters.fileType) filters.fileType = '';
+    const names = typeNames();
+    filters.fileType = filters.fileType.filter((t) => names.includes(t));
+    paintMulti($('fFileType'), 'File type', filters.fileType, 'All file types');
   }
   function redrawView() {
     if (!lastRender) return;
     if (lastRender.fav) renderFavorites(); else renderEntries(lastRender.entries, lastRender.info);
   }
-  $('fFileType').addEventListener('change', (e) => { filters.fileType = e.target.value; renderList(); redrawView(); noteFilters(); });
+  $('fFileType').addEventListener('click', () => openMulti({
+    anchor: () => $('fFileType'), title: 'File type', options: typeNames().map((value) => ({ value })), values: filters.fileType,
+    onChange: (v) => { filters.fileType = v; renderFileTypes(); renderList(); redrawView(); noteFilters(); },
+  }));
   $('fSearch').addEventListener('input', (e) => { filters.q = e.target.value.trim(); refresh(); noteFilters(); });
 
   // Activity log: what the visitor filtered by. Sent once the choices settle (so typing a search
@@ -1630,8 +1723,8 @@
   const FILTER_LABELS = { q: 'Search', from: 'From', to: 'To', eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City', fileType: 'File type' };
   let filterTimer = null;
   let filterSent = '';
-  const filterSummary = () => Object.entries(FILTER_LABELS).filter(([k]) => filters[k])
-    .map(([k, label]) => `${label}: ${k === 'from' || k === 'to' ? monthLabel(filters[k]) : k === 'q' ? '"' + filters[k] + '"' : filters[k]}`).join(' · ');
+  const filterSummary = () => Object.entries(FILTER_LABELS).filter(([k]) => isSet(filters[k]))
+    .map(([k, label]) => `${label}: ${k === 'from' || k === 'to' ? monthLabel(filters[k]) : k === 'q' ? '"' + filters[k] + '"' : [filters[k]].flat().join(', ')}`).join(' · ');
   function sendFilters() {
     clearTimeout(filterTimer); filterTimer = null;
     const s = filterSummary();
@@ -1678,8 +1771,8 @@
   });
 
   $('clearFilters').addEventListener('click', () => {
-    const hadType = Boolean(filters.fileType);
-    Object.keys(filters).forEach((k) => { filters[k] = ''; });
+    const hadType = filters.fileType.length > 0;
+    Object.keys(filters).forEach((k) => { filters[k] = noFilter(k); });
     $('fSearch').value = '';
     $('fFrom').value = ''; $('fTo').value = '';
     refresh();
@@ -2297,7 +2390,7 @@
     premium = on;
     premiumUi ||= on && window.PtpPremium ? window.PtpPremium.create({
       esc, notice, typeOf, matches, valuesOf, monthLabel, FACETS, lockIcon, fmtDate, collator,
-      config: () => config, links: () => links, favorites: () => favList, teams: () => teamsInfo.counts, pageFilters: () => ({ ...filters }),
+      config: () => config, links: () => links, favorites: () => favList, teams: () => teamsInfo.counts, pageFilters: () => structuredClone(filters), MULTI, noFilter, isSet, typeNames, paintMulti, openMulti,
       teamFiles: async (team) => { const r = await fetch('/api/tags/team?' + new URLSearchParams({ team })); if (!r.ok) throw new Error('Could not load the tagged photos.'); return r.json(); },
       downloaded: () => refreshCredits(),
     }) : null;

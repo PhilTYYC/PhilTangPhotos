@@ -45,7 +45,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=a5b6f36b1d" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=d2c170bff5" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -96,7 +96,7 @@
         </div>
         <div class="row">
           <label for="fEventSubType">Event category</label>
-          <select id="fEventSubType"></select>
+          <button type="button" class="ms-btn" id="fEventSubType"></button>
         </div>
         <div class="row">
           <label for="fLeague">League</label>
@@ -104,11 +104,11 @@
         </div>
         <div class="row">
           <label for="fTeam">Team</label>
-          <select id="fTeam"></select>
+          <button type="button" class="ms-btn" id="fTeam"></button>
         </div>
         <div class="row">
           <label for="fLocation">Location</label>
-          <select id="fLocation"></select>
+          <button type="button" class="ms-btn" id="fLocation"></button>
         </div>
         <div class="row">
           <label for="fCity">City</label>
@@ -116,7 +116,7 @@
         </div>
         <div class="row">
           <label for="fFileType">File type</label>
-          <select id="fFileType" title="Show only this kind of file in the album you open"></select>
+          <button type="button" class="ms-btn" id="fFileType" title="Show only these kinds of file in the album you open"></button>
         </div>
         </div>
       </section>
@@ -278,7 +278,7 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=f54b870fbb" onerror="ptpRetry(this)"></script>
-  <script src="/premium.js?v=88b0e3435d" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=54c4511c89" onerror="ptpRetry(this)"></script>
+  <script src="/premium.js?v=d79efd5885" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=015fc946d7" onerror="ptpRetry(this)"></script>
 </body>
 </html>

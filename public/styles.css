@@ -985,3 +985,24 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .cs-fold > summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
 @media (min-width: 761px) { .cs-fold > summary { display: none; } }
 @media (max-width: 760px) { .show-dlg .gate-card { padding: 20px; } .ed-filters { padding-bottom: 10px; } .so-row { gap: 10px 14px; } .so-row input[type=number] { width: 100px; } .so-row .so-order { min-width: 150px; } }
+
+/* ---------- multi-select dropdowns (openMulti in app.js) */
+.ms-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 38px; padding: 8px 6px 8px 14px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 13.333px; text-align: left; text-transform: none; letter-spacing: 0; cursor: pointer; }
+.ms-btn::after { content: ''; flex: none; width: 6px; height: 6px; margin: -3px 3px 0 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ms-btn:focus-visible, .ms-btn[aria-expanded=true] { border-color: var(--accent); outline: none; }
+.ms-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ms-n { flex: none; font-size: 11px; font-weight: 600; color: var(--accent-ink); background: var(--accent); border-radius: 10px; padding: 0 7px; }
+.ms-pop { position: fixed; z-index: 130; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 34px rgba(0,0,0,.6); overflow: hidden; }
+.ms-pop input.ms-find { flex: none; width: calc(100% - 16px); margin: 8px 8px 4px; }
+.ms-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; }
+.ms-row { display: flex; align-items: center; gap: 9px; padding: 7px 12px; font-size: 14px; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.ms-row[hidden] { display: none; }
+.ms-row:hover, .ms-row:focus-within { background: var(--panel-2); }
+.ms-row input { flex: none; margin: 0; }
+.ms-row span:not(.ms-note) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ms-note { flex: none; color: var(--muted); font-size: 12px; }
+.ms-none { margin: 8px 12px; color: var(--muted); font-size: 13px; }
+.ms-foot { flex: none; display: flex; justify-content: space-between; padding: 9px 12px; border-top: 1px solid var(--line); }
+.ms-foot .link-btn { font-size: 13px; }
+@media (pointer: coarse) { .ms-row { padding: 10px 12px; } .ms-find { font-size: 16px !important; } }

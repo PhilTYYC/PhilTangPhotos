@@ -244,7 +244,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
   // The gallery reports a visitor's filter choices (a short summary), so they show in Activity.
   app.post('/api/visitor/filters', requireVisitor, async (c) => {
     const b = await body(c);
-    const summary = typeof b.filters === 'string' ? b.filters.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : '';
+    const summary = typeof b.filters === 'string' ? b.filters.replace(/[\r\n]+/g, ' ').trim().slice(0, 600) : '';
     track(c, 'filter', null, summary || 'No filters');
     return c.json({ ok: true });
   });

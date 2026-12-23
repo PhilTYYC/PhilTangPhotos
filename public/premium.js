@@ -240,6 +240,7 @@
     // Its own copy of the page's filters, so narrowing the choice here doesn't change what the page shows.
     const chosen = new Set(); // album ids, 'fav', 'team:<name>'
     let cf = {}; // the filters in this window
+    let cfOptions = {}; // the choices in each multi-select filter
     const TITLES = { eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City' };
     const isLocked = (l) => Boolean(l.locked && !l.unlocked);
     const teamCount = (team) => { const n = app.teams(), k = Object.keys(n).find((t) => t.toLowerCase() === team.toLowerCase()); return k ? n[k] : 0; };
@@ -262,30 +263,37 @@
       const month = (k, blank) => `<select data-cf="${k}" aria-label="${k === 'from' ? 'From month' : 'To month'}"><option value="">${blank}</option>${months.map((m) => `<option value="${m}"${cf[k] === m ? ' selected' : ''}>${esc(app.monthLabel(m))}</option>`).join('')}</select>`;
       let html = `<label class="cs-wide">Search<input type="text" data-cf="q" value="${esc(cf.q)}" placeholder="Name, place, event…"></label>
         <div class="cs-wide cs-dates"><span>Date range</span><div class="month-range">${month('from', 'Earliest')}<span>to</span>${month('to', 'Latest')}</div></div>`;
+      const multi = (k, title) => `<label>${title}<button type="button" class="ms-btn" data-ms="${k}"></button></label>`;
+      cfOptions = {};
       for (const [k, title] of Object.entries(TITLES)) {
         const n = new Map();
         for (const l of all) if (cfMatches(l, k)) for (const v of app.valuesOf(l, k)) n.set(v, (n.get(v) || 0) + 1);
         if (k === 'team') for (const [t, c] of Object.entries(app.teams())) if (c > 0 && ![...n.keys()].some((v) => v.toLowerCase() === t.toLowerCase())) n.set(t, 0);
-        if (cf[k] && !n.has(cf[k])) n.set(cf[k], 0);
+        for (const v of [cf[k]].flat()) if (v && !n.has(v)) n.set(v, 0);
         if (!n.size) continue;
-        html += `<label>${title}<select data-cf="${k}"><option value="">${app.FACETS[k].all}</option>${[...n.keys()].sort((a, b) => a.localeCompare(b))
-          .map((v) => `<option value="${esc(v)}"${cf[k] === v ? ' selected' : ''}>${esc(v)} (${n.get(v) || 'tagged photos'})</option>`).join('')}</select></label>`;
+        const names = [...n.keys()].sort((a, b) => a.localeCompare(b)), note = (v) => n.get(v) || (k === 'team' && teamCount(v) ? 'tagged photos' : 0);
+        if (app.MULTI.has(k)) { cfOptions[k] = names.map((v) => ({ value: v, note: note(v) })); html += multi(k, title); continue; }
+        html += `<label>${title}<select data-cf="${k}"><option value="">${app.FACETS[k].all}</option>${names
+          .map((v) => `<option value="${esc(v)}"${cf[k] === v ? ' selected' : ''}>${esc(v)} (${note(v)})</option>`).join('')}</select></label>`;
       }
-      const types = [...new Set(Object.values(app.config().fileTypes || {}))].sort((a, b) => a.localeCompare(b));
-      html += `<label>File type<select data-cf="fileType"><option value="">All file types</option>${types.map((t) => `<option value="${esc(t)}"${cf.fileType === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+      cfOptions.fileType = app.typeNames().map((value) => ({ value }));
+      html += multi('fileType', 'File type');
       dq('[data-filters]').innerHTML = html;
+      for (const b of dq('[data-filters]').querySelectorAll('[data-ms]')) paintCf(b);
     }
+    const cfTitle = (k) => TITLES[k] || 'File type';
+    function paintCf(b) { const k = b.dataset.ms; app.paintMulti(b, cfTitle(k), cf[k], app.FACETS[k]?.all || 'All file types'); }
     function drawAlbums() {
       const row = (id, name, meta, n, off) => `<label class="cs-row${off ? ' off' : ''}"><input type="checkbox" data-src="${esc(id)}"${chosen.has(id) && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
         <span class="cs-name">${name}</span><span class="cs-meta">${meta}</span>${n === '' ? '' : `<span class="node-count">${n}</span>`}</label>`;
       const favN = app.favorites().filter((f) => !f.locked).length, albums = shownAlbums();
       let html = row('fav', '★ Favorites', '', favN, !favN);
-      if (cf.team && teamCount(cf.team)) html += row(`team:${cf.team}`, `Tagged photos · ${esc(cf.team)}`, '', teamCount(cf.team), false);
+      for (const t of cf.team) if (teamCount(t)) html += row(`team:${t}`, `Tagged photos · ${esc(t)}`, '', teamCount(t), false);
       html += albums.map((l) => row(l.id, app.lockIcon(l) + esc(l.alias), [l.date && app.fmtDate(l.date), l.location].filter(Boolean).map(esc).join(' · ') + (isLocked(l) ? ' (open it and enter its password first)' : ''), '', isLocked(l))).join('');
       if (!albums.length) html += '<p class="hint">No albums match these filters.</p>';
       dq('[data-list]').innerHTML = html;
       dq('[data-all]').textContent = `Tick all ${albums.filter((l) => !isLocked(l)).length} shown`;
-      const active = Object.values(cf).filter(Boolean).length;
+      const active = Object.values(cf).filter(app.isSet).length;
       dq('[data-nofilter]').hidden = !active;
       dq('[data-fcount]').textContent = active ? `(${active})` : '';
       paintCount();
@@ -303,14 +311,22 @@
     });
     dq('[data-pick]').addEventListener('input', (e) => { if (e.target.dataset.cf === 'q') { cf.q = e.target.value.trim(); drawAlbums(); } });
     dq('[data-pick]').addEventListener('click', (e) => {
+      const k = e.target.closest('[data-ms]')?.dataset.ms;
+      if (k) {
+        app.openMulti({
+          anchor: () => dq(`[data-ms="${k}"]`), title: cfTitle(k), options: cfOptions[k], values: cf[k], // drawFilters replaces the button, so it is looked up each time
+          onChange: (v) => { cf[k] = v; drawFilters(); drawAlbums(); },
+        });
+        return;
+      }
       if (e.target.closest('[data-all]')) for (const l of shownAlbums()) { if (!isLocked(l)) chosen.add(l.id); }
       else if (e.target.closest('[data-none]')) chosen.clear();
-      else if (e.target.closest('[data-nofilter]')) { for (const k of Object.keys(cf)) cf[k] = ''; drawFilters(); }
+      else if (e.target.closest('[data-nofilter]')) { for (const k of Object.keys(cf)) cf[k] = app.noFilter(k); drawFilters(); }
       else return;
       drawAlbums();
     });
     async function loadCustom(progress) {
-      const jobs = [...chosen], type = cf.fileType, out = [];
+      const jobs = [...chosen], types = cf.fileType, out = [];
       let done = 0, failed = 0;
       const one = async (id) => {
         try {
@@ -329,7 +345,7 @@
       if (failed) { if (failed === jobs.length) throw new Error('The albums could not be loaded. Please try again.'); notice(`${failed} album${failed === 1 ? '' : 's'} could not be loaded and ${failed === 1 ? 'is' : 'are'} left out.`); }
       const once = new Map(); // a favorite may also be in a ticked album. The album's copy has the file's date, so it wins.
       for (const f of out) { const k = `${f.linkId}|${f.path.toLowerCase()}`; if (!once.has(k) || (f.modified && !once.get(k).modified)) once.set(k, f); }
-      return [...once.values()].filter((f) => !type || app.typeOf(f) === type);
+      return [...once.values()].filter((f) => !types.length || types.includes(app.typeOf(f)));
     }
 
     // ================================================================ slide show: the player
