@@ -41,6 +41,7 @@
   };
   const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
   let isAdmin = false;
+  let premium = false;    // unlimited downloads (or an admin): no watermarks, slide shows, photo editor
   let canTagUser = false; // power users and admins tag teams; visitors see the teams only
   let mediaItems = [];    // image/video entries in current folder, for the lightbox
   // Favorites: starred files from any album, shown together under the Favorites node. Keys are "albumId|path".
@@ -60,7 +61,8 @@
   let loadToken = 0;
 
   // ------------------------------------------------------------ filtering
-  function matches(l, skip) {
+  function matches(l, skip, f = filters) { // f: other filters than the page's own (the custom slide show has its own)
+    const filters = f;
     if (filters.q) {
       const hay = [l.alias, l.location, l.city, l.eventType, l.eventSubType, l.league, ...(l.teams || [])].filter(Boolean).join(' ').toLowerCase();
       if (!hay.includes(filters.q.toLowerCase())) return false;
@@ -117,11 +119,13 @@
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
+    const showNode = premiumUi ? `<li class="page-node custom-show"><button type="button" class="album" data-custom-show>
+        <div class="alias"><span aria-hidden="true">▶</span> Custom slide show</div></button></li>` : '';
     // Favorites: right under the album tree.
     const favNode = (filters.team ? `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(filters.team)}" aria-current="${inTeamView() && current.link.team === filters.team && !aboutOpen}">
         <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(filters.team)} <span class="node-count">${taggedCount(filters.team)}</span></div></button></li>` : '')
       + `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${inFav() && !inTeamView() && !aboutOpen}">
-        <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>`;
+        <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>` + showNode;
     if (!shown.length) {
       list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode + socialNode;
       return;
@@ -374,6 +378,7 @@
     const token = ++loadToken;
     const viewer = $('viewer');
     renderCrumbs();
+    lastRender = null; // nothing drawn for this folder yet
     viewer.innerHTML = '<div class="spinner"></div>';
     try {
       const res = await fetch(apiUrl('list', { path: current.path }));
@@ -509,12 +514,15 @@
   }
   // The smallest grid size comes from the server plain: the watermark is drawn over it here (class "wm"). Bigger
   // tiles (1–4 per row) get previews with the watermark burned in.
-  const PLAIN_SIZES = new Set(['w256h256']); // the only size the server sends without a burned-in watermark
+  const PLAIN_SIZES = new Set(['w256h256']); // the only size the server sends everyone without a burned-in watermark
+  // Unlimited visitors get no watermarks: the server decides that itself. The extra `u` only gives their previews other
+  // addresses, so a marked copy kept by the browser isn't shown after someone becomes unlimited.
+  const unmarked = () => (premium ? { u: '1' } : {});
   function fileTile(f, thumbSize, admin) {
     const pic = f.kind === 'image' || f.kind === 'video';
-    const overlay = pic && PLAIN_SIZES.has(thumbSize);
+    const plain = pic && PLAIN_SIZES.has(thumbSize), overlay = plain && !premium;
     const thumb = pic
-      ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '', ...(overlay ? { p: '1' } : {}) }))}">`
+      ? `<img alt="" draggable="false" data-fallback="${f.kind === 'video' ? '🎬' : '🖼'}" data-src="${esc(apiUrl('thumb', { path: f.path, size: thumbSize, v: f.rev || '', ...(plain ? { p: '1' } : unmarked()) }))}">`
       : '<span class="icon">📄</span>';
     // A div, not a <button>: it holds its own download, star and hide buttons.
     return `<div role="button" tabindex="0" class="tile${f.hidden ? ' is-hidden' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)} · ${esc(fmtSize(f.size))}">
@@ -1311,10 +1319,11 @@
   // ------------------------------------------------------------ discourage saving previews
   // Not foolproof (screenshots, developer tools), but stops right-click "Save image", long-press save and drag-out.
   const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
-  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas');
+  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas, .ss-stage *, .ed-stage canvas');
   document.addEventListener('contextmenu', (e) => {
     if (!protectedMedia(e.target)) return;
     e.preventDefault();
+    if (e.target.closest('.ss-stage, .ed-stage')) return;
     signal('save', openFile() || e.target.closest('[data-file]')?.dataset.file);
   });
   document.addEventListener('dragstart', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
@@ -1379,13 +1388,14 @@
       el = document.createElement('img');
       el.alt = item.name;
       el.draggable = false;
-      el.src = apiUrl('thumb', { path: item.path, size: 'w2048h1536', v: item.rev || '' });
+      el.src = apiUrl('thumb', { path: item.path, size: 'w2048h1536', v: item.rev || '', ...unmarked() });
     }
     stage.prepend(el);
     $('lbName').textContent = item.name;
     $('lbName').title = item.name;
     $('lbPos').textContent = `${i + 1} / ${mediaItems.length}`;
     $('lbSize').textContent = item.size != null ? `  ·  ${fmtSize(item.size)}` : '';
+    $('lbEdit').hidden = !premiumUi || item.kind !== 'image';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
     loadFileTags(item);
     $('lbFav').dataset.fav = favKey(item);
@@ -1401,7 +1411,7 @@
     }
     // Warm the next image.
     const next = mediaItems[(i + 1) % mediaItems.length];
-    if (next && next.kind === 'image') new Image().src = apiUrl('thumb', { path: next.path, size: 'w2048h1536', v: next.rev || '', pre: '1' }); // warms the server cache; not counted as a view
+    if (next && next.kind === 'image') new Image().src = apiUrl('thumb', { path: next.path, size: 'w2048h1536', v: next.rev || '', pre: '1', ...unmarked() }); // warms the server cache; not counted as a view
   }
   // Closing by ×, Esc or clicking outside: if opening the photo added a history step, go Back to remove it.
   function userCloseLightbox() {
@@ -1503,6 +1513,7 @@
 
   // ------------------------------------------------------------ events
   $('linkList').addEventListener('click', (e) => {
+    if (e.target.closest('button[data-custom-show]')) { premiumUi?.openCustom(); return; }
     if (e.target.closest('button[data-fav-open]')) { if (!inFav() || inTeamView() || aboutOpen) openFavorites(true); return; }
     const tb = e.target.closest('button[data-team-open]');
     if (tb) { if (!inTeamView() || current.link.team !== tb.dataset.teamOpen || aboutOpen) openTeam(tb.dataset.teamOpen, true); return; }
@@ -2013,11 +2024,10 @@
       $('linkList').innerHTML = '<li class="empty">Could not load albums.</li>';
       return;
     }
-    await Promise.all([loadFavorites(), loadTeams()]);
+    await Promise.all([loadFavorites(), loadTeams(), refreshCredits()]);
     fillMonths();
     refresh();
     openFromHash();
-    await refreshCredits();
     finishPayReturn();
   }
 
@@ -2068,7 +2078,7 @@
     $('viewer').innerHTML = homeHtml;
     updatePaneBar();
   }
-  window.addEventListener('popstate', () => { if (links.length) openFromHash(); });
+  window.addEventListener('popstate', () => { if (premiumUi?.onPop()) return; if (links.length) openFromHash(); });
 
   // ------------------------------------------------------------ email gate
   const gate = $('gate');
@@ -2280,17 +2290,54 @@
     clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.remove('show'), 4500);
   }
+  // ---- unlimited visitors: slide shows and the photo editor (public/premium.js)
+  let premiumUi = null;
+  function setPremium(on) {
+    if (on === premium) return;
+    premium = on;
+    premiumUi ||= on && window.PtpPremium ? window.PtpPremium.create({
+      esc, notice, typeOf, matches, valuesOf, monthLabel, FACETS, lockIcon, fmtDate, collator,
+      config: () => config, links: () => links, favorites: () => favList, teams: () => teamsInfo.counts, pageFilters: () => ({ ...filters }),
+      teamFiles: async (team) => { const r = await fetch('/api/tags/team?' + new URLSearchParams({ team })); if (!r.ok) throw new Error('Could not load the tagged photos.'); return r.json(); },
+      downloaded: () => refreshCredits(),
+    }) : null;
+    if (!on) premiumUi = null;
+    document.body.classList.toggle('premium', Boolean(premiumUi));
+    if (!links.length) return; // still loading: the page is drawn after this
+    renderList();
+    redrawView();
+  }
+  // What's on screen, as slides: Favorites, a team's photos, or the open folder with everything under it.
+  async function slidesOnScreen() {
+    if (inFav()) return mediaItems.map((m) => { const f = favRef.get(m.path); return { ...f, linkId: f.linkId, path: f.path }; });
+    const { link, path } = current, has = lastRender.entries.some((e) => e.type === 'folder');
+    const own = (f) => ({ ...f, linkId: link.id, album: link.alias, albumDate: link.date || '' });
+    if (!has) return mediaItems.filter((m) => !m.hidden).map(own);
+    return (await premiumUi.media(link.id, path)).filter(typeFits).map(own);
+  }
+  $('slideBtn').addEventListener('click', () => {
+    if (!premiumUi || !current) return;
+    if (!lastRender) return notice('Open the album first, then start the slide show.');
+    const link = current.link, path = current.path || '';
+    premiumUi.openShow({ title: link.fav && !link.team ? 'Favorites' : link.alias, log: link.fav ? {} : { id: link.id, path }, load: slidesOnScreen });
+  });
+  $('lbEdit').addEventListener('click', () => {
+    const item = mediaItems[lbIndex];
+    if (!premiumUi || !item) return;
+    const t = target(item.path);
+    premiumUi.openEditor({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
+  });
   async function refreshCredits() {
     try { const r = await fetch('/api/credits/me'); if (r.ok) credits = await r.json(); } catch { /* keep the last known */ }
+    setPremium(Boolean(credits.premium));
     const chip = $('creditsChip');
     const m = credits.mode;
     chip.hidden = !['credits', 'unlimited', 'domain'].includes(m);
     chip.classList.toggle('free', m !== 'credits');
     chip.classList.toggle('empty', m === 'credits' && !credits.balance);
-    chip.textContent = m === 'unlimited' ? 'Unlimited downloads'
-      : m === 'domain' ? 'Free downloads'
+    chip.textContent = m === 'unlimited' || m === 'domain' ? 'Unlimited downloads'
       : `${credits.balance} download${credits.balance === 1 ? '' : 's'} left`;
-    chip.title = m === 'credits' ? 'Buy more downloads' : m === 'domain' ? `Free for @${credits.domain} emails` : '';
+    chip.title = m === 'credits' ? 'Buy more downloads' : m === 'domain' ? `Unlimited for @${credits.domain} emails` : '';
     if (lbIndex >= 0) updateDownloadHint(mediaItems[lbIndex].path);
   }
   // Ask the server whether this file would use a credit; if none left, offer to buy.

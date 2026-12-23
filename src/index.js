@@ -338,6 +338,35 @@ async function listFolder(c, link, folderPath) {
   return value;
 }
 
+// Every photo and video under a folder of the album, subfolders included (for slide shows).
+async function listMedia(c, link, folderPath) {
+  const env = c.env, key = `media|${link.id}|${linkSource(link)}|${folderPath}`;
+  const hit = listCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  if (listCache.size > 500) listCache.clear();
+  let page = await dbxRpc(env, 'files/list_folder', { path: inFolder(link, folderPath), recursive: true, limit: 2000 });
+  const raw = [...page.entries];
+  while (page.has_more && raw.length < 20000) {
+    page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
+    raw.push(...page.entries);
+  }
+  // Only the last part of path_display is sure to have the right capitals, so each folder's own name is used: the paths
+  // then match the ones the album listing gives (and so do the stored previews).
+  const base = inFolder(link, folderPath).toLowerCase();
+  const names = new Map(raw.filter((e) => e['.tag'] === 'folder').map((e) => [e.path_lower, e.name]));
+  const parentOf = (lower) => {
+    let at = base, out = folderPath;
+    for (const seg of lower.slice(base.length).split('/').filter(Boolean).slice(0, -1)) { at += '/' + seg; out += '/' + (names.get(at) || seg); }
+    return out;
+  };
+  const value = raw.filter((e) => e['.tag'] === 'file' && kindOf(e.name) !== 'file').map((e) => {
+    const { kind, name, path, size, rev, modified } = shapeEntry(e, parentOf(e.path_lower));
+    return { kind, name, path, size, rev, modified };
+  });
+  listCache.set(key, { value, exp: Date.now() + LIST_TTL });
+  return value;
+}
+
 // ---------------------------------------------------------------- visitors & credits
 // `credits` is set up just below; the visitor code only calls this after a sign-in, by which time it exists.
 const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, requireVisitorColumn, visitorColumns, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
@@ -374,6 +403,11 @@ async function requireUnlocked(c, next) {
   const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
   if (!link || isUnlocked(c, link)) return next(); // unknown ids are handled (404) by the route
   return c.json({ error: 'This album needs a password.', locked: true }, 403);
+}
+
+async function requirePremium(c, next) {
+  if (await credits.isPremium(c)) return next();
+  return c.json({ error: 'This is for visitors with unlimited downloads.' }, 403);
 }
 
 // ---------------------------------------------------------------- hidden folders and files
@@ -878,6 +912,29 @@ app.get('/api/dropbox/list', requireVisitor, requireUnlocked, requireShown, requ
   return c.json({ ...result, entries, admin: true, insideHidden: isHidden(link, p) });
 }));
 
+// ---------------------------------------------------------------- unlimited visitors: slide shows and edited downloads
+app.get('/api/premium/media', requireVisitor, requirePremium, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id'));
+  const files = await listMedia(c, link, normPath(c.req.query('path')));
+  return c.json(files.filter((f) => !isHidden(link, f.path))); // hidden files stay out of slide shows, the admin's too
+}));
+
+// Activity: a slide show is one entry (not one per photo), as is an edited photo saved from its preview.
+app.post('/api/premium/log', requireVisitor, requirePremium, wrap(async (c) => {
+  const b = await body(c);
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  let p = '';
+  try { p = normPath(typeof b.path === 'string' ? b.path.slice(0, 1000) : ''); } catch { return c.json({ error: 'Bad request.' }, 400); }
+  if (link && (!isUnlocked(c, link) || isHidden(link, p))) return c.json({ error: 'Bad request.' }, 400);
+  if (b.kind === 'slideshow') {
+    const n = Math.max(0, Math.min(100000, Math.floor(Number(b.count)) || 0));
+    const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
+    track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
+  } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
+  else return c.json({ error: 'Bad request.' }, 400);
+  return c.json({ ok: true });
+}));
+
 // Hide (or show again) a folder or file inside an album.
 app.put('/api/admin/links/:id/hidden', requireAdmin, async (c) => {
   const b = await body(c);
@@ -1177,7 +1234,8 @@ app.put('/api/admin/tagging', requireSection('tags'), async (c) => {
 
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;
-// every bigger size has it burned in, whatever the page or a hand-edited address asks for.
+// every bigger size has it burned in, whatever the page or a hand-edited address asks for (except for visitors with
+// unlimited downloads: the server checks that itself).
 const PLAIN_SIZE = 'w256h256';
 
 // A file opened in the admin page's Activity popup (look=1): not recorded as a view, or the log would fill with its own readers.
@@ -1199,7 +1257,9 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // gets a new preview.
   // The admin popup doesn't know the rev, so it is looked up: that finds the preview the gallery already made.
   const rev = look ? String((await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, p) })).rev || '') : typeof q.v === 'string' ? q.v.slice(0, 64) : '';
-  const large = size !== PLAIN_SIZE; // burned-in tiled watermark
+  // Unlimited visitors get every size without the watermark (kept apart from the marked ones). The admin popup shows
+  // the picture other visitors get, which is usually already made.
+  const large = size !== PLAIN_SIZE && (look || !(await credits.isPremium(c))); // burned-in tiled watermark
   const key = crypto.createHash('sha256').update(`${linkSource(link)}|${p}|${size}|${rev}|${large ? WM_TILED_VERSION : PLAIN_VERSION}`).digest('hex');
   const cacheKey = new Request(`${new URL(c.req.url).origin}/__thumbs/${key}.jpg`);
   const cache = caches.default;
@@ -1223,7 +1283,7 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   let marked = plain;
   if (large) {
     // Every size but the smallest gets the watermark repeated all over (one Cloudflare Images transformation, once);
-    // it is never sent without it. The smallest grid thumbnail needs no transformation at all.
+    // other visitors never get it without. The smallest grid thumbnail needs no transformation at all.
     try {
       marked = await (await addWatermark(c.env, plain, new URL(c.req.url).origin, { tiled: true })).arrayBuffer();
     } catch (err) {
@@ -1281,7 +1341,7 @@ app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requ
   const upstream = await dbxContent(c.env, 'files/download', { path: inFolder(link, p) }, range ? { Range: range } : {});
   if (isOriginal && upstream.ok) { // only once Dropbox is actually sending it
     const how = await credits.chargeDownload(c, link, p, check.mode);
-    if (download) track(c, how === 'again' ? 'download_again' : 'download', link, p);
+    if (download) track(c, how === 'again' ? 'download_again' : 'download', link, p, '', c.req.query('edited') ? 'edited' : '');
   }
 
   let name = p.split('/').pop();

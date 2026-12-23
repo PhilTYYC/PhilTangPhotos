@@ -1,0 +1,788 @@
+// For visitors with unlimited downloads (and admins): slide shows, custom slide shows from any albums, and the photo
+// editor behind "Edit and download". app.js creates this once it knows the visitor is unlimited; the server checks it too.
+(() => {
+  'use strict';
+
+  const PREVIEW = 'w2048h1536';
+  // The preview's address, as app.js builds it (so both share the browser's copy). `pre`: not counted as a photo view.
+  const previewUrl = (it) => '/api/dropbox/thumb?' + new URLSearchParams({ id: it.linkId, path: it.path, size: PREVIEW, v: it.rev || '', pre: '1', u: '1' });
+  const fileUrl = (it, extra = {}) => '/api/dropbox/file?' + new URLSearchParams({ id: it.linkId, path: it.path, ...extra });
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const postLog = (b) => fetch('/api/premium/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).catch(() => {});
+  const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const I = {
+    prev: svg('<path d="m15 5-7 7 7 7"/>'), next: svg('<path d="m9 5 7 7-7 7"/>'),
+    play: svg('<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>'), pause: svg('<path d="M8 5v14M16 5v14"/>'),
+    full: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'), unfull: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
+    close: svg('<path d="M6 6l12 12M18 6 6 18"/>'), rotate: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'), flip: svg('<path d="M7 4 4 7l3 3M4 7h12a4 4 0 0 1 4 4M17 20l3-3-3-3M20 17H8a4 4 0 0 1-4-4"/>'),
+  };
+
+  // ================================================================ picture adjustments
+  // Plain arithmetic on the pixels, the same code for the editor's small preview and the full-size file, so what is saved
+  // is what was shown. Every setting is -100…100 (0 = no change); a filter is a set of the same settings.
+  const ADJUST = [['bright', 'Brightness'], ['contrast', 'Contrast'], ['highlights', 'Highlights'], ['shadows', 'Shadows'],
+    ['sat', 'Saturation'], ['warm', 'Warmth'], ['tint', 'Tint']];
+  const FILTERS = [
+    ['none', 'Original', {}],
+    ['vivid', 'Vivid', { sat: 35, contrast: 18, shadows: 10 }],
+    ['punch', 'Game day', { sat: 18, contrast: 32, shadows: 25, highlights: -15 }],
+    ['warm', 'Warm', { warm: 35, sat: 8 }],
+    ['golden', 'Golden hour', { warm: 60, tint: 12, sat: 10, bright: 6, contrast: -6, fade: 15 }],
+    ['cool', 'Cool', { warm: -38, contrast: 8 }],
+    ['cinema', 'Cinema', { split: 60, contrast: 18, sat: -8, highlights: -15 }],
+    ['faded', 'Faded', { fade: 60, sat: -22, contrast: -12, bright: 5 }],
+    ['vintage', 'Vintage', { sepia: 45, fade: 45, warm: 12, contrast: 8 }],
+    ['sepia', 'Sepia', { sepia: 100 }],
+    ['bw', 'B&W', { sat: -100 }],
+    ['noir', 'Noir', { sat: -100, contrast: 50, shadows: -20 }],
+  ];
+  // Works out a 3×3 colour matrix and a tone curve per channel. Returns null when nothing changes.
+  function recipe(adj, filterKey, strength) {
+    const f = FILTERS.find(([k]) => k === filterKey)?.[2] || {}, s = {};
+    for (const k of ['bright', 'contrast', 'highlights', 'shadows', 'sat', 'warm', 'tint', 'sepia', 'fade', 'split']) s[k] = ((adj[k] || 0) + (f[k] || 0) * strength / 100) / 100;
+    if (Object.values(s).every((v) => !v)) return null;
+    const mul = (a, b) => a.map((_, i) => { const r = i / 3 | 0, c = i % 3; return a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6]; });
+    const k = s.sat < 0 ? Math.max(0, 1 + s.sat) : 1 + s.sat, L = [0.2126, 0.7152, 0.0722]; // saturation around the grey
+    let m = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => L[c] * (1 - k) + (r === c ? k : 0)));
+    if (s.sepia) {
+      const p = clamp(s.sepia, 0, 1), S = [0.393, 0.769, 0.189, 0.349, 0.686, 0.168, 0.272, 0.534, 0.131];
+      m = mul(S.map((v, i) => v * p + (i % 4 ? 0 : 1 - p)), m);
+    }
+    m = mul([1 + 0.22 * s.warm + 0.06 * s.tint, 0, 0, 0, 1 - 0.14 * s.tint, 0, 0, 0, 1 - 0.28 * s.warm + 0.06 * s.tint], m);
+    const gamma = 2 ** -s.bright, gain = s.contrast < 0 ? 1 + 0.7 * s.contrast : 1 + s.contrast;
+    const curves = [1, 0, -1].map((side) => {
+      const lut = new Uint8ClampedArray(256);
+      for (let i = 0; i < 256; i++) {
+        let x = (i / 255) ** gamma;
+        x += clamp(s.shadows, -1, 1) * x * (1 - x) ** 3 * 1.6 * (s.shadows < 0 ? 0.6 : 1);
+        x += clamp(s.highlights, -1, 1) * (1 - x) * x ** 3 * 1.6 * (s.highlights > 0 ? 0.6 : 1);
+        x = (x - 0.5) * gain + 0.5;
+        x += side * s.split * 0.12 * (clamp(x, 0, 1) - 0.45); // warm highlights, blue shadows
+        const fade = clamp(s.fade, 0, 1) * 0.18;
+        lut[i] = 255 * (fade + clamp(x, 0, 1) * (1 - fade * 1.3));
+      }
+      return lut;
+    });
+    return { m, curves };
+  }
+  function applyRecipe(src, dst, r) {
+    if (!r) { if (src !== dst) dst.set(src); return; }
+    const [a, b, c, d, e, f, g, h, i] = r.m, [R, G, B] = r.curves;
+    const byte = (v) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
+    for (let p = 0; p < src.length; p += 4) {
+      const x = src[p], y = src[p + 1], z = src[p + 2];
+      dst[p] = R[byte(a * x + b * y + c * z)];
+      dst[p + 1] = G[byte(d * x + e * y + f * z)];
+      dst[p + 2] = B[byte(g * x + h * y + i * z)];
+      dst[p + 3] = src[p + 3];
+    }
+  }
+  // Draws a picture turned by `rot` quarter turns into a W×H space (its size after turning), moved by -x, -y.
+  function drawTurned(g, img, rot, W, H, x = 0, y = 0) {
+    g.save();
+    g.translate(-x, -y);
+    if (rot === 1) { g.translate(W, 0); g.rotate(Math.PI / 2); }
+    else if (rot === 2) { g.translate(W, H); g.rotate(Math.PI); }
+    else if (rot === 3) { g.translate(0, H); g.rotate(-Math.PI / 2); }
+    g.imageSmoothingQuality = 'high';
+    if (rot % 2) g.drawImage(img, 0, 0, H, W); else g.drawImage(img, 0, 0, W, H);
+    g.restore();
+  }
+  // A photo ready to draw. Previews can fail for a moment when Dropbox is busy, so it tries a few times.
+  async function loadImage(url, tries = 3, alive = () => true) {
+    for (let n = 0; ; n++) {
+      const img = new Image();
+      img.draggable = false; img.alt = '';
+      const ok = await new Promise((r) => { img.onload = () => r(true); img.onerror = () => r(false); img.src = n ? `${url}&retry=${n}` : url; });
+      if (ok) return img;
+      if (n + 1 >= tries || !alive()) throw new Error('This photo could not be loaded.');
+      await wait(1200 * (n + 1));
+    }
+  }
+
+  function create(app) {
+    const { esc, notice } = app;
+    const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+
+    // ---------------------------------------------------------------- opening and closing
+    // The player and the editor each add a step to the browser history, so Back closes them and nothing else.
+    let layer = null; // { shut, key }
+    let ignorePop = false;
+    function openLayer(shut, key) {
+      if (layer) { layer.shut(); layer = { shut, key }; return; } // one replaces the other: same step
+      layer = { shut, key };
+      history.pushState(null, '', location.href);
+    }
+    function closeLayer() {
+      if (!layer) return;
+      const l = layer; layer = null;
+      l.shut();
+      ignorePop = true;
+      history.back();
+    }
+    // app.js calls this on Back/Forward: true = it was only one of these closing.
+    function onPop() {
+      if (ignorePop) { ignorePop = false; return true; }
+      if (!layer) return false;
+      const l = layer; layer = null;
+      l.shut();
+      return true;
+    }
+    // Keys go to whatever is open here, not to the photo viewer underneath.
+    document.addEventListener('keydown', (e) => {
+      const dlg = document.querySelector('.show-dlg:not([hidden])');
+      if (dlg) { if (e.key === 'Escape') { e.stopImmediatePropagation(); dlg.hidden = true; } return; }
+      if (!layer) return;
+      e.stopImmediatePropagation();
+      layer.key(e);
+    }, true);
+
+    // ================================================================ slide show: settings
+    const prefs = { secs: 5, repeat: false, order: 'asc' };
+    try { Object.assign(prefs, JSON.parse(localStorage.getItem('ptp_slideshow') || '{}')); } catch { /* first time */ }
+    const goodSecs = (v) => clamp(Math.round(Number(v)) || 5, 1, 120);
+    prefs.secs = goodSecs(prefs.secs);
+    const savePrefs = () => { try { localStorage.setItem('ptp_slideshow', JSON.stringify(prefs)); } catch { /* private mode */ } };
+    const ORDERS = [['asc', 'Date, oldest first'], ['desc', 'Date, newest first'], ['random', 'Random']];
+    const optionFields = () => `
+      <label class="so-secs">Seconds per photo <input type="number" min="1" max="120" step="1" data-so="secs" value="${prefs.secs}"></label>
+      <label class="so-order">Order <select data-so="order">${ORDERS.map(([k, t]) => `<option value="${k}"${prefs.order === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="check so-repeat"><input type="checkbox" data-so="repeat"${prefs.repeat ? ' checked' : ''}> Repeat</label>`;
+    function readOption(input) {
+      const k = input.dataset.so;
+      if (k === 'secs') { prefs.secs = goodSecs(input.value); input.value = prefs.secs; }
+      else if (k === 'order') prefs.order = input.value;
+      else if (k === 'repeat') prefs.repeat = input.checked;
+      savePrefs();
+      return k;
+    }
+
+    // Album date first, then the file's own date, then its name (camera numbers run in shooting order).
+    function byDate(a, b) {
+      if (a.linkId !== b.linkId) {
+        const x = a.albumDate || '', y = b.albumDate || '';
+        return (!x - !y) || x.localeCompare(y) || (a.album || '').localeCompare(b.album || '') || a.linkId.localeCompare(b.linkId);
+      }
+      return (a.modified && b.modified ? a.modified.localeCompare(b.modified) : 0) || app.collator.compare(a.path, b.path);
+    }
+    function shuffle(list) {
+      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+      return list;
+    }
+    function arrange(list) {
+      if (prefs.order === 'random') return shuffle([...list]);
+      const out = [...list].sort(byDate);
+      return prefs.order === 'desc' ? out.reverse() : out;
+    }
+
+    async function media(id, path = '') {
+      const res = await fetch('/api/premium/media?' + new URLSearchParams({ id, path }));
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not load this album.');
+      return d;
+    }
+
+    // ================================================================ slide show: the settings window
+    const showDlg = el(`<div class="gate buy show-dlg" role="dialog" aria-modal="true" aria-labelledby="showTitle" hidden><div class="gate-card">
+      <button class="buy-close" type="button" data-x aria-label="Close" title="Close">×</button>
+      <h2 id="showTitle"></h2><p data-intro></p>
+      <div class="cs-pick" data-pick hidden></div>
+      <div class="so-row" data-options></div>
+      <p class="hint so-note">Videos always play to the end.</p>
+      <div class="error" data-err role="alert"></div>
+      <div class="so-foot"><span class="hint" data-count></span><button class="btn primary" type="button" data-start>Start slide show</button></div>
+    </div></div>`);
+    document.body.append(showDlg);
+    const dq = (s) => showDlg.querySelector(s);
+    let request = null; // { title, log, load }
+    let startN = 0;
+    const closeDlg = () => { showDlg.hidden = true; startN++; };
+    dq('[data-x]').addEventListener('click', closeDlg);
+    showDlg.addEventListener('mousedown', (e) => { if (e.target === showDlg) closeDlg(); });
+    dq('[data-options]').addEventListener('change', (e) => { if (e.target.dataset.so) readOption(e.target); });
+    function openDlg(title, intro, wide) {
+      startN++;
+      dq('#showTitle').textContent = title;
+      dq('[data-intro]').textContent = intro; dq('[data-intro]').hidden = !intro;
+      dq('[data-options]').innerHTML = optionFields();
+      dq('[data-err]').textContent = ''; dq('[data-count]').textContent = '';
+      dq('[data-start]').disabled = false; dq('[data-start]').textContent = 'Start slide show';
+      dq('[data-pick]').hidden = !wide;
+      showDlg.classList.toggle('wide', wide);
+      showDlg.hidden = false;
+    }
+    function openShow(req) {
+      request = req;
+      openDlg('Slide show', req.title, false);
+      dq('[data-start]').focus();
+    }
+    dq('[data-start]').addEventListener('click', async () => {
+      const btn = dq('[data-start]'), mine = ++startN;
+      dq('[data-options]').querySelectorAll('[data-so]').forEach(readOption);
+      btn.disabled = true; btn.textContent = 'Loading…';
+      dq('[data-err]').textContent = '';
+      try {
+        const slides = (await request.load((text) => { if (mine === startN) dq('[data-count]').textContent = text; }))
+          .filter((s) => (s.kind === 'image' || s.kind === 'video') && s.linkId);
+        if (mine !== startN) return; // closed meanwhile
+        if (!slides.length) throw new Error('There are no photos or videos here to show.');
+        showDlg.hidden = true;
+        play(request.title, slides, request.log);
+      } catch (err) {
+        if (mine === startN) dq('[data-err]').textContent = err.message;
+      } finally {
+        if (mine === startN) { btn.disabled = false; btn.textContent = 'Start slide show'; if (request.custom) paintCount(); }
+      }
+    });
+
+    // ================================================================ custom slide show: pick albums, Favorites, a team's photos
+    // Its own copy of the page's filters, so narrowing the choice here doesn't change what the page shows.
+    const chosen = new Set(); // album ids, 'fav', 'team:<name>'
+    let cf = {}; // the filters in this window
+    const TITLES = { eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City' };
+    const isLocked = (l) => Boolean(l.locked && !l.unlocked);
+    const teamCount = (team) => { const n = app.teams(), k = Object.keys(n).find((t) => t.toLowerCase() === team.toLowerCase()); return k ? n[k] : 0; };
+    const cfMatches = (l, skip) => app.matches(l, skip, cf);
+    const shownAlbums = () => app.links().filter((l) => cfMatches(l)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.alias.localeCompare(b.alias));
+
+    function openCustom() {
+      cf = app.pageFilters();
+      for (const id of [...chosen]) if (id !== 'fav' && !id.startsWith('team:') && !app.links().some((l) => l.id === id && !isLocked(l))) chosen.delete(id);
+      request = { title: 'Custom slide show', log: {}, load: loadCustom, custom: true };
+      openDlg('Custom slide show', 'Tick the albums to include. The filters narrow the list; albums you have ticked stay ticked.', true);
+      dq('[data-pick]').innerHTML = `<details class="cs-fold"${matchMedia('(max-width: 760px)').matches ? '' : ' open'}><summary>Filters <span data-fcount></span></summary><div class="cs-filters" data-filters></div></details>
+        <div class="cs-tools"><button type="button" class="link-btn" data-all></button><button type="button" class="link-btn" data-none>Clear ticks</button><button type="button" class="link-btn" data-nofilter>Clear filters</button></div>
+        <div class="cs-list" data-list></div>`;
+      drawFilters(); drawAlbums();
+    }
+    function drawFilters() {
+      const all = app.links();
+      const months = [...new Set(all.map((l) => (l.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
+      const month = (k, blank) => `<select data-cf="${k}" aria-label="${k === 'from' ? 'From month' : 'To month'}"><option value="">${blank}</option>${months.map((m) => `<option value="${m}"${cf[k] === m ? ' selected' : ''}>${esc(app.monthLabel(m))}</option>`).join('')}</select>`;
+      let html = `<label class="cs-wide">Search<input type="text" data-cf="q" value="${esc(cf.q)}" placeholder="Name, place, event…"></label>
+        <div class="cs-wide cs-dates"><span>Date range</span><div class="month-range">${month('from', 'Earliest')}<span>to</span>${month('to', 'Latest')}</div></div>`;
+      for (const [k, title] of Object.entries(TITLES)) {
+        const n = new Map();
+        for (const l of all) if (cfMatches(l, k)) for (const v of app.valuesOf(l, k)) n.set(v, (n.get(v) || 0) + 1);
+        if (k === 'team') for (const [t, c] of Object.entries(app.teams())) if (c > 0 && ![...n.keys()].some((v) => v.toLowerCase() === t.toLowerCase())) n.set(t, 0);
+        if (cf[k] && !n.has(cf[k])) n.set(cf[k], 0);
+        if (!n.size) continue;
+        html += `<label>${title}<select data-cf="${k}"><option value="">${app.FACETS[k].all}</option>${[...n.keys()].sort((a, b) => a.localeCompare(b))
+          .map((v) => `<option value="${esc(v)}"${cf[k] === v ? ' selected' : ''}>${esc(v)} (${n.get(v) || 'tagged photos'})</option>`).join('')}</select></label>`;
+      }
+      const types = [...new Set(Object.values(app.config().fileTypes || {}))].sort((a, b) => a.localeCompare(b));
+      html += `<label>File type<select data-cf="fileType"><option value="">All file types</option>${types.map((t) => `<option value="${esc(t)}"${cf.fileType === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+      dq('[data-filters]').innerHTML = html;
+    }
+    function drawAlbums() {
+      const row = (id, name, meta, n, off) => `<label class="cs-row${off ? ' off' : ''}"><input type="checkbox" data-src="${esc(id)}"${chosen.has(id) && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
+        <span class="cs-name">${name}</span><span class="cs-meta">${meta}</span>${n === '' ? '' : `<span class="node-count">${n}</span>`}</label>`;
+      const favN = app.favorites().filter((f) => !f.locked).length, albums = shownAlbums();
+      let html = row('fav', '★ Favorites', '', favN, !favN);
+      if (cf.team && teamCount(cf.team)) html += row(`team:${cf.team}`, `Tagged photos · ${esc(cf.team)}`, '', teamCount(cf.team), false);
+      html += albums.map((l) => row(l.id, app.lockIcon(l) + esc(l.alias), [l.date && app.fmtDate(l.date), l.location].filter(Boolean).map(esc).join(' · ') + (isLocked(l) ? ' (open it and enter its password first)' : ''), '', isLocked(l))).join('');
+      if (!albums.length) html += '<p class="hint">No albums match these filters.</p>';
+      dq('[data-list]').innerHTML = html;
+      dq('[data-all]').textContent = `Tick all ${albums.filter((l) => !isLocked(l)).length} shown`;
+      const active = Object.values(cf).filter(Boolean).length;
+      dq('[data-nofilter]').hidden = !active;
+      dq('[data-fcount]').textContent = active ? `(${active})` : '';
+      paintCount();
+    }
+    function paintCount() {
+      const seen = new Set([...dq('[data-list]').querySelectorAll('[data-src]')].map((b) => b.dataset.src));
+      const hiddenN = [...chosen].filter((id) => !seen.has(id)).length;
+      dq('[data-count]').textContent = `${chosen.size} selected${hiddenN ? ` (${hiddenN} not in this list)` : ''}`;
+      dq('[data-start]').disabled = !chosen.size;
+    }
+    dq('[data-pick]').addEventListener('change', (e) => {
+      const { src, cf: k } = e.target.dataset;
+      if (src) { if (e.target.checked) chosen.add(src); else chosen.delete(src); paintCount(); }
+      else if (k && k !== 'q') { cf[k] = e.target.value; drawFilters(); drawAlbums(); dq(`[data-cf="${k}"]`)?.focus(); }
+    });
+    dq('[data-pick]').addEventListener('input', (e) => { if (e.target.dataset.cf === 'q') { cf.q = e.target.value.trim(); drawAlbums(); } });
+    dq('[data-pick]').addEventListener('click', (e) => {
+      if (e.target.closest('[data-all]')) for (const l of shownAlbums()) { if (!isLocked(l)) chosen.add(l.id); }
+      else if (e.target.closest('[data-none]')) chosen.clear();
+      else if (e.target.closest('[data-nofilter]')) { for (const k of Object.keys(cf)) cf[k] = ''; drawFilters(); }
+      else return;
+      drawAlbums();
+    });
+    async function loadCustom(progress) {
+      const jobs = [...chosen], type = cf.fileType, out = [];
+      let done = 0, failed = 0;
+      const one = async (id) => {
+        try {
+          if (id === 'fav') out.push(...app.favorites().filter((f) => !f.locked));
+          else if (id.startsWith('team:')) out.push(...(await app.teamFiles(id.slice(5))).filter((f) => !f.locked));
+          else {
+            const l = app.links().find((x) => x.id === id);
+            if (l) out.push(...(await media(id)).map((f) => ({ ...f, linkId: id, album: l.alias, albumDate: l.date || '' })));
+          }
+        } catch { failed++; }
+        progress(`Loading ${Math.min(++done + 1, jobs.length)} of ${jobs.length}…`);
+      };
+      progress(`Loading 1 of ${jobs.length}…`);
+      const queue = [...jobs];
+      await Promise.all([0, 1, 2].map(async () => { while (queue.length) await one(queue.shift()); })); // three at a time: Dropbox turns away bursts
+      if (failed) { if (failed === jobs.length) throw new Error('The albums could not be loaded. Please try again.'); notice(`${failed} album${failed === 1 ? '' : 's'} could not be loaded and ${failed === 1 ? 'is' : 'are'} left out.`); }
+      const once = new Map(); // a favorite may also be in a ticked album. The album's copy has the file's date, so it wins.
+      for (const f of out) { const k = `${f.linkId}|${f.path.toLowerCase()}`; if (!once.has(k) || (f.modified && !once.get(k).modified)) once.set(k, f); }
+      return [...once.values()].filter((f) => !type || app.typeOf(f) === type);
+    }
+
+    // ================================================================ slide show: the player
+    const ss = el(`<div class="ss" role="dialog" aria-modal="true" aria-label="Slide show" hidden>
+      <div class="ss-stage"></div>
+      <div class="ss-bar">
+        <span class="ss-title"></span><span class="ss-pos"></span>
+        <span class="ss-ctl"><button class="btn icon-btn" type="button" data-a="prev" aria-label="Previous" title="Previous">${I.prev}</button>
+        <button class="btn icon-btn" type="button" data-a="toggle"></button>
+        <button class="btn icon-btn" type="button" data-a="next" aria-label="Next" title="Next">${I.next}</button></span>
+        <span class="ss-opts"></span>
+        <span class="ss-end"><button class="btn icon-btn" type="button" data-a="full"></button>
+        <button class="btn icon-btn" type="button" data-a="close" aria-label="Close slide show" title="Close">${I.close}</button></span>
+      </div>
+      <div class="ss-msg" role="status" hidden></div></div>`);
+    document.body.append(ss);
+    const sq = (s) => ss.querySelector(s), stage = sq('.ss-stage');
+    let slides = [], at = 0, playing = false, token = 0, timer = null, misses = 0, title = '', warm = null, shownAt = -1, awake = null;
+
+    function play(name, list, log = {}) {
+      title = name; slides = arrange(list); at = 0; misses = 0; playing = true; shownAt = -1;
+      stage.replaceChildren();
+      sq('.ss-opts').innerHTML = optionFields();
+      sq('.ss-title').textContent = name;
+      ss.hidden = false;
+      openLayer(shutShow, showKey);
+      setFull(false); paintBar(); keepAwake();
+      postLog({ kind: 'slideshow', title: name, count: list.length, ...log });
+      show(0);
+      sq('[data-a="toggle"]').focus();
+    }
+    function shutShow() {
+      token++; clearTimeout(timer); playing = false; warm = null;
+      dropMedia(stage.querySelectorAll('.ss-slide'));
+      if (document.fullscreenElement === ss) document.exitFullscreen().catch(() => {});
+      ss.hidden = true; ss.classList.remove('full', 'wake');
+      slides = [];
+      awake?.release?.().catch(() => {}); awake = null;
+    }
+    function dropMedia(nodes) {
+      for (const n of nodes) {
+        const v = n.querySelector('video'), a = n.querySelector('.avi-player');
+        if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+        if (a) a.destroy();
+        n.remove();
+      }
+    }
+    // Keeps the screen from dimming while the show plays (where the browser allows it).
+    async function keepAwake() {
+      try { if (!ss.hidden && playing && document.visibilityState === 'visible' && (!awake || awake.released)) awake = await navigator.wakeLock?.request('screen'); } catch { /* not allowed: fine */ }
+      if (ss.hidden && awake) { awake.release().catch(() => {}); awake = null; }
+    }
+    document.addEventListener('visibilitychange', keepAwake);
+
+    function paintBar() {
+      const b = sq('[data-a="toggle"]'), f = sq('[data-a="full"]'), full = ss.classList.contains('full');
+      b.innerHTML = playing ? I.pause : I.play; b.title = playing ? 'Pause' : 'Play'; b.setAttribute('aria-label', b.title);
+      f.innerHTML = (full ? I.unfull : I.full) + (full ? '<span>Exit full screen</span>' : ''); f.title = full ? 'Exit full screen' : 'Full screen'; f.setAttribute('aria-label', f.title);
+      f.classList.toggle('icon-btn', !full);
+      sq('.ss-pos').textContent = slides.length ? `${at + 1} / ${slides.length}` : '';
+    }
+    function message(text) { const m = sq('.ss-msg'); m.textContent = text; m.hidden = !text; }
+
+    async function show(i) {
+      const mine = ++token, it = slides[i];
+      clearTimeout(timer);
+      at = i; paintBar();
+      const box = document.createElement('div');
+      box.className = 'ss-slide';
+      let video = null;
+      const failed = () => {
+        if (mine !== token) return;
+        dropMedia([box]);
+        if (!playing) return message('This one could not be loaded.');
+        if (++misses >= Math.min(5, slides.length)) { playing = false; paintBar(); wake(); return message('The photos could not be loaded. Check your connection, then press play.'); }
+        timer = setTimeout(() => advance(), 400);
+      };
+      if (it.kind === 'video') {
+        const avi = /\.avi$/i.test(it.name) && window.AviPlayer;
+        video = avi ? window.AviPlayer.create(fileUrl(it), { autoplay: playing }) : document.createElement('video');
+        if (!avi) { video.playsInline = true; video.preload = 'auto'; video.disablePictureInPicture = true; video.src = fileUrl(it); }
+        video.addEventListener('ended', () => { if (mine === token) { misses = 0; if (playing) advance(); } });
+        video.addEventListener(avi ? 'failed' : 'error', () => { if (video.isConnected || mine === token) failed(); });
+        box.append(video);
+      } else {
+        try { box.append(warm?.path === it.path && warm.linkId === it.linkId ? await warm.img : await loadImage(previewUrl(it), 3, () => mine === token)); }
+        catch { return failed(); }
+        if (mine !== token) return;
+        misses = 0;
+      }
+      message('');
+      const old = [...stage.querySelectorAll('.ss-slide')];
+      for (const o of old) { const v = o.querySelector('video'); if (v) v.pause(); o.querySelector('.avi-player')?.pause(); }
+      stage.append(box);
+      shownAt = i;
+      requestAnimationFrame(() => requestAnimationFrame(() => { box.classList.add('in'); old.forEach((o) => o.classList.remove('in')); }));
+      setTimeout(() => dropMedia(old), 700);
+      if (video) { if (playing) startVideo(video); } else if (playing) schedule();
+      // Get the next photo ready, so slides change on time.
+      const next = slides[(i + 1) % slides.length];
+      if (next && next !== it && next.kind === 'image') { warm = { path: next.path, linkId: next.linkId, img: loadImage(previewUrl(next), 3, () => !ss.hidden) }; warm.img.catch(() => {}); }
+    }
+    function startVideo(v) {
+      const r = v.play?.();
+      if (v.tagName !== 'VIDEO') return;
+      r?.catch((err) => { // the browser blocks sound until a click: play without it rather than stop the show
+        if (err.name !== 'NotAllowedError' || !v.isConnected) return;
+        v.muted = true; v.play().catch(() => {});
+        message('Tap the video to turn its sound on.');
+        v.addEventListener('click', () => { v.muted = false; message(''); }, { once: true });
+      });
+    }
+    function schedule() { clearTimeout(timer); timer = setTimeout(() => advance(), prefs.secs * 1000); }
+    const currentVideo = () => stage.querySelector('.ss-slide:last-child video, .ss-slide:last-child .avi-player');
+    // To the next slide; at the end, start over (Repeat) or stop on the last one.
+    function advance() {
+      if (at + 1 < slides.length) return show(at + 1);
+      if (prefs.repeat) {
+        if (prefs.order === 'random' && slides.length > 2) { const last = slides[at]; do shuffle(slides); while (slides[0] === last); }
+        if (slides.length === 1 && slides[0].kind === 'image') return schedule();
+        return show(0);
+      }
+      playing = false; paintBar(); wake();
+    }
+    function toggle() {
+      playing = !playing; paintBar(); misses = 0;
+      const v = shownAt === at ? currentVideo() : null;
+      if (!playing) { clearTimeout(timer); v?.pause(); return; }
+      keepAwake();
+      if (shownAt !== at) return show(at);                      // it failed to load: try again
+      if (v && !(v.ended || v.aviState?.().ended)) return startVideo(v);
+      if (at + 1 >= slides.length && !v) return prefs.repeat ? schedule() : show(0); // stopped at the end: from the top
+      if (v) return at + 1 >= slides.length ? show(0) : advance();
+      schedule();
+    }
+    const step = (d) => { misses = 0; show((at + d + slides.length) % slides.length); };
+
+    // ---- full screen: every toolbar goes; moving the mouse or touching brings the bar down from the top for a moment.
+    // iPhones have no full screen for pages, so there the show just fills the page without its bar.
+    let wakeTimer = null, lastX = -1, lastY = -1;
+    function wake() {
+      ss.classList.add('wake');
+      clearTimeout(wakeTimer);
+      wakeTimer = setTimeout(() => {
+        if (sq('.ss-bar').matches(':hover') && matchMedia('(hover: hover)').matches || sq('.ss-opts').contains(document.activeElement)) return wake();
+        ss.classList.remove('wake');
+      }, 2500);
+    }
+    function setFull(on) {
+      ss.classList.toggle('full', on);
+      ss.classList.remove('wake'); clearTimeout(wakeTimer);
+      if (on) document.activeElement?.blur?.();
+      paintBar();
+    }
+    async function toggleFull() {
+      const on = !ss.classList.contains('full');
+      if (!on) { if (document.fullscreenElement) await document.exitFullscreen().catch(() => {}); setFull(false); return; }
+      setFull(true); // at once: where the browser refuses or never answers, the show fills the page instead
+      ss.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {});
+    }
+    document.addEventListener('fullscreenchange', () => { if (!ss.hidden && !document.fullscreenElement) setFull(false); });
+    // (Browsers also report a "move" when something appears under a still mouse: only a real one counts.)
+    ss.addEventListener('pointermove', (e) => { if (e.clientX === lastX && e.clientY === lastY) return; const first = lastX < 0; lastX = e.clientX; lastY = e.clientY; if (!first) wake(); });
+    ss.addEventListener('pointerdown', wake);
+
+    ss.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'prev') step(-1); else if (a === 'next') step(1); else if (a === 'toggle') toggle();
+      else if (a === 'full') toggleFull(); else if (a === 'close') closeLayer();
+    });
+    sq('.ss-opts').addEventListener('change', (e) => {
+      const k = readOption(e.target);
+      if (k === 'secs' && playing && !currentVideo()) schedule();
+      if (k === 'order') { // keep the slide on screen; the rest falls in around it
+        const now = slides[at], list = arrange(slides);
+        if (prefs.order === 'random') { list.splice(list.indexOf(now), 1); list.unshift(now); }
+        slides = list; at = shownAt = slides.indexOf(now); paintBar();
+        warm = null;
+      }
+      if (k !== 'secs') e.target.blur();
+    });
+    function showKey(e) {
+      const typing = e.target.matches?.('input[type=number], select');
+      if (e.key === 'Escape') { if (ss.classList.contains('full')) toggleFull(); else closeLayer(); return; }
+      if (typing) return;
+      if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') step(1);
+      else if (e.key === ' ' && !e.target.closest?.('button, input')) { e.preventDefault(); toggle(); }
+      else if (e.key === 'f' && !e.ctrlKey && !e.metaKey) toggleFull();
+      else if (e.key === 'Tab') wake();
+    }
+    // Swipe left / right on touch screens.
+    let sx = null, sy = 0;
+    stage.addEventListener('touchstart', (e) => { sx = e.touches.length === 1 ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (sx === null) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      sx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
+
+    // ================================================================ photo editor
+    // Works on the preview (quick); the full-size original is only fetched, changed and saved when Download is pressed.
+    const RATIOS = [['free', 'Free'], ['orig', 'Original shape'], ['1', 'Square'], ['1.25', '4 × 5 / 8 × 10'], ['1.4', '5 × 7'], ['1.5', '4 × 6'], ['1.29412', '8.5 × 11'], ['1.77778', '16 × 9']];
+    const slider = (k, label, min = -100) => `<label class="ed-slider"><span>${label}</span><output data-out="${k}">0</output><input type="range" min="${min}" max="100" step="1" value="0" data-adj="${k}" aria-label="${label}"></label>`;
+    const ed = el(`<div class="ed" role="dialog" aria-modal="true" aria-label="Edit photo" hidden>
+      <div class="ed-bar"><span class="ed-name"></span>
+        <button class="btn" type="button" data-e="compare" title="Hold to see the photo without the changes">Hold to compare</button>
+        <button class="btn" type="button" data-e="reset">Reset all</button>
+        <button class="btn primary" type="button" data-e="save">Download</button>
+        <button class="btn icon-btn" type="button" data-e="close" aria-label="Close" title="Close">${I.close}</button></div>
+      <div class="ed-stage"><div class="spinner"></div><div class="ed-frame" hidden><canvas></canvas><div class="ed-crop">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}" class="h-${h}"></i>`).join('')}</div></div></div>
+      <div class="ed-side">
+        <section><h3>Crop</h3><div class="ed-croprow"><select data-e="ratio" aria-label="Crop shape">${RATIOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+          <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
+          <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
+          <p class="hint ed-size"></p></section>
+        <section><h3>Filters</h3><div class="ed-filters"></div>${slider('strength', 'Filter strength', 0)}</section>
+        <section><h3>Light and colour</h3>${ADJUST.map(([k, t]) => slider(k, t)).join('')}</section>
+      </div>
+      <div class="ed-status" role="status" hidden></div></div>`);
+    document.body.append(ed);
+    const eq = (s) => ed.querySelector(s), frame = eq('.ed-frame'), canvas = eq('canvas'), cropBox = eq('.ed-crop');
+    const g2 = canvas.getContext('2d', { willReadFrequently: true });
+    let item = null, src = null, base = null, work = null, E = null, edToken = 0, busy = false, edDirty = false;
+    const fresh = () => ({ rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, ratio: 'free', tall: false, filter: 'none', strength: 100, adj: {} });
+    // The photo's size after turning.
+    const turned = (img = src) => { const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height; return E.rot % 2 ? [h, w] : [w, h]; };
+
+    async function openEditor(it) {
+      const mine = ++edToken;
+      item = it; src = null; E = fresh(); busy = false; edDirty = false;
+      eq('.ed-name').textContent = it.name;
+      eq('.ed-stage .spinner').hidden = false; frame.hidden = true;
+      status(''); ed.hidden = false; ed.classList.add('loading');
+      openLayer(() => { edToken++; ed.hidden = true; src = base = work = null; canvas.width = canvas.height = 1; }, (e) => { if (e.key === 'Escape') leaveEditor(); });
+      paintControls();
+      try {
+        const img = await loadImage(previewUrl(it), 3, () => mine === edToken);
+        if (mine !== edToken) return;
+        src = img;
+        eq('.ed-stage .spinner').hidden = true; frame.hidden = false; ed.classList.remove('loading');
+        rebase(); drawChips();
+      } catch (err) { if (mine === edToken) { eq('.ed-stage .spinner').hidden = true; status(err.message, true); } }
+    }
+    function leaveEditor() {
+      if (busy && !confirm('The photo is still being saved. Stop?')) return;
+      if (!busy && edDirty && !confirm('Close without downloading your edited photo?')) return;
+      closeLayer();
+    }
+    function status(text, bad) { const s = eq('.ed-status'); s.textContent = text; s.hidden = !text; s.classList.toggle('bad', Boolean(bad)); }
+    // The small copy being worked on, turned the right way.
+    function rebase() {
+      const [w, h] = turned(), k = Math.min(1, 1500 / Math.max(w, h));
+      canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+      drawTurned(g2, src, E.rot, canvas.width, canvas.height);
+      base = g2.getImageData(0, 0, canvas.width, canvas.height);
+      work = g2.createImageData(canvas.width, canvas.height);
+      fit(); render(); paintCrop();
+    }
+    function fit() {
+      if (!src || ed.hidden) return;
+      const st = eq('.ed-stage'), cs = getComputedStyle(st), W = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const k = Math.min(W / canvas.width, H / canvas.height);
+      frame.style.width = `${Math.max(40, canvas.width * k)}px`; frame.style.height = `${Math.max(40, canvas.height * k)}px`;
+    }
+    addEventListener('resize', fit);
+    let raf = 0;
+    function render(plain = false) {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (!base) return;
+        applyRecipe(base.data, work.data, plain ? null : recipe(E.adj, E.filter, E.strength));
+        g2.putImageData(work, 0, 0);
+      });
+    }
+    function drawChips() {
+      const w = 96, h = 72, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+      c.width = w; c.height = h;
+      const iw = src.naturalWidth, ih = src.naturalHeight, k = Math.max(w / iw, h / ih);
+      g.drawImage(src, (w - iw * k) / 2, (h - ih * k) / 2, iw * k, ih * k);
+      const from = g.getImageData(0, 0, w, h);
+      eq('.ed-filters').replaceChildren(...FILTERS.map(([key, name]) => {
+        const b = el(`<button type="button" class="ed-chip" data-filter="${key}" aria-pressed="${E.filter === key}"><canvas width="${w}" height="${h}"></canvas><span>${esc(name)}</span></button>`);
+        const g3 = b.querySelector('canvas').getContext('2d'), to = g3.createImageData(w, h);
+        applyRecipe(from.data, to.data, recipe({}, key, 100));
+        g3.putImageData(to, 0, 0);
+        return b;
+      }));
+    }
+    function paintControls() {
+      ed.querySelectorAll('[data-adj]').forEach((r) => {
+        const k = r.dataset.adj, v = k === 'strength' ? E.strength : E.adj[k] || 0;
+        r.value = v; eq(`[data-out="${k}"]`).textContent = k !== 'strength' && v > 0 ? `+${v}` : v;
+      });
+      eq('[data-adj="strength"]').closest('label').hidden = E.filter === 'none';
+      eq('[data-e="ratio"]').value = E.ratio;
+      eq('[data-e="flip"]').disabled = E.ratio === 'free' || E.ratio === 'orig' || E.ratio === '1';
+      ed.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === E.filter)));
+      eq('[data-e="save"]').disabled = busy;
+    }
+
+    // ---- crop: kept as fractions of the turned photo, so it fits the original whatever its size
+    function ratio() { // width / height, or 0 for any
+      if (E.ratio === 'free') return 0;
+      const [w, h] = turned();
+      if (E.ratio === 'orig') return w / h;
+      return E.tall ? 1 / Number(E.ratio) : Number(E.ratio);
+    }
+    function paintCrop() {
+      const { x, y, w, h } = E.crop;
+      Object.assign(cropBox.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+      cropBox.classList.toggle('whole', w > 0.9999 && h > 0.9999);
+      const [W, H] = turned();
+      eq('.ed-size').textContent = w > 0.9999 && h > 0.9999 ? 'Drag the corners or edges of the photo to crop it.' : `Keeping ${Math.round(w * 100)}% × ${Math.round(h * 100)}% of the photo${ratio() ? '' : ` (${(w * W / (h * H)).toFixed(2)} : 1)`}. Drag inside to move it.`;
+    }
+    // The biggest crop of the chosen shape, around the middle of the current one.
+    function fitCrop() {
+      const r = ratio();
+      if (!r) return paintCrop();
+      const [W, H] = turned(), w = Math.min(1, r * H / W), h = Math.min(1, W / (r * H)), c = E.crop;
+      E.crop = { x: clamp(c.x + c.w / 2 - w / 2, 0, 1 - w), y: clamp(c.y + c.h / 2 - h / 2, 0, 1 - h), w, h };
+      paintCrop();
+    }
+    let drag = null;
+    cropBox.addEventListener('pointerdown', (e) => {
+      if (busy || !e.isPrimary) return;
+      e.preventDefault();
+      cropBox.setPointerCapture(e.pointerId);
+      const f = frame.getBoundingClientRect(), h = e.target.dataset.h || '';
+      drag = { x: e.clientX, y: e.clientY, W: f.width, H: f.height, c: { ...E.crop }, h, hx: h.includes('e') ? 1 : h.includes('w') ? -1 : 0, hy: h.includes('s') ? 1 : h.includes('n') ? -1 : 0 };
+    });
+    cropBox.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const { c, W, H, h, hx, hy } = drag, dx = (e.clientX - drag.x) / W, dy = (e.clientY - drag.y) / H;
+      edDirty = true;
+      if (!h) { E.crop = { ...c, x: clamp(c.x + dx, 0, 1 - c.w), y: clamp(c.y + dy, 0, 1 - c.h) }; return paintCrop(); }
+      const min = 0.05, r = ratio() * H / W; // the shape, in fractions
+      // The side or corner opposite the one being dragged stays put; with a fixed shape, an edge grows both ways from the middle.
+      const roomX = hx > 0 ? 1 - c.x : hx < 0 ? c.x + c.w : 2 * Math.min(c.x + c.w / 2, 1 - c.x - c.w / 2);
+      const roomY = hy > 0 ? 1 - c.y : hy < 0 ? c.y + c.h : 2 * Math.min(c.y + c.h / 2, 1 - c.y - c.h / 2);
+      let w = clamp(c.w + hx * dx, min, hx ? roomX : 1), ht = clamp(c.h + hy * dy, min, hy ? roomY : 1);
+      if (r) {
+        if (hx && hy) w = Math.max(w, ht * r); else if (hy) w = ht * r;
+        w = Math.min(w, roomX, roomY * r); ht = w / r;
+      }
+      E.crop = { w, h: ht, x: hx > 0 ? c.x : hx < 0 ? c.x + c.w - w : r ? c.x + c.w / 2 - w / 2 : c.x, y: hy > 0 ? c.y : hy < 0 ? c.y + c.h - ht : r ? c.y + c.h / 2 - ht / 2 : c.y };
+      paintCrop();
+    });
+    for (const t of ['pointerup', 'pointercancel']) cropBox.addEventListener(t, () => { drag = null; });
+
+    ed.addEventListener('input', (e) => {
+      const k = e.target.dataset.adj;
+      if (!k || !src) return;
+      if (k === 'strength') E.strength = Number(e.target.value); else E.adj[k] = Number(e.target.value);
+      edDirty = true; paintControls(); render();
+    });
+    // Double-click a slider to put it back.
+    ed.addEventListener('dblclick', (e) => { const k = e.target.dataset.adj; if (!k) return; if (k === 'strength') E.strength = 100; else E.adj[k] = 0; paintControls(); render(); });
+    ed.addEventListener('change', (e) => {
+      if (e.target.dataset.e !== 'ratio' || !src) return;
+      const [w, h] = turned();
+      E.ratio = e.target.value; E.tall = h > w; edDirty = true;
+      paintControls(); fitCrop();
+    });
+    const cmp = eq('[data-e="compare"]');
+    cmp.addEventListener('pointerdown', () => render(true));
+    for (const t of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(t, () => render());
+    cmp.addEventListener('contextmenu', (e) => e.preventDefault());
+    ed.addEventListener('click', (e) => {
+      const f = e.target.closest('[data-filter]')?.dataset.filter, a = e.target.closest('[data-e]')?.dataset.e;
+      if (a === 'close') return leaveEditor();
+      if (!src || busy) return;
+      if (f) { E.filter = f; E.strength = 100; edDirty = true; paintControls(); render(); }
+      else if (a === 'flip') { E.tall = !E.tall; edDirty = true; fitCrop(); }
+      else if (a === 'rotate') {
+        const { x, y, w, h } = E.crop;
+        E.rot = (E.rot + 1) % 4; E.crop = { x: 1 - y - h, y: x, w: h, h: w }; E.tall = !E.tall; edDirty = true;
+        rebase();
+      } else if (a === 'reset') { const turn = E.rot; E = fresh(); edDirty = false; paintControls(); if (turn) rebase(); else { render(); paintCrop(); } }
+      else if (a === 'save') save();
+    });
+
+    // ---- the full-size original, with the same changes
+    // RAW and TIFF files can't be opened by a browser: those are saved from the preview.
+    const NO_DECODE = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|tiff?)$/i;
+    const smallCanvas = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+    async function original(it, alive) {
+      const res = await fetch(fileUrl(it, { download: '1', edited: '1' }));
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || 'The photo could not be downloaded. Please try again.'); }
+      const total = Number(res.headers.get('content-length')) || 0, parts = [], reader = res.body.getReader();
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!alive()) { reader.cancel(); return null; }
+        parts.push(value); got += value.length;
+        status(total ? `Getting the full-size photo… ${Math.round(got / total * 100)}%` : 'Getting the full-size photo…');
+      }
+      const blob = new Blob(parts, { type: /\.jpe?g$/i.test(it.name) ? 'image/jpeg' : res.headers.get('content-type') || '' });
+      if (window.createImageBitmap) try { return await createImageBitmap(blob); } catch { /* try the other way */ }
+      const url = URL.createObjectURL(blob), img = new Image();
+      try { img.src = url; await img.decode(); return img; } catch { return null; } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
+    }
+    async function save() {
+      const mine = edToken, alive = () => mine === edToken, it = item;
+      busy = true; paintControls(); status('Getting the full-size photo…');
+      let pic = null, note = '';
+      try {
+        if (!NO_DECODE.test(it.name)) pic = await original(it, alive);
+        if (!alive()) return;
+        const [pw, ph] = turned(src);
+        // Not readable here, or its shape doesn't match what was edited: use the preview, and say so.
+        if (pic) { const [w, h] = turned(pic); if (Math.abs(w / h - pw / ph) > 0.02 * pw / ph) { pic.close?.(); pic = null; } }
+        if (!pic) { pic = src; note = ` This kind of file can't be edited at full size, so it was saved at preview size.`; if (NO_DECODE.test(it.name)) postLog({ kind: 'edit', id: it.linkId, path: it.path }); }
+        status('Applying your changes…'); await wait(30);
+        const [W0, H0] = turned(pic), c = E.crop;
+        let k = 1;
+        if (smallCanvas) k = Math.min(1, Math.sqrt(16.7e6 / (W0 * c.w * H0 * c.h))); // iPhones and iPads can't draw more than this at once
+        if (k < 1) note = ' It was made a little smaller, as this device can\'t edit photos that large.';
+        const W = W0 * k, H = H0 * k, w = Math.max(1, Math.round(W * c.w)), h = Math.max(1, Math.round(H * c.h));
+        const out = document.createElement('canvas'), g = out.getContext('2d', { willReadFrequently: true });
+        out.width = w; out.height = h;
+        drawTurned(g, pic, E.rot, W, H, Math.round(W * c.x), Math.round(H * c.y));
+        if (pic !== src) pic.close?.();
+        const r = recipe(E.adj, E.filter, E.strength), rows = 256;
+        if (r) for (let y = 0; y < h; y += rows) {
+          const d = g.getImageData(0, y, w, Math.min(rows, h - y));
+          applyRecipe(d.data, d.data, r);
+          g.putImageData(d, 0, y);
+          if (y / rows % 4 === 3) { status(`Applying your changes… ${Math.round(y / h * 100)}%`); await wait(0); if (!alive()) return; }
+        }
+        const blob = await new Promise((done) => out.toBlob(done, 'image/jpeg', 0.95));
+        out.width = out.height = 1;
+        if (!alive()) return;
+        if (!blob) throw new Error('This device ran out of memory for a photo this large. Try cropping it more.');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${it.name.replace(/\.[^.]+$/, '')} (edited).jpg`;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        edDirty = false;
+        status(`Saved ${w} × ${h} pixels to your downloads.${note}`);
+        app.downloaded();
+      } catch (err) {
+        if (alive()) status(err.message || 'The photo could not be saved.', true);
+      } finally {
+        if (alive()) { busy = false; paintControls(); }
+      }
+    }
+
+    return { openShow, openCustom, openEditor, media, onPop };
+  }
+
+  window.PtpPremium = { create, recipe, applyRecipe };
+})();

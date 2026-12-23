@@ -155,7 +155,7 @@
       const m = q('.avi-msg');
       m.textContent = text; m.hidden = false;
       el.classList.add('failed'); el.classList.remove('loading');
-      failed = true; pause();
+      failed = true; pause(); el.dispatchEvent(new Event('failed'));
     }
 
     // ---------------------------------------------- reading the file
@@ -359,7 +359,7 @@
         } else if (waiting && (done || loadedTime() > base + 1.5)) {
           waiting = false; el.classList.remove('loading'); started = clock(); schedAt = base; scheduleSound();
         } else if (done && t >= duration()) {
-          base = duration(); playing = false; ended = true; stopSound();
+          base = duration(); playing = false; ended = true; stopSound(); el.dispatchEvent(new Event('ended'));
         }
         scheduleSound();
       }
@@ -413,6 +413,7 @@
     const wake = () => { el.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (playing) el.classList.add('idle'); }, 2500); };
     el.addEventListener('pointermove', wake); el.addEventListener('pointerdown', wake);
 
+    el.play = play; el.pause = pause;
     el.destroy = () => {
       dead = true; playing = false;
       ctrl.abort(); stopSound(); cancelAnimationFrame(raf); clearTimeout(idle);

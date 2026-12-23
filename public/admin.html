@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=ec850e619b" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=a5b6f36b1d" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -517,7 +517,7 @@
       <button class="btn" type="button" id="fdCancel">Cancel</button>
     </div>
   </dialog>
-  <script src="/avi.js?v=820f1975af" onerror="ptpRetry(this)"></script>
+  <script src="/avi.js?v=f54b870fbb" onerror="ptpRetry(this)"></script>
   <script src="/vendor/flatpickr/flatpickr.min.js?v=1eeab1cb77" onerror="ptpRetry(this)"></script>
   <script>
   'use strict';
@@ -774,7 +774,7 @@
       let state = (() => { try { return JSON.parse(localStorage.getItem(storeKey)) || null; } catch { return null; } })();
       if (state && !columns[state.key]) state = null;
       const blank = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
-      const cmp = (x, y, kind) => kind === 'num' ? x - y : collator.compare(String(x).trim(), String(y).trim());
+      const cmp = (x, y, kind) => kind === 'num' ? (x === y ? 0 : x - y) : collator.compare(String(x).trim(), String(y).trim());
       function sort(rows) {
         if (!state) return rows;
         const col = columns[state.key], dir = state.dir === 'desc' ? -1 : 1;
@@ -1586,7 +1586,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.
@@ -1601,7 +1601,7 @@
       const a = creditInfo.accounts[email] || { balance: 0, purchased: 0, used: 0, granted: 0 };
       const dom = freeDomainOf(email);
       const label = creditInfo.unlimited.includes(email) ? '<span class="free-tag">Unlimited</span>'
-        : dom ? `<span class="free-tag" title="Free: @${esc(dom)} is set to Unlimited">Free</span>`
+        : dom ? `<span class="free-tag" title="Everyone @${esc(dom)} is set to Unlimited">Unlimited</span>`
         : '';
       const tip = `Bought ${a.purchased} · added by you ${a.granted} · used ${a.used}`;
       if (label) return `<span title="${esc(tip)}">${label}</span>`;
@@ -1612,7 +1612,7 @@
 
     // What a visitor can still download, for sorting: unlimited and free-domain visitors count as the most.
     const creditsLeft = (email) => creditInfo.unlimited.includes(email) ? Infinity
-      : freeDomainOf(email) ? Number.MAX_SAFE_INTEGER : (creditInfo.accounts[email]?.balance || 0);
+      : freeDomainOf(email) ? Infinity : (creditInfo.accounts[email]?.balance || 0);
     const time = (t) => (t ? Date.parse(t) : null);
     let visitorList = [];
     // ---- paging (page size remembered per browser)

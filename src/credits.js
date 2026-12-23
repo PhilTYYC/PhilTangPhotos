@@ -79,6 +79,14 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return rules.filter((r) => d === r.domain || d.endsWith('.' + r.domain))
       .sort((a, b) => b.domain.length - a.domain.length)[0] || null;
   }
+  /** Unlimited downloads (an allowance or a domain rule), or an admin: photos come without the watermark, and slide shows
+   *  and the photo editor are on. Doesn't depend on "Charge for downloads". */
+  async function isPremium(c) {
+    if (c.get('isAdmin')) return true;
+    const email = c.get('visitor');
+    if (!email) return false;
+    return Boolean(domainRuleFor(email, c.get('settings').getPayments().domainRules)?.unlimited) || isUnlimited(c.env.DB, email);
+  }
   /** How downloads work for this request: off | admin | unlimited | domain | credits. */
   async function access(c) {
     const p = c.get('settings').getPayments();
@@ -170,6 +178,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const p = settings.getPayments();
     return c.json({
       ...(await access(c)),
+      premium: await isPremium(c),
       canBuy: Boolean(p.stripeSecret),
       currency: p.currency,
       packs: p.packs.map((k) => ({ id: k.id, credits: k.credits, price: money(k.priceCents, p.currency) })),
@@ -341,5 +350,5 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return c.json({ ok: true });
   }));
 
-  return { checkDownload, chargeDownload, access, onFirstSignIn };
+  return { checkDownload, chargeDownload, access, isPremium, onFirstSignIn };
 }

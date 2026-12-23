@@ -96,6 +96,10 @@ Sign in to `/admin` and scroll to **Settings** at the bottom.
 
 Saved settings override `.env`. To go back to the `.env` values, stop the server, delete `data/settings.json` and start it again. If you change `SESSION_SECRET`, re-enter the email password on the Settings page.
 
+## Unlimited visitors
+
+Visitors with **Unlimited** ticked, everyone at a domain set to Unlimited, and admins get previews without the watermark, slide shows (any album, Favorites, or a custom mix) and **Edit and download** in the photo viewer. The page part is `public/premium.js`; the server decides who qualifies (`isPremium` in `src/credits.js`). Their unmarked previews are stored separately from the marked ones and don't use an image transformation.
+
 ## Paid downloads
 
 Admin › Settings › **Paid downloads**. It's off until you tick **Charge for downloads**.
