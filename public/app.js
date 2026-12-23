@@ -688,6 +688,7 @@
   const canSelect = () => canBulk() || Boolean(premiumUi && current?.link && !aboutOpen);
   function updateSelectBtn() {
     const ok = canSelect(), tag = canBulk();
+    $('faceBtn').hidden = !((canTagUser || premiumUi) && current?.link && !inFav() && !aboutOpen);
     $('selectBtn').hidden = !ok;
     $('hideTaggedWrap').hidden = !tag;
     $('bulkTeams').hidden = !tag;
@@ -976,16 +977,17 @@
       pickLists(btn, [{ ...item, linkId: t.id, path: t.path }], lists.filter((l) => l.has).map((l) => l.name));
     } catch (err) { alert(err.message); }
   });
+  const findUi = () => (facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, sendJson,
+      who: () => $('visitorEmail').textContent || 'admin',
+      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists,
+      tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
+      clean: () => clean }));
+  $('faceBtn').addEventListener('click', () => { if (current?.link && !current.link.fav && window.PtpFaces) findUi().open({ linkId: current.link.id, path: '', name: '' }); });
   $('lbFace').addEventListener('click', () => {
     const item = mediaItems[lbIndex];
     if (!item || !(canTagUser || premiumUi) || !window.PtpFaces) return;
     const t = target(item.path);
-    facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, openMulti, sendJson,
-      matches, valuesOf, monthLabel, FACETS, MULTI, noFilter, isSet, typeNames, typeOf, paintMulti, pageFilters: () => structuredClone(filters),
-      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists,
-      tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
-      clean: () => clean });
-    facesUi.open({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
+    findUi().open({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
   });
   let facesUi = null;
   $('lbMake').addEventListener('click', () => { const item = mediaItems[lbIndex]; if (!item) return; const t = target(item.path); premiumUi?.openWallpaper?.({ ...item, linkId: t.id, path: t.path }); });
@@ -2587,7 +2589,8 @@
     chip.classList.toggle('empty', m === 'credits' && !credits.balance);
     chip.textContent = m === 'unlimited' || m === 'domain' ? 'Unlimited downloads'
       : `${credits.balance} download${credits.balance === 1 ? '' : 's'} left`;
-    chip.title = m === 'credits' ? 'Buy more downloads' : m === 'domain' ? `Unlimited for @${credits.domain} emails` : '';
+    const sub = credits.subscription;
+    chip.title = m === 'credits' ? 'Buy more downloads' : sub ? subText(sub) : m === 'domain' ? `Unlimited for @${credits.domain} emails` : '';
     if (lbIndex >= 0) updateDownloadHint(mediaItems[lbIndex].path);
   }
   // Ask the server whether this file would use a credit; if none left, offer to buy.
@@ -2621,8 +2624,30 @@
     }
   });
 
+  // ---- Subscription Unlimited: until when, and Stripe's page to cancel or change the card
+  const subDate = (s) => new Date(s.length === 10 ? s + 'T12:00' : s).toLocaleDateString(undefined, { dateStyle: 'long' });
+  const subText = (s) => (s.status === 'past_due' ? "Your renewal payment didn't go through. Update your card to keep Unlimited."
+    : s.renews ? `Unlimited, renews ${subDate(s.ends)}` : `Unlimited until ${subDate(s.ends)}`);
+  function openSub() {
+    const s = credits.subscription, paid = s.source === 'stripe';
+    $('buyError').textContent = ''; $('buyTitle').textContent = 'Your subscription'; $('buyIntro').textContent = subText(s) + (s.status === 'past_due' ? '' : '.');
+    $('buyPlan').hidden = !paid; $('buyPacks').innerHTML = '';
+    $('buyPlan').innerHTML = paid ? '<button class="btn primary" type="button" data-manage>Manage subscription</button>' : '';
+    $('buyNote').textContent = 'Includes unlimited downloads, premium features and photos without the watermark.' + (paid ? ' Cancel, change your card or see receipts on Stripe\'s secure page. If you cancel, you keep everything until the end date.' : '');
+    $('buyModal').hidden = false;
+  }
+  $('buyPlan').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-manage], [data-subscribe]');
+    if (!b) return;
+    b.disabled = true; $('buyError').textContent = '';
+    try { location.href = (await sendJson(b.matches('[data-manage]') ? '/api/subscription/manage' : '/api/subscription/checkout', 'POST', { returnTo: location.hash })).url; }
+    catch (err) { $('buyError').textContent = err.message; b.disabled = false; }
+  });
   function openBuy(reason) {
-    $('buyError').textContent = '';
+    $('buyError').textContent = ''; $('buyTitle').textContent = 'Buy downloads';
+    const plan = credits.plan; // only sent when the subscription is for sale
+    $('buyPlan').hidden = !plan;
+    $('buyPlan').innerHTML = plan ? `<button class="buy-pack buy-plan" type="button" data-subscribe><span><b>Unlimited</b> for a year<small>Unlimited downloads, premium features and no watermarks. Renews every year at ${esc(plan.price)} ${esc(plan.currency)} until you cancel; cancel any time and keep it until the year ends.</small></span><span>${esc(plan.price)}</span></button>` : '';
     $('buyIntro').textContent = (reason ? reason + ' ' : '') + 'Each download is the full-resolution original. Downloading a file you already have again is free.';
     const packs = credits.packs || [];
     $('buyPacks').innerHTML = credits.canBuy && packs.length
@@ -2637,7 +2662,7 @@
   $('buyClose').addEventListener('click', closeBuy);
   $('buyModal').addEventListener('click', (e) => { if (e.target === $('buyModal')) closeBuy(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buyModal').hidden) closeBuy(); });
-  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); });
+  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plan) openBuy(''); });
   $('buyPacks').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-pack]');
     if (!b) return;
@@ -2659,6 +2684,7 @@
   // Back from Stripe: /?paid=<session id>&r=<where they were>
   const payReturn = (() => {
     const sp = new URLSearchParams(location.search);
+    if (sp.has('subscription')) { history.replaceState(null, '', '/' + location.hash); return { manage: true }; } // back from Stripe's customer page
     if (!sp.has('paid')) return null;
     const out = { id: sp.get('paid') };
     history.replaceState(null, '', '/' + (sp.get('r') || location.hash || ''));
@@ -2666,12 +2692,14 @@
   })();
   async function finishPayReturn() {
     if (!payReturn) return;
+    if (payReturn.manage) { await fetch('/api/subscription/refresh', { method: 'POST' }).catch(() => {}); return refreshCredits(); }
     if (payReturn.id === 'cancel') return notice('Payment cancelled — nothing was charged.');
     try {
       const r = await fetch('/api/credits/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: payReturn.id }) });
       const d = await r.json().catch(() => ({}));
-      if (d.ok) notice(`Thank you! ${d.credits} downloads ${d.already ? 'are' : 'have been'} added.`);
-      else if (d.pending) notice('Your payment is still processing. Your downloads will appear shortly.');
+      if (d.ok && d.subscription) notice(`Thank you! You have Unlimited. It renews ${subDate(d.subscription.ends)}.`);
+      else if (d.ok) notice(`Thank you! ${d.credits} downloads ${d.already ? 'are' : 'have been'} added.`);
+      else if (d.pending) notice('Your payment is still processing. Your purchase will appear shortly.');
       else notice(d.error || 'We could not confirm that payment. If you were charged, please get in touch.');
     } catch { notice('We could not confirm that payment yet. Refresh in a moment.'); }
     refreshCredits();

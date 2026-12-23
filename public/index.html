@@ -45,7 +45,7 @@
   // The same safety net for everything else, opening other pages included (public/sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
   </script>
-  <link rel="stylesheet" href="/styles.css?v=1d4ecf8a84" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=c4af9c3c61" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -132,6 +132,7 @@
         <label class="hide-tagged-opt" id="hideTaggedWrap" title="Hide photos that already have team tags, to see what's left to tag" hidden><input type="checkbox" id="hideTagged"> Hide tagged <span class="hide-tagged-n" id="hideTaggedN"></span></label>
         <button type="button" class="btn" id="listRename" hidden>Rename</button>
         <button type="button" class="btn danger" id="listDelete" hidden>Delete</button>
+        <button type="button" class="btn face-btn" id="faceBtn" title="Find a person or team in this album" hidden>Find person</button>
         <button type="button" class="btn slide-btn" id="slideBtn" title="Play these photos and videos as a slide show"><span aria-hidden="true">▶</span> Slide show</button>
         <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select several files at once" hidden>Select</button>
         <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
@@ -262,6 +263,7 @@
       <div class="gate-brand">Phil Tang <span>Photos</span></div>
       <h2 id="buyTitle">Buy downloads</h2>
       <p id="buyIntro">Each download is the full-resolution original. Downloading a file you've already got again is free.</p>
+      <div id="buyPlan" hidden></div>
       <div class="buy-packs" id="buyPacks"></div>
       <p class="hint" id="buyNote"></p>
       <div class="error" id="buyError" role="alert"></div>
@@ -288,9 +290,9 @@
 
   <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
   <script src="/studio.js?v=ef887911ba" onerror="ptpRetry(this)"></script>
-  <script src="/uniforms.js?v=a6cf4504b8" onerror="ptpRetry(this)"></script>
-  <script src="/faces.js?v=ef28390f7a" onerror="ptpRetry(this)"></script>
+  <script src="/uniforms.js?v=917ec82a8f" onerror="ptpRetry(this)"></script>
+  <script src="/faces.js?v=193c87b1fd" onerror="ptpRetry(this)"></script>
   <script src="/premium.js?v=b24dbf9636" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=90dd4fd8b4" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=346fe432c3" onerror="ptpRetry(this)"></script>
 </body>
 </html>

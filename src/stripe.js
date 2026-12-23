@@ -4,6 +4,8 @@
 //    checkPayments asks Stripe for recent paid orders and adds any that neither of them brought in: hourly for the last
 //    two weeks, and every 2 minutes while someone who started paying in the last hour has no purchase yet.
 //  * credits.ref (unique for purchases) is the Checkout Session id, so an order is only ever added once.
+import { syncAll } from './subscriptions.js';
+
 const LOOK_BACK_DAYS = 14;
 const WATCH_MINUTES = 60;
 const LATE_MS = 10 * 60 * 1000; // from here on, an admin may have stepped in
@@ -20,7 +22,7 @@ export async function stripeCall(key, method, apiPath, params) {
   return data;
 }
 
-const saveDoc = (db, name, value) => db.prepare('INSERT INTO docs (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value')
+export const saveDoc = (db, name, value) => db.prepare('INSERT INTO docs (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value')
   .bind(name, JSON.stringify(value)).run();
 /** Note that a correctly signed webhook arrived, so Settings can show whether Stripe's notices work. */
 export const noteWebhook = (db) => saveDoc(db, 'stripe_webhook', { t: new Date().toISOString() });
@@ -62,13 +64,14 @@ export async function creditSession(db, session) {
 export async function watchPayments(env, loadSettings) {
   const since = new Date(Date.now() - WATCH_MINUTES * 60000).toISOString();
   const open = await env.DB.prepare(`SELECT 1 FROM activity a WHERE a.t >= ?1 AND a.type = 'checkout_started'
-    AND NOT EXISTS (SELECT 1 FROM credits c WHERE c.email = a.email AND c.kind = 'purchase' AND c.t >= a.t) LIMIT 1`).bind(since).first();
+    AND NOT EXISTS (SELECT 1 FROM credits c WHERE c.email = a.email AND c.kind = 'purchase' AND c.t >= a.t)
+    AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.email = a.email AND s.source = 'stripe' AND s.created >= a.t) LIMIT 1`).bind(since).first();
   return open ? checkPayments(env, await loadSettings(env), (WATCH_MINUTES + 5) * 60) : null;
 }
 
 /** Add paid orders (of the last two weeks, or `seconds`) that the site never heard about. Refunded and disputed ones are left alone. */
 export async function checkPayments(env, settings, seconds = LOOK_BACK_DAYS * 86400) {
-  const key = settings.getPayments().stripeSecret;
+  const { stripeSecret: key, plan } = settings.getPayments();
   if (!key) return null;
   const db = env.DB, t = new Date().toISOString(), out = { t, paid: 0, added: 0, byHand: 0, refunded: 0 };
   try {
@@ -92,6 +95,10 @@ export async function checkPayments(env, settings, seconds = LOOK_BACK_DAYS * 86
       }
       if (!list.has_more || !list.data?.length) break;
       after = list.data.at(-1).id;
+    }
+    // Subscriptions: new ones, renewals, cancellations and failed charges. Hourly all of them, otherwise only new ones.
+    if (plan.on || await db.prepare("SELECT 1 FROM subscriptions WHERE source = 'stripe' LIMIT 1").first()) {
+      out.subscribed = await syncAll(db, key, seconds === LOOK_BACK_DAYS * 86400 ? 0 : since);
     }
   } catch (e) {
     out.error = String(e.message || e).slice(0, 300);

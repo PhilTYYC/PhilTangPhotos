@@ -32,7 +32,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=1d4ecf8a84" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=c4af9c3c61" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -156,6 +156,7 @@
           <th aria-sort="none" data-col="organizations"><button type="button" class="sort-btn" data-sort="organizations">Organizations</button></th>
           <th aria-sort="none" data-col="credits"><button type="button" class="sort-btn" data-sort="credits">Downloads left</button></th>
           <th aria-sort="none" data-col="unlimited"><button type="button" class="sort-btn" data-sort="unlimited">Unlimited</button></th>
+          <th aria-sort="none" data-col="subscription" title="Unlimited downloads, premium features and no watermarks until this date (included)"><button type="button" class="sort-btn" data-sort="subscription">Subscription until</button></th>
           <th aria-sort="none" data-col="premium" title="Slide shows and the photo editor. Watermarks stay unless Unlimited is ticked."><button type="button" class="sort-btn" data-sort="premium">Premium</button></th>
           <th aria-sort="none" data-col="firstSeen"><button type="button" class="sort-btn" data-sort="firstSeen">First seen</button></th>
           <th aria-sort="none" data-col="lastSeen"><button type="button" class="sort-btn" data-sort="lastSeen">Last seen</button></th>
@@ -464,6 +465,10 @@
           <div>
             <h3>Packs visitors can buy</h3>
             <div id="packRows"></div>
+            <h3 style="margin-top:16px">Subscription Unlimited</h3>
+            <label class="check"><input type="checkbox" id="planOn"> Sell it on the site</label>
+            <div class="row" style="margin-top:8px;max-width:140px"><label for="planPrice">Price per year</label><input type="number" id="planPrice" min="5" max="10000" step="0.01"></div>
+            <p class="hint">Unlimited downloads, premium features and no watermarks. Stripe charges it again every year until the visitor cancels; a new price applies to new subscribers only. While this is off, nobody sees it, and people who already subscribed keep renewing. You can also give someone an end date in the Visitors table.</p>
             <div class="row" style="margin-top:8px;max-width:140px"><label for="payCurrency">Currency</label>
               <select id="payCurrency"><option value="cad">CAD</option><option value="usd">USD</option></select></div>
           </div>
@@ -627,13 +632,13 @@
 
     // ---------------- which Visitors columns power users see (admins only). None: they don't get the table at all.
     const POWER_COLS = () => VISITOR_COLS.toSpliced(1, 0, ['email', 'Email']).concat([['activity', 'Activity button and table']]);
-    const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'premium', 'activity']; // these work on one visitor, so Email comes with them
+    const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'subscription', 'premium', 'activity']; // these work on one visitor, so Email comes with them
     let powerColsSaving = Promise.resolve();
     function setupPowerCols() {
       if (!isAdminRole()) return;
       $('powerColList').innerHTML = '<p class="hint">Tick what power users see here. With nothing ticked, they don\'t see the Visitors table.</p>'
         + POWER_COLS().map(([k, label]) => `<label class="check"><input type="checkbox" data-powercol="${k}"> ${esc(label)}</label>`).join('')
-        + '<p class="hint">They can also change Block, Organizations, Downloads left, Unlimited and Premium if you show them. Those and Activity need Email.</p>'
+        + '<p class="hint">They can also change Block, Organizations, Downloads left, Unlimited, Subscription and Premium if you show them. Those and Activity need Email.</p>'
         + '<div class="col-menu-links"><button type="button" class="link-btn" data-powercols="all">Tick all</button><button type="button" class="link-btn" data-powercols="none">Clear all</button></div>'
         + '<span class="error" id="powerColsMsg"></span>';
       showPowerCols(me.powerVisitorColumns || []);
@@ -1553,6 +1558,7 @@
       const p = await api('GET', '/api/admin/payments');
       $('payCharging').checked = p.charging;
       $('payCurrency').value = p.currency || 'cad';
+      $('planOn').checked = p.plan.on; $('planPrice').value = (p.plan.priceCents / 100).toFixed(2);
       $('payWelcome').value = p.welcomeDownloads ?? 5;
       $('welcomeHint').textContent = p.welcomeDownloads ?? 5;
       drawPacks(p.packs || []);
@@ -1579,7 +1585,7 @@
       $('paySave').disabled = true;
       try {
         await api('PUT', '/api/admin/payments', {
-          charging: $('payCharging').checked, currency: $('payCurrency').value, packs, domainRules, welcomeDownloads: Number($('payWelcome').value) || 0,
+          charging: $('payCharging').checked, currency: $('payCurrency').value, packs, domainRules, plan: { on: $('planOn').checked, price: $('planPrice').value }, welcomeDownloads: Number($('payWelcome').value) || 0,
           stripeSecret: $('stripeKey').value, webhookSecret: $('webhookSecret').value,
         });
         say('payMsg', 'Saved.', true);
@@ -1590,21 +1596,30 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.
-    let creditInfo = { accounts: {}, unlimited: [], domainRules: [], charging: false };
+    let creditInfo = { accounts: {}, subscriptions: {}, unlimited: [], domainRules: [], charging: false };
     // The domain of an email whose domain rule is Unlimited (most specific rule wins), or undefined.
     const freeDomainOf = (email) => {
       const d = (email.split('@')[1] || '').toLowerCase();
       const r = (creditInfo.domainRules || []).filter((x) => d === x.domain || d.endsWith('.' + x.domain)).sort((a, b) => b.domain.length - a.domain.length)[0];
       return r?.unlimited ? r.domain : undefined;
     };
+    // Unlimited now: ticked, or a subscription that is still valid.
+    const isUnl = (email) => creditInfo.unlimited.includes(email) || Boolean(creditInfo.subscriptions?.[email]?.valid);
+    const subDay = (s) => (s.ends.length === 10 ? s.ends : new Date(s.ends).toLocaleDateString('en-CA'));
+    // Paid through Stripe: shown only, as Stripe manages it. Otherwise a date to set.
+    function subCell(email) {
+      const s = creditInfo.subscriptions?.[email];
+      if (s?.source === 'stripe' && s.valid) return `<span title="Paid through Stripe. Cancel or refund it there.">${s.status === 'past_due' ? '<b>Payment failed</b>' : `${s.renews ? 'Renews' : 'Ends'} ${esc(subDay(s))}`}</span>`;
+      return `<input type="date" data-sub="${esc(email)}" value="${s?.source === 'manual' ? esc(s.ends) : ''}" min="${new Date().toLocaleDateString('en-CA')}" max="${new Date().getFullYear() + 10}-01-01" aria-label="Subscription end date for ${esc(email)}" title="Unlimited until the end of this day. Clear it to take it away.">${s && !s.valid ? ` <small>Ended ${s.source === 'stripe' ? esc(subDay(s)) : ''}</small>` : ''}`;
+    }
     function creditCell(email) {
       const a = creditInfo.accounts[email] || { balance: 0, purchased: 0, used: 0, granted: 0 };
       const dom = freeDomainOf(email);
-      const label = creditInfo.unlimited.includes(email) ? '<span class="free-tag">Unlimited</span>'
+      const label = isUnl(email) ? '<span class="free-tag">Unlimited</span>'
         : dom ? `<span class="free-tag" title="Everyone @${esc(dom)} is set to Unlimited">Unlimited</span>`
         : '';
       const tip = `Bought ${a.purchased} · added by you ${a.granted} · used ${a.used}`;
@@ -1615,7 +1630,7 @@
     }
 
     // What a visitor can still download, for sorting: unlimited and free-domain visitors count as the most.
-    const creditsLeft = (email) => creditInfo.unlimited.includes(email) ? Infinity
+    const creditsLeft = (email) => isUnl(email) ? Infinity
       : freeDomainOf(email) ? Infinity : (creditInfo.accounts[email]?.balance || 0);
     const time = (t) => (t ? Date.parse(t) : null);
     let visitorList = [];
@@ -1630,7 +1645,8 @@
       organizations: { get: (v) => (v.organizations || []).join(', '), kind: 'text' },
       credits: { get: (v) => creditsLeft(v.email), kind: 'num' },
       unlimited: { get: (v) => (creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
-      premium: { get: (v) => (v.premium || creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
+      subscription: { get: (v) => { const s = creditInfo.subscriptions?.[v.email]; return s ? Date.parse(s.ends) : null; }, kind: 'num' },
+      premium: { get: (v) => (v.premium || isUnl(v.email) ? 1 : 0), kind: 'num' },
       firstSeen: { get: (v) => time(v.firstSeen), kind: 'num' },
       lastSeen: { get: (v) => time(v.lastSeen), kind: 'num' },
       albums: { get: (v) => v.albums, kind: 'num' },
@@ -1641,7 +1657,7 @@
     }, () => { visitorPage = 0; renderVisitors(); }, (a, b) => collator.compare(a.email, b.email));
 
     // ---- which Visitors columns show (remembered per browser; Email and the Activity button always show)
-    const VISITOR_COLS = [['blocked', 'Block'], ['organizations', 'Organizations'], ['credits', 'Downloads left'], ['unlimited', 'Unlimited'], ['premium', 'Premium'], ['firstSeen', 'First seen'],
+    const VISITOR_COLS = [['blocked', 'Block'], ['organizations', 'Organizations'], ['credits', 'Downloads left'], ['unlimited', 'Unlimited'], ['subscription', 'Subscription until'], ['premium', 'Premium'], ['firstSeen', 'First seen'],
       ['lastSeen', 'Last seen'], ['albums', 'Albums'], ['photos', 'Photos viewed'], ['videos', 'Videos'], ['uniqueDownloads', 'Unique downloads'], ['downloads', 'Total downloads']];
     const VISITOR_COLS_KEY = 'ptp_visitor_hidden_cols';
     let hiddenVisitorCols;
@@ -1738,7 +1754,8 @@
           <td style="white-space:nowrap" data-col="credits">${creditCell(v.email)}</td>
           <td class="block-cell" data-col="unlimited"><input type="checkbox" data-unlimited="${esc(v.email)}" ${creditInfo.unlimited.includes(v.email) ? 'checked' : ''}
             aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay, and see no watermarks. Also listed under Download allowances."></td>
-          <td class="block-cell" data-col="premium">${creditInfo.unlimited.includes(v.email)
+          <td style="white-space:nowrap" data-col="subscription">${subCell(v.email)}</td>
+          <td class="block-cell" data-col="premium">${isUnl(v.email)
             ? `<input type="checkbox" checked disabled aria-label="Premium features for ${esc(v.email)}" title="Included with Unlimited">`
             : `<input type="checkbox" data-premium="${esc(v.email)}" ${v.premium ? 'checked' : ''} aria-label="Premium features for ${esc(v.email)}" title="Premium features: slide shows and the photo editor. Watermarks and the download count stay unless Unlimited is ticked too.">`}</td>
           <td data-col="firstSeen">${esc(when(v.firstSeen))}</td><td data-col="lastSeen">${esc(when(v.lastSeen))}</td>
@@ -2047,6 +2064,18 @@
         else await api('DELETE', `/api/admin/allowances/${encodeURIComponent(email)}`);
       } catch (err) { box.checked = !on; alert(err.message); }
       await Promise.all([loadVisitors(), loadAllowances()]);
+    });
+    // Subscription date: saved when a whole, valid date is in (typing the year passes through others) or it is cleared.
+    $('visitorRows').addEventListener('change', async (e) => {
+      const box = e.target.closest('[data-sub]');
+      if (!box || !box.checkValidity()) return;
+      const email = box.dataset.sub, had = creditInfo.subscriptions?.[email];
+      if (!box.value && !(had?.source === 'manual')) return;
+      if (!box.value && had.valid && !confirm(`End the subscription for ${email} now?`)) { box.value = had.ends; return; }
+      box.disabled = true;
+      try { await api('PUT', `/api/admin/subscriptions/${encodeURIComponent(email)}`, { until: box.value }); }
+      catch (err) { alert(err.message); }
+      await loadVisitors();
     });
     // Premium box: the premium features for this visitor.
     $('visitorRows').addEventListener('change', async (e) => {

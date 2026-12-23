@@ -104,9 +104,17 @@ Only **Unlimited** visitors and admins see previews without the watermark (`isUn
 
 `public/studio.js` adds season recaps, one look on many photos, video clips and frames, phone wallpapers and printable calendars; the editor also straightens, blurs backgrounds and keeps saved looks. Collections (named lists next to Favorites) and looks are in D1 (`collections`, `collection_items`, `looks`) and in the nightly backup. Anything saved from an original counts as a download of that file, once.
 
+## Subscription Unlimited
+
+While it is valid, a visitor has the same as **Unlimited**: unlimited downloads, premium features and no watermarks. It ends by itself. The code is in `src/subscriptions.js`, the data in the D1 table `subscriptions`.
+
+- **By hand:** set an end date under **Subscription until** in the Visitors table (that day included, Alberta time). Clear it to end it.
+- **On the site:** Settings › Paid downloads › **Subscription Unlimited**, off until ticked. Stripe charges it yearly until the visitor cancels on Stripe's customer page (opened from their "Unlimited downloads" button). After a failed renewal they keep access for 7 days while Stripe retries. To refund someone, also cancel the subscription in Stripe.
+- Subscriptions are kept right by the return from paying, the webhook (also add the events `customer.subscription.created`, `.updated` and `.deleted`) and the hourly check. A restricted Stripe key also needs access to Subscriptions and the Customer portal.
+
 ## Find a person or team
 
-Admins, power users and visitors with **Premium** or **Unlimited** have a **Find a person or team** button on an open photo (`public/faces.js`), by face or by uniform. By uniform (`public/uniforms.js`) finds the people in each photo and compares the colours of their tops; it doesn't read names or numbers. Faces are compared in the browser with the libraries in `public/vendor/`; no face data is sent to the server or stored. Each search is one Activity entry (the photo it started from and how many albums). Only staff can tag the results. Visitors must confirm before each face search that they are that person, or their parent or guardian; the server refuses the search's log entry without it and records it in Activity.
+Admins, power users and visitors with **Premium** or **Unlimited** have a **Find a person or team** button on an open photo (`public/faces.js`), by face or by uniform. By uniform (`public/uniforms.js`) finds the people in each photo and compares the colours of their tops; it doesn't read names or numbers. Faces are compared in the browser with the libraries in `public/vendor/`; no face data is sent to the server. A search covers one album; what it found in each photo is remembered until the page is closed, so another search there is quick. A face can be saved to a person (up to 30 people, 8 faces each): those stay in that browser's `localStorage`, per visitor, and **Find person** in an album's toolbar searches with them. Each search and each saved face is one Activity entry (the photo or album it started from). Only staff can tag the results. Visitors must confirm before searching by a face in a photo, or saving it, that they are that person, or their parent or guardian; the server refuses the search's log entry without it and records it in Activity.
 
 For staff and Unlimited visitors the pictures it compares come straight from Dropbox without a watermark (`scan` in `/api/dropbox/thumb`): they are not shown, stored or counted as views, and staff without Unlimited get a smaller size. Premium alone compares the usual watermarked previews, which uses one image transformation for each photo that has no stored preview yet.
 

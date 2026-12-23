@@ -20,6 +20,7 @@ const TABLES = [
   ['activity', 'activity'],
   ['credits', 'downloads-ledger'],
   ['allowances', 'allowances'],
+  ['subscriptions', 'subscriptions'],
   ['favorites', 'favorites'],
   ['collections', 'collections'],
   ['collection_items', 'collection-files'],

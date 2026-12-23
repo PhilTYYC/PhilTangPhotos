@@ -933,12 +933,11 @@ app.post('/api/premium/log', requireVisitor, requirePremiumOrStaff, wrap(async (
     const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
     track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
   } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
-  else if ((b.kind === 'faces' || b.kind === 'uniforms') && link && p) { // who was looked for (the photo), and how widely
+  else if (link && (b.kind === 'faces' || b.kind === 'uniforms' || (b.kind === 'face_saved' && p))) { // the photo it started from, or the album
     // Visitors must confirm that a face search is for themselves or their child; the page doesn't search without this.
-    const face = b.kind === 'faces', must = face && !canTag(c);
+    const face = b.kind !== 'uniforms', must = face && !canTag(c);
     if (must && b.confirmed !== true) return c.json({ error: 'Please confirm that you are this person, or their parent or guardian.' }, 400);
-    const n = Math.max(1, Math.min(10000, Math.floor(Number(b.count)) || 1));
-    track(c, face ? 'face_search' : 'uniform_search', link, p, '', `${n} album${n === 1 ? '' : 's'}${must ? ' · confirmed: is this person, or their parent or guardian' : ''}`);
+    track(c, { faces: 'face_search', uniforms: 'uniform_search', face_saved: 'face_saved' }[b.kind], link, p, '', [face && b.saved === true ? 'saved face' : '', must ? 'confirmed: is this person, or their parent or guardian' : ''].filter(Boolean).join(' · '));
   }
   else return c.json({ error: 'Bad request.' }, 400);
   return c.json({ ok: true });

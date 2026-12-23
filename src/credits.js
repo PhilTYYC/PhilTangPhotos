@@ -2,7 +2,7 @@
 //
 //  * Ledger: the D1 `credits` table, one row per change (purchase, download, admin grant). Balances are its sum.
 //  * Downloading an original file costs 1 credit; downloading the same file again is free.
-//  * Free: admins, visitors with an Unlimited allowance, and emails whose domain rule is Unlimited.
+//  * Free: admins, visitors with an Unlimited allowance or a valid Subscription Unlimited (subscriptions.js), and emails whose domain rule is Unlimited.
 //  * New visitors get the welcome downloads (Settings, default 5) when they first sign in. A domain rule with a number
 //    gives that many instead; an admin-set allowance (D1 `allowances`, set before or after they join) beats both.
 //  * Videos still play (stream) for free; only the Download button / opening an original file is charged.
@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { stripeCall, creditSession, noteWebhook, paymentStatus } from './stripe.js';
+import { currentSubscription, publicSubscription, refreshSubscription, checkoutParams, portalUrl, setByHand } from './subscriptions.js';
 
 const fileKey = (linkId, p) => `${linkId}|${String(p || '').toLowerCase()}`;
 const body = (c) => c.req.json().catch(() => ({}));
@@ -39,8 +40,11 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   }
 
   // ------------------------------------------------------------ allowances
-  const isUnlimited = async (db, email) =>
+  // Unlimited: ticked by an admin, or a subscription that is still valid. It ends by itself when the date passes.
+  const ticked = async (db, email) =>
     Boolean((await db.prepare('SELECT unlimited FROM allowances WHERE email = ?1').bind(email).first())?.unlimited);
+  const isUnlimited = async (db, email) => Boolean(await db.prepare(`SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1
+    UNION ALL SELECT 1 FROM subscriptions WHERE email = ?1 AND access_until > ?2 LIMIT 1`).bind(email, new Date().toISOString()).first());
 
   /** Give an allowance's downloads, once, and take the visitor off the list (Unlimited ones stay: that's where Unlimited lives).
    *  Returns how many were given (0 if unlimited, none, or another request got there first). */
@@ -80,7 +84,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return rules.filter((r) => d === r.domain || d.endsWith('.' + r.domain))
       .sort((a, b) => b.domain.length - a.domain.length)[0] || null;
   }
-  /** Photos without the watermark: admins, and visitors with their own Unlimited allowance. Premium alone keeps the
+  /** Photos without the watermark: admins, and visitors with their own Unlimited (ticked or subscribed). Premium alone keeps the
    *  watermark, and a domain rule set to Unlimited covers downloads only. */
   const isUnmarked = async (c) => Boolean(c.get('isAdmin') || (c.get('visitor') && await isUnlimited(c.env.DB, c.get('visitor'))));
   /** Premium features (slide shows and the photo editor): admins, visitors with Premium ticked, and visitors with their
@@ -89,8 +93,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     if (c.get('isAdmin')) return true;
     const email = c.get('visitor');
     if (!email) return false;
-    return Boolean((await c.env.DB.prepare(`SELECT EXISTS (SELECT 1 FROM visitors WHERE email = ?1 AND premium = 1)
-      OR EXISTS (SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1) AS yes`).bind(email).first())?.yes);
+    return Boolean(await c.env.DB.prepare('SELECT 1 FROM visitors WHERE email = ?1 AND premium = 1').bind(email).first()) || isUnlimited(c.env.DB, email);
   }
   /** How downloads work for this request: off | admin | unlimited | domain | credits. */
   async function access(c) {
@@ -158,7 +161,8 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   // ------------------------------------------------------------ visitor endpoints
   app.get('/api/credits/me', requireVisitor, async (c) => {
     const settings = c.get('settings');
-    const p = settings.getPayments();
+    const p = settings.getPayments(), email = c.get('visitor');
+    const sub = email ? await currentSubscription(c.env.DB, email) : null;
     return c.json({
       ...(await access(c)),
       premium: await isPremium(c),
@@ -167,8 +171,54 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
       currency: p.currency,
       packs: p.packs.map((k) => ({ id: k.id, credits: k.credits, price: money(k.priceCents, p.currency) })),
       contact: settings.getSmtp().from || '',
+      subscription: publicSubscription(sub),
+      // Offered to visitors who don't have Unlimited already (or whose date, set by hand, is nearly here).
+      plan: p.plan.on && p.stripeSecret && email && !(await cannotSubscribe(c.env.DB, email)) ? { price: money(p.plan.priceCents, p.currency), currency: p.currency.toUpperCase() } : null,
     });
   });
+
+  /** Why this visitor can't start a subscription now, or ''. */
+  async function cannotSubscribe(db, email) {
+    if (await ticked(db, email)) return 'You already have Unlimited.';
+    const s = await currentSubscription(db, email);
+    if (!s) return '';
+    if (s.source === 'stripe') return 'You already have a subscription.';
+    return Date.parse(s.access_until) - Date.now() > 30 * 86400000 ? `You already have Unlimited until ${s.ends}.` : '';
+  }
+  const comeBack = (c, b) => {
+    const back = typeof b.returnTo === 'string' && b.returnTo.startsWith('#') ? '&r=' + encodeURIComponent(b.returnTo.slice(0, 500)) : '';
+    return { success_url: `${origin(c)}/?paid={CHECKOUT_SESSION_ID}${back}`, cancel_url: `${origin(c)}/?paid=cancel${back}` };
+  };
+
+  app.post('/api/subscription/checkout', requireVisitor, wrap(async (c) => {
+    const p = c.get('settings').getPayments(), email = c.get('visitor'), db = c.env.DB;
+    if (!email) throw new PayError(400, 'Admins already have everything.');
+    if (!p.plan.on) throw new PayError(400, 'The subscription is not for sale right now.');
+    const no = await cannotSubscribe(db, email);
+    if (no) throw new PayError(400, no);
+    const known = await db.prepare("SELECT customer FROM subscriptions WHERE email = ?1 AND source = 'stripe' ORDER BY created DESC LIMIT 1").bind(email).first('customer');
+    const session = await stripe(c, 'POST', '/checkout/sessions', { ...checkoutParams(email, p.plan, p.currency, known), ...comeBack(c, await body(c)) });
+    track(c, 'checkout_started', null, 'Unlimited, yearly');
+    return c.json({ url: session.url });
+  }));
+
+  // Stripe's own page: cancel, change the card, receipts.
+  app.post('/api/subscription/manage', requireVisitor, wrap(async (c) => {
+    const key = c.get('settings').getPayments().stripeSecret, email = c.get('visitor');
+    const customer = email && await c.env.DB.prepare("SELECT customer FROM subscriptions WHERE email = ?1 AND source = 'stripe' AND customer IS NOT NULL ORDER BY access_until DESC LIMIT 1").bind(email).first('customer');
+    if (!customer || !key) throw new PayError(404, 'There is no subscription to manage.');
+    try { return c.json({ url: await portalUrl(c.env.DB, key, customer, `${origin(c)}/`) }); } catch (e) {
+      console.error('Stripe customer page:', e.message);
+      throw new PayError(502, 'The payment service had a problem. Please try again.');
+    }
+  }));
+  // Back from that page: show what changed right away.
+  app.post('/api/subscription/refresh', requireVisitor, wrap(async (c) => {
+    const key = c.get('settings').getPayments().stripeSecret, email = c.get('visitor'), db = c.env.DB;
+    const s = email ? await currentSubscription(db, email) : null;
+    if (key && s?.source === 'stripe') await refreshSubscription(db, key, s.ref).catch((e) => console.error('subscription refresh failed', e.message));
+    return c.json({ ok: true });
+  }));
 
   app.post('/api/credits/checkout', requireVisitor, wrap(async (c) => {
     const p = c.get('settings').getPayments();
@@ -178,8 +228,6 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     if (!visitor) throw new PayError(400, 'Admins don\'t need to buy downloads.');
     const pack = p.packs.find((k) => k.id === b.packId);
     if (!pack) throw new PayError(400, 'Please pick a pack.');
-    const back = typeof b.returnTo === 'string' && b.returnTo.startsWith('#') ? b.returnTo.slice(0, 500) : '';
-    const base = origin(c);
     const session = await stripe(c, 'POST', '/checkout/sessions', {
       mode: 'payment',
       customer_email: visitor,
@@ -190,8 +238,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
       'line_items[0][price_data][currency]': p.currency,
       'line_items[0][price_data][unit_amount]': String(pack.priceCents),
       'line_items[0][price_data][product_data][name]': `${pack.credits} photo downloads – Phil Tang Photos`,
-      success_url: `${base}/?paid={CHECKOUT_SESSION_ID}${back ? '&r=' + encodeURIComponent(back) : ''}`,
-      cancel_url: `${base}/?paid=cancel${back ? '&r=' + encodeURIComponent(back) : ''}`,
+      ...comeBack(c, b),
     });
     track(c, 'checkout_started', null, `${pack.credits} downloads`);
     return c.json({ url: session.url });
@@ -204,6 +251,13 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const session = await stripe(c, 'GET', `/checkout/sessions/${encodeURIComponent(id)}`);
     const visitor = c.get('visitor');
     if (visitor && session.metadata?.email !== visitor) throw new PayError(403, 'This payment belongs to a different email.');
+    if (session.mode === 'subscription') {
+      const id = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
+      if (session.status !== 'complete' || !id) return c.json({ ok: false, pending: true });
+      const got = await refreshSubscription(c.env.DB, c.get('settings').getPayments().stripeSecret, id).catch((e) => { console.error('subscription not read', e.message); });
+      const sub = got && await currentSubscription(c.env.DB, got.email);
+      return c.json(sub ? { ok: true, subscription: publicSubscription(sub) } : { ok: false, pending: true });
+    }
     const r = await creditSession(c.env.DB, session);
     if (r.ok && !r.already) track(c, 'bought_downloads', null, `${r.credits} downloads`);
     return c.json({ ...r, balance: visitor ? await balanceOf(c.env.DB, visitor) : undefined });
@@ -217,7 +271,11 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     await noteWebhook(c.env.DB).catch((e) => console.warn('webhook note failed', e.message));
     let event = {};
     try { event = JSON.parse(raw); } catch { /* ignore */ }
-    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+    // Read fresh from Stripe, as notices can arrive late or out of order. A failure here makes Stripe send it again.
+    const o = event.data?.object, subId = event.type?.startsWith('customer.subscription.') ? o?.id
+      : event.type === 'checkout.session.completed' && o?.mode === 'subscription' ? o.subscription : '';
+    if (typeof subId === 'string' && subId) await refreshSubscription(c.env.DB, c.get('settings').getPayments().stripeSecret, subId);
+    else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       await creditSession(c.env.DB, event.data?.object);
     }
     return c.json({ received: true });
@@ -228,7 +286,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const p = c.get('settings').getPayments();
     // Power users get only what their Visitors columns show.
     const cols = visitorColumns(c), left = cols.includes('credits');
-    if (!left && !cols.includes('unlimited') && !cols.includes('premium')) return c.json({ accounts: {}, unlimited: [], domainRules: [], charging: p.charging });
+    if (!left && !cols.includes('unlimited') && !cols.includes('premium') && !cols.includes('subscription')) return c.json({ accounts: {}, unlimited: [], domainRules: [], charging: p.charging });
     const { results } = !left ? { results: [] } : await c.env.DB.prepare(`SELECT email,
         SUM(delta) AS balance,
         SUM(CASE WHEN kind = 'purchase' THEN delta ELSE 0 END) AS purchased,
@@ -238,7 +296,11 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const accounts = {};
     for (const r of results) accounts[r.email] = { balance: r.balance, purchased: r.purchased, used: r.used, granted: r.granted };
     const { results: un } = await c.env.DB.prepare('SELECT email FROM allowances WHERE unlimited = 1').all();
-    return c.json({ accounts, unlimited: un.map((r) => r.email), domainRules: left ? p.domainRules : [], charging: p.charging });
+    // Each visitor's subscription: the valid one that lasts longest, or else the last one that ended.
+    const { results: subs } = await c.env.DB.prepare('SELECT * FROM subscriptions ORDER BY access_until').all();
+    const now = new Date().toISOString(), subscriptions = {};
+    for (const s of subs) subscriptions[s.email] = { ...publicSubscription(s), valid: s.access_until > now };
+    return c.json({ accounts, subscriptions, unlimited: un.map((r) => r.email), domainRules: left ? p.domainRules : [], charging: p.charging });
   });
 
   app.post('/api/admin/credits/:email', requireVisitorColumn('credits'), async (c) => {
@@ -269,6 +331,20 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
       track(c, 'manual_downloads', null, `${delta > 0 ? '+' : ''}${delta} (${before} → ${want})`, email);
     }
     return c.json({ ok: true, balance: await balanceOf(db, email) });
+  });
+
+  // Subscription Unlimited by hand: { until: 'YYYY-MM-DD' }, or '' to take it away. Ones paid through Stripe are managed there.
+  app.put('/api/admin/subscriptions/:email', requireVisitorColumn('subscription'), async (c) => {
+    const email = String(c.req.param('email') || '').trim().toLowerCase(), until = String((await body(c)).until ?? '');
+    if (!email.includes('@')) return c.json({ error: 'Unknown email.' }, 400);
+    const today = new Date(Date.now() - 7 * 3600000).toISOString().slice(0, 10), last = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
+    if (until && (!/^\d{4}-\d{2}-\d{2}$/.test(until) || Number.isNaN(Date.parse(until)) || new Date(until).toISOString().slice(0, 10) !== until || until < today || until > last)) {
+      return c.json({ error: 'Pick an end date from today up to 10 years from now.' }, 400);
+    }
+    if (!(await c.env.DB.prepare('SELECT 1 FROM visitors WHERE email = ?1').bind(email).first())) return c.json({ error: 'Unknown visitor.' }, 404);
+    await setByHand(c.env.DB, email, until);
+    track(c, 'manual_subscription', null, until ? `Unlimited until ${until}` : 'Removed', email);
+    return c.json({ ok: true });
   });
 
   // ---- allowances: set downloads (or Unlimited) for a visitor, before or after they first sign in

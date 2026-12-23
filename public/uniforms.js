@@ -88,9 +88,6 @@
   // Every person in a picture: { x, y, w, h (fractions), d, colours }. `areas`: the parts to look at, the whole picture first.
   async function find(det, pic, areas) {
     const W = pic.width, H = pic.height, boxes = [], cut = [];
-    // Squares of the full height (or width) as well: a watermark hides a large player from the model in the whole picture.
-    const s = Math.min(W, H), n = Math.ceil(Math.max(W, H) / s);
-    if (areas.length > 1 && n > 1) areas = [areas[0], ...Array.from({ length: n }, (_, i) => { const at = Math.round((Math.max(W, H) - s) * i / (n - 1)); return W > H ? [at, 0, s, s] : [0, at, s, s]; }), ...areas.slice(1)];
     for (const [ax, ay, aw, ah] of areas) {
       const c = document.createElement('canvas'), k = Math.min(1, 960 / Math.max(aw, ah)); c.width = Math.round(aw * k); c.height = Math.round(ah * k);
       const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(pic, ax, ay, aw, ah, 0, 0, c.width, c.height);
