@@ -28,7 +28,9 @@
     }, 250 * (n + 1) * (0.75 + Math.random() / 2));
   };
   // The same safety net for everything else, opening other pages included (public/sw.js).
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+  if ('serviceWorker' in navigator) (function go(n) { // its own file can be refused too: try again
+    navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
+  })(0);
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
