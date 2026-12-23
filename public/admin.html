@@ -1566,7 +1566,10 @@
         ? 'Not set up yet: visitors can\'t buy downloads until a key is saved. You can still add downloads by hand.'
         : `${p.stripeMode === 'test' ? '<b>Test mode</b> — no real money is charged. ' : p.stripeMode === 'live' ? '<b>Live mode</b> — real payments. ' : ''}`
           + `Webhook address for Stripe: <code>${esc(p.webhookUrl)}</code> (event: checkout.session.completed)`
-          + (p.hasWebhookSecret ? '' : '<br>Without the webhook secret, purchases are still added when the visitor returns to the site after paying.');
+          + (p.hasWebhookSecret ? '' : '<br>Without the webhook secret, purchases are still added when the visitor returns to the site after paying.')
+          + `<br>Last notice from Stripe: ${p.lastWebhook ? esc(when(p.lastWebhook)) : 'none yet'}. `
+          + (!p.lastCheck ? 'Missed payments are checked every hour, and every 2 minutes after someone starts paying.' : p.lastCheck.error ? `<b>The check for missed payments failed</b> (${esc(when(p.lastCheck.t))}): ${esc(p.lastCheck.error)}`
+            : `Missed payments last checked: ${esc(when(p.lastCheck.t))}.`);
     }
     $('payForm').addEventListener('submit', async (e) => {
       e.preventDefault();

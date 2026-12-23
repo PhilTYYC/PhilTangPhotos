@@ -22,6 +22,6 @@
   // Draws the watermark on previews.
   "images": { "binding": "IMAGES" },
   // Every hour: Dropbox backup (if connected). The run that is midnight in America/Edmonton also emails a backup.
-  "triggers": { "crons": ["0 * * * *"] },
+  "triggers": { "crons": ["0 * * * *", "*/2 * * * *"] },
   "observability": { "enabled": true }
 }

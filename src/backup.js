@@ -6,6 +6,7 @@
 //    Files over 1 MB are gzipped. Skipped: sign-in codes and rate limits (short-lived) and the preview index (rebuilds itself).
 //  * Saved passwords and Stripe keys inside settings stay encrypted with the Worker's SESSION_SECRET secret.
 import { loadSettings } from './settings.js';
+import { checkPayments, watchPayments } from './stripe.js';
 import { purgeOrphans } from './previews.js';
 import { sendMail } from './smtp.js';
 import { mailConfigured } from './visitors.js';
@@ -95,10 +96,15 @@ export async function sendBackup(env, settings) {
 
 /** Cron, every hour on the hour: Dropbox copy (if connected); at midnight Alberta time also the email. */
 export async function runScheduled(event, env, ctx) {
+  if (event.cron === '*/2 * * * *') {
+    ctx.waitUntil(watchPayments(env, loadSettings).catch((e) => console.error('payment watch failed', e.message)));
+    return;
+  }
   const now = new Date(event.scheduledTime);
   const hour = localParts(now).hour;
   ctx.waitUntil((async () => {
     const settings = await loadSettings(env);
+    await checkPayments(env, settings).catch((e) => console.error('payment check failed', e.message));
     if (await isConnected(env)) await runDropboxBackup(env, settings, { now }).catch(() => {}); // logged + recorded inside
     if (hour === '00') await sendBackup(env, settings).catch((e) => console.error('nightly backup email failed', e));
     await purgeOrphans(env).catch((e) => console.warn('clearing unused previews failed', e.message)); // a batch an hour

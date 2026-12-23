@@ -122,4 +122,5 @@ Admin › Settings › **Paid downloads**. It's off until you tick **Charge for 
 2. Test with card `4242 4242 4242 4242`, any future date and any CVC.
 3. Once the site is public, go to Developers › Webhooks and add the address shown in Settings, with event `checkout.session.completed`. Copy its signing secret (`whsec_…`) into Settings. Without the webhook, purchases are still added when the visitor comes back to the site after paying. The webhook covers people who close the tab.
 4. To take real money, swap in the `sk_live_…` key and a live webhook secret.
-5. Optional: a `PUBLIC_URL` Worker variable (e.g. `https://philtangphotos.ca`), if Stripe should send people back to a different address than the one they used.
+5. The site also asks Stripe for paid orders and adds any it missed (`src/stripe.js`): every 2 minutes while someone who started paying in the last hour has no purchase yet, and every hour for the last 14 days. It skips refunded ones, and doesn't add downloads again if an admin already gave them by hand after the order was started. Settings shows the last webhook and the last check. A restricted key (`rk_…`) needs read access to Checkout Sessions, PaymentIntents and Charges.
+6. Optional: a `PUBLIC_URL` Worker variable (e.g. `https://philtangphotos.ca`), if Stripe should send people back to a different address than the one they used.

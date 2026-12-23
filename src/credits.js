@@ -9,6 +9,7 @@
 //  * Only active when "Charge for downloads" is on in Settings › Paid downloads.
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { stripeCall, creditSession, noteWebhook, paymentStatus } from './stripe.js';
 
 const fileKey = (linkId, p) => `${linkId}|${String(p || '').toLowerCase()}`;
 const body = (c) => c.req.json().catch(() => ({}));
@@ -126,35 +127,13 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
   async function stripe(c, method, apiPath, params) {
     const key = c.get('settings').getPayments().stripeSecret;
     if (!key) throw new PayError(503, "Buying downloads isn't set up yet.");
-    const res = await fetch('https://api.stripe.com/v1' + apiPath, {
-      method,
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params ? new URLSearchParams(params) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      console.error('Stripe error:', data.error?.message || res.status);
+    try { return await stripeCall(key, method, apiPath, params); } catch (e) {
+      console.error('Stripe error:', e.message);
       throw new PayError(502, 'The payment service had a problem. Please try again.');
     }
-    return data;
   }
   const origin = (c) => c.env.PUBLIC_URL?.replace(/\/+$/, '') || new URL(c.req.url).origin;
   const money = (cents, cur) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: cur.toUpperCase() }).format(cents / 100);
-
-  /** Add a paid Checkout Session's credits, once (the return page and the webhook may both call this). */
-  async function creditSession(db, session) {
-    if (!session || session.payment_status !== 'paid') return { ok: false, pending: true };
-    const email = session.metadata?.email;
-    const credits = Number(session.metadata?.credits);
-    if (!email || !(credits > 0)) return { ok: false };
-    // The unique index on purchase refs makes this a no-op the second time.
-    const r = await db.prepare(`INSERT OR IGNORE INTO credits (t, email, kind, delta, ref, amount, currency)
-                                VALUES (?1, ?2, 'purchase', ?3, ?4, ?5, ?6)`)
-      .bind(new Date().toISOString(), email, credits, session.id, session.amount_total ?? null, session.currency ?? null).run();
-    if (!r.meta.changes) return { ok: true, already: true, credits, email };
-    console.log(`Credits: ${email} bought ${credits} downloads (${session.id})`);
-    return { ok: true, credits, email };
-  }
 
   // Stripe signs webhooks: "t=…,v1=…" = HMAC-SHA256(secret, `${t}.${raw body}`).
   function verifyStripeSignature(raw, header, secret) {
@@ -235,6 +214,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     const raw = await c.req.text();
     const secret = c.get('settings').getPayments().webhookSecret;
     if (!verifyStripeSignature(raw, c.req.header('stripe-signature'), secret)) return c.json({ error: 'Bad signature.' }, 400);
+    await noteWebhook(c.env.DB).catch((e) => console.warn('webhook note failed', e.message));
     let event = {};
     try { event = JSON.parse(raw); } catch { /* ignore */ }
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
@@ -334,9 +314,9 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     return c.json({ ok: true });
   });
 
-  app.get('/api/admin/payments', requireSection('payments'), (c) => {
+  app.get('/api/admin/payments', requireSection('payments'), async (c) => {
     const settings = c.get('settings');
-    return c.json({ ...settings.getPaymentsPublic(), webhookUrl: `${origin(c)}/api/stripe/webhook`,
+    return c.json({ ...settings.getPaymentsPublic(), ...(await paymentStatus(c.env.DB)), webhookUrl: `${origin(c)}/api/stripe/webhook`,
       packs: settings.getPayments().packs.map((k) => ({ credits: k.credits, price: (k.priceCents / 100).toFixed(2) })) });
   });
 
