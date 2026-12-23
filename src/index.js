@@ -933,9 +933,12 @@ app.post('/api/premium/log', requireVisitor, requirePremiumOrStaff, wrap(async (
     const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
     track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
   } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
-  else if ((b.kind === 'faces' || b.kind === 'uniforms') && link && p && canTag(c)) { // who was looked for (the photo), and how widely
+  else if ((b.kind === 'faces' || b.kind === 'uniforms') && link && p) { // who was looked for (the photo), and how widely
+    // Visitors must confirm that a face search is for themselves or their child; the page doesn't search without this.
+    const face = b.kind === 'faces', must = face && !canTag(c);
+    if (must && b.confirmed !== true) return c.json({ error: 'Please confirm that you are this person, or their parent or guardian.' }, 400);
     const n = Math.max(1, Math.min(10000, Math.floor(Number(b.count)) || 1));
-    track(c, b.kind === 'faces' ? 'face_search' : 'uniform_search', link, p, '', `${n} album${n === 1 ? '' : 's'}`);
+    track(c, face ? 'face_search' : 'uniform_search', link, p, '', `${n} album${n === 1 ? '' : 's'}${must ? ' · confirmed: is this person, or their parent or guardian' : ''}`);
   }
   else return c.json({ error: 'Bad request.' }, 400);
   return c.json({ ok: true });
@@ -1350,9 +1353,10 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const p = normPath(q.path);
   // The large size is what the full-screen viewer shows, so each one counts as a photo view.
   const look = isAdminLook(c);
-  // Staff's face search (faces.js) compares every photo of an album: plain copies straight from Dropbox, never shown, so
-  // they use no image transformations and no preview storage. Staff who see watermarks get a smaller copy.
-  const scan = q.scan === '1' && canTag(c);
+  // The search by face or uniform (faces.js) compares every photo of an album. Staff and visitors with Unlimited get plain
+  // copies straight from Dropbox, never shown, so they use no image transformations and no preview storage; staff who see
+  // watermarks get a smaller copy. Premium alone never gets a plain copy: the page asks for the usual marked preview.
+  const scan = q.scan === '1' && (canTag(c) || await credits.isUnmarked(c));
   const isView = size === 'w2048h1536' && !q.pre && !look && !scan;
   if (isView) track(c, 'view_photo', link, p);
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };

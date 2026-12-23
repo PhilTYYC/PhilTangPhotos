@@ -1,6 +1,7 @@
-// Staff only (admins and power users): "Find a person or team" on an open photo, by face or by uniform (uniforms.js).
+// Admins, power users and premium visitors: "Find a person or team" on an open photo, by face or by uniform (uniforms.js).
 // Everything is compared inside this browser (public/vendor); nothing about a face is sent anywhere or saved, and it is
-// all forgotten when the window closes.
+// all forgotten when the window closes. Visitors confirm that a face search is for themselves or their child (the server
+// records it); only staff can tag what they find.
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,8 +21,10 @@
       return f;
     })().catch((e) => { engine = null; throw e; }));
   }
-  // The server sends staff a plain copy for this only (`scan`): not shown, not stored and not counted as a view.
-  const scanUrl = (f) => '/api/dropbox/thumb?' + new URLSearchParams({ id: f.linkId, path: f.path, size: 'w2048h1536', v: f.rev || '', scan: '1' });
+  // `scan`: a plain copy for this only, for staff and Unlimited visitors: not shown, not stored. Premium alone compares the
+  // same watermarked previews the viewer shows (`pre`). Neither counts as a view.
+  let plain = false;
+  const scanUrl = (f) => '/api/dropbox/thumb?' + new URLSearchParams({ id: f.linkId, path: f.path, size: 'w2048h1536', v: f.rev || '', ...(plain ? { scan: '1' } : { pre: '1' }) });
   async function getPicture(f, alive) {
     for (let n = 0; ; n++) {
       const r = await fetch(scanUrl(f)).catch(() => null);
@@ -66,10 +69,10 @@
   const MODES = {
     face: { load: loadEngine, find: findFaces, distance: faceDistance, near: [35, 65, 50, 44, 53], log: 'faces',
       looking: 'Looking for faces in this photo…', none: 'No face was found in this photo that is clear enough to compare. Try one where the face is larger and facing the camera.',
-      note: 'Results are suggestions and can be wrong: check them before tagging. Faces are compared on this device only, and nothing about them is saved.' },
+      note: 'Results are suggestions and can be wrong, so check them. Faces are compared on this device only, and nothing about them is saved.' },
     uniform: { load: () => window.PtpUniforms.load(), find: (...a) => window.PtpUniforms.find(...a), distance: (a, b) => window.PtpUniforms.distance(a, b), near: [15, 70, 42, 32, 48], log: 'uniforms',
       looking: 'Looking for people in this photo…', none: 'No one was found in this photo. Try one where the players are larger.',
-      note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too: check the results before tagging. It works best one event at a time. Everything is compared on this device only.' },
+      note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. It works best one event at a time. Everything is compared on this device only.' },
   };
 
   function create(app) {
@@ -83,10 +86,11 @@
           <div class="fc-kept"></div></div>
         <div class="so-row fc-opts"><label class="so-order">Look in<select data-scope></select></label><label class="check"><input type="checkbox" data-close checked> <span data-small></span></label></div>
         <div class="fc-filters" hidden><div class="cs-filters"></div><div class="cs-tools"><span data-count></span><button type="button" class="link-btn" data-nofilter>Clear filters</button></div></div>
+        <label class="check fc-agree" hidden><input type="checkbox" data-agree> <span>I confirm that I am the person I'm searching for, or their parent or guardian. This is recorded with my search.</span></label>
         <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label>
           <button type="button" class="link-btn" data-all>Tick all</button><button type="button" class="link-btn" data-none>Clear ticks</button></div>
           <div class="fc-grid"></div>
-          <div class="fc-act"><span data-n></span><select data-team aria-label="Team"></select><button type="button" class="btn" data-tag>Tag with team</button><button type="button" class="btn" data-list>Collection…</button></div></div>
+          <div class="fc-act"><span data-n></span><select data-team aria-label="Team" data-staff></select><button type="button" class="btn" data-tag data-staff>Tag with team</button><button type="button" class="btn" data-list>Collection…</button></div></div>
         <p class="hint" data-note></p>
       </div><div class="error" data-err role="alert"></div>
       <div class="so-foot"><span class="hint" data-say role="status"></span><button class="btn primary" type="button" data-go>Search</button></div></div></div>`;
@@ -114,7 +118,8 @@
 
     const open1 = (l) => !(l.locked && !l.unlocked);
     async function open(it) {
-      close(); item = it; d.hidden = false;
+      close(); item = it; d.hidden = false; plain = app.staff() || app.clean();
+      for (const x of d.querySelectorAll('[data-staff]')) x.hidden = !app.staff();
       const links = app.links(), here = links.find((l) => l.id === it.linkId);
       q('[data-scope]').innerHTML = `<option value="here">This album: ${esc(here?.alias || '')}</option><option value="filter">Albums I pick with filters</option>`;
       cf = app.pageFilters(); // starts as the page is filtered; changing it here leaves the page alone
@@ -130,7 +135,7 @@
       mode = to;
       try { localStorage.setItem('ptp_find_by', mode); } catch { /* private mode */ }
       const alive = start(), m = M(), near = q('[data-near]');
-      busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err('');
+      busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       [near.min, near.max, near.value] = m.near;
       q('[data-small]').textContent = `Look closer (slower, finds small ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
@@ -150,6 +155,10 @@
         drawBoxes();
       } catch (e) { if (alive()) { q('[data-hint]').textContent = ''; say(''); err(e.message); } }
     }
+    // Visitors confirm each person they look for by face; picking another photo or person asks again.
+    const mustAgree = () => mode === 'face' && !app.staff();
+    function ask() { q('[data-agree]').checked = false; q('.fc-agree').hidden = !mustAgree(); }
+    q('[data-agree]').addEventListener('change', () => paintScope());
     // ---- the page's filters, as a copy of its own
     let cf = {}, options = {};
     const TITLES = { eventType: 'Event type', eventSubType: 'Event category', league: 'League', team: 'Team', location: 'Location', city: 'City' };
@@ -178,7 +187,7 @@
       q('.fc-filters').hidden = !on;
       q('[data-count]').textContent = `${n} album${n === 1 ? '' : 's'} to search${n > 20 ? '. This can take a long time: narrow it by team or date if you can.' : ''}`;
       q('[data-nofilter]').hidden = !Object.values(cf).some(app.isSet);
-      q('[data-go]').disabled = !busy && (!ready() || !n);
+      q('[data-go]').disabled = !busy && (!ready() || !n || (mustAgree() && !q('[data-agree]').checked));
     }
     q('.fc-filters').addEventListener('change', (e) => { const k = e.target.dataset.cf; if (k && k !== 'q') { cf[k] = e.target.value; drawFilters(); q(`[data-cf="${k}"]`)?.focus(); } });
     q('.fc-filters').addEventListener('input', (e) => { if (e.target.dataset.cf === 'q') { cf.q = e.target.value.trim(); paintScope(); } });
@@ -199,7 +208,7 @@
     }
     q('.fc-boxes').addEventListener('click', (e) => { const b = e.target.closest('[data-face]'); if (!b || busy) return;
       const i = Number(b.dataset.face);
-      if (mode === 'face') { marks.clear(); marks.set(i, true); } else if (!marks.has(i)) marks.set(i, true); else if (marks.get(i)) marks.set(i, false); else marks.delete(i);
+      if (mode === 'face') { if (!marks.has(i)) ask(); marks.clear(); marks.set(i, true); } else if (!marks.has(i)) marks.set(i, true); else if (marks.get(i)) marks.set(i, false); else marks.delete(i);
       drawBoxes(); q(`[data-face="${i}"]`)?.focus();
     });
     q('.fc-mode').addEventListener('click', (e) => { const to = e.target.closest('[data-mode]')?.dataset.mode; if (to && to !== mode) setMode(to); });
@@ -227,12 +236,14 @@
     q('[data-go]').addEventListener('click', () => { if (busy) stop('Stopped. '); else search(); });
     function stop(text) { run++; busy = false; q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
     const total = () => `${shown().length} photo${shown().length === 1 ? '' : 's'} found in ${seen.toLocaleString()} looked at.`;
-    const lock = (on) => { for (const x of d.querySelectorAll('[data-scope], [data-close], .fc-filters :is(input, select, button)')) x.disabled = on; };
+    const lock = (on) => { for (const x of d.querySelectorAll('[data-scope], [data-close], [data-agree], .fc-filters :is(input, select, button)')) x.disabled = on; };
     async function search() {
       const alive = start(), m = M(), want = examples(), list = albums(), types = q('[data-scope]').value === 'filter' ? cf.fileType : [], look = q('[data-close]').checked, t0 = Date.now();
       busy = true; seen = 0; found = []; ticked.clear(); err(''); lock(true);
       q('[data-go]').textContent = 'Stop'; q('.fc-res').hidden = false; drawResults(); say('Listing the photos…');
-      fetch('/api/premium/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: m.log, id: item.linkId, path: item.path, count: list.length }) }).catch(() => {});
+      const must = mustAgree(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path, count: list.length, ...(must ? { confirmed: q('[data-agree]').checked } : {}) });
+      try { await log; } catch (e) { if (must) { if (alive()) { stop(''); err(e.message); } return; } } // no search without the confirmation on record
+      if (!alive()) return;
       let failed = 0;
       try {
         const f = await m.load(), memo = (x) => `${x.linkId}|${x.path}|${x.rev}|${look}`;

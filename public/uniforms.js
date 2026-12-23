@@ -87,21 +87,27 @@
 
   // Every person in a picture: { x, y, w, h (fractions), d, colours }. `areas`: the parts to look at, the whole picture first.
   async function find(det, pic, areas) {
-    const W = pic.width, H = pic.height, boxes = [];
+    const W = pic.width, H = pic.height, boxes = [], cut = [];
+    // Squares of the full height (or width) as well: a watermark hides a large player from the model in the whole picture.
+    const s = Math.min(W, H), n = Math.ceil(Math.max(W, H) / s);
+    if (areas.length > 1 && n > 1) areas = [areas[0], ...Array.from({ length: n }, (_, i) => { const at = Math.round((Math.max(W, H) - s) * i / (n - 1)); return W > H ? [at, 0, s, s] : [0, at, s, s]; }), ...areas.slice(1)];
     for (const [ax, ay, aw, ah] of areas) {
       const c = document.createElement('canvas'), k = Math.min(1, 960 / Math.max(aw, ah)); c.width = Math.round(aw * k); c.height = Math.round(ah * k);
       const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(pic, ax, ay, aw, ah, 0, 0, c.width, c.height);
       for (const r of det.detect(c).detections) {
         const o = r.boundingBox, x = Math.max(0, ax + o.originX / k), y = Math.max(0, ay + o.originY / k), b = { x, y, w: Math.min(W, ax + (o.originX + o.width) / k) - x, h: Math.min(H, ay + (o.originY + o.height) / k) - y };
-        // Cut off by the edge of this part (not of the picture): another part shows them whole.
+        // Cut off by the edge of this part (not of the picture): another part usually shows them whole.
         const e = aw * 0.015;
-        if ((ax > 0 && b.x < ax + e) || (ay > 0 && b.y < ay + e) || (ax + aw < W && b.x + b.w > ax + aw - e) || (ay + ah < H && b.y + b.h > ay + ah - e)) continue;
+        const partly = (ax > 0 && b.x < ax + e) || (ay > 0 && b.y < ay + e) || (ax + aw < W && b.x + b.w > ax + aw - e) || (ay + ah < H && b.y + b.h > ay + ah - e);
         if (b.h < 44 || b.w < 16 || boxes.some((z) => same(z, b))) continue;
-        boxes.push(b);
+        if (partly) { if (r.categories[0].score >= 0.5) cut.push(b); } else boxes.push(b);
       }
       c.width = c.height = 1;
       await new Promise((r) => setTimeout(r, 0));
     }
+    // Never seen whole: the largest cut-off view of that person will do.
+    const inside = (a, z) => Math.max(0, Math.min(a.x + a.w, z.x + z.w) - Math.max(a.x, z.x)) * Math.max(0, Math.min(a.y + a.h, z.y + z.h) - Math.max(a.y, z.y)) / (a.w * a.h);
+    for (const b of cut.sort((p, q) => q.w * q.h - p.w * p.h)) if (!boxes.some((z) => inside(b, z) > 0.4)) boxes.push(b);
     return boxes.map((b) => ({ x: b.x / W, y: b.y / H, w: b.w / W, h: b.h / H, ...describe(pic, b) }));
   }
   function same(a, b) {

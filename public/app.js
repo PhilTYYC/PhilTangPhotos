@@ -978,11 +978,11 @@
   });
   $('lbFace').addEventListener('click', () => {
     const item = mediaItems[lbIndex];
-    if (!item || !canTagUser || !window.PtpFaces) return;
+    if (!item || !(canTagUser || premiumUi) || !window.PtpFaces) return;
     const t = target(item.path);
     facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, openMulti, sendJson,
       matches, valuesOf, monthLabel, FACETS, MULTI, noFilter, isSet, typeNames, typeOf, paintMulti, pageFilters: () => structuredClone(filters),
-      canList: () => Boolean(premiumUi), newList, pickLists,
+      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists,
       tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
       clean: () => clean });
     facesUi.open({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
@@ -1624,7 +1624,7 @@
     $('lbEdit').setAttribute('aria-label', $('lbEdit').title);
     $('lbList').hidden = !premiumUi;
     $('lbMake').hidden = !premiumUi || item.kind !== 'image';
-    $('lbFace').hidden = !canTagUser || item.kind !== 'image';
+    $('lbFace').hidden = !(canTagUser || premiumUi) || item.kind !== 'image';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
     loadFileTags(item);
     $('lbFav').dataset.fav = favKey(item);

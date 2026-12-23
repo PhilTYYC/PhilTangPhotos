@@ -1066,3 +1066,4 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-boxes button.other[aria-pressed="true"] { border-color: #ff5d52; } .fc-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; margin: -4px 0 12px; } .fc-kept:empty { display: none; }
 .fc-ex { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--accent); border-radius: 14px; padding: 3px 6px 3px 10px; } .fc-ex.other { border-color: #ff5d52; } .fc-ex i { width: 13px; height: 13px; border-radius: 3px; border: 1px solid rgba(255,255,255,.3); }
 .fc-ex button { all: unset; cursor: pointer; padding: 0 5px; color: var(--muted); }
+.fc-agree { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; line-height: 1.4; } .fc-agree[hidden] { display: none; } .fc-agree input { margin-top: 3px; flex: none; }
