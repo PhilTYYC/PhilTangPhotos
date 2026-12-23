@@ -917,6 +917,7 @@
   }
   // The list of collections to tick. Ticking adds the files, unticking takes them out.
   function pickLists(anchor, items, has) {
+    if (!lists.length) return newList(items); // nothing to pick from yet: name the first one
     let now = new Set(has), work = Promise.resolve();
     openMulti({
       anchor: () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.name, note: l.n })),
@@ -979,7 +980,7 @@
   });
   const findUi = () => (facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, sendJson,
       who: () => $('visitorEmail').textContent || 'admin',
-      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists,
+      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists, addFavs, toggleFav, starBtn,
       tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
       clean: () => clean }));
   $('faceBtn').addEventListener('click', () => { if (current?.link && !current.link.fav && window.PtpFaces) findUi().open({ linkId: current.link.id, path: '', name: '' }); });
@@ -1046,7 +1047,26 @@
       return;
     }
     // In the Favorites album an unstarred file leaves it (once the viewer closes, if it's open).
-    if (plainFav() && !on) { if (lbIndex >= 0) favDirty = true; else renderFavorites(true); }
+    if (plainFav()) { if (lbIndex >= 0) favDirty = true; else if (!on) renderFavorites(true); }
+  }
+  // Star many files at once ({ linkId, path, … }); the ones already starred are left alone. Gives how many were added.
+  async function addFavs(items) {
+    const by = new Map();
+    for (const x of items) if (!favs.has(`${x.linkId}|${x.path}`)) by.set(x.linkId, [...(by.get(x.linkId) || []), x]);
+    let n = 0;
+    try {
+      for (const [id, files] of by) for (let i = 0; i < files.length; i += 500) {
+        n += (await sendJson('/api/favorites/bulk', 'POST', { id, files: files.slice(i, i + 500).map((x) => ({ path: x.path, size: x.size, rev: x.rev })) })).changed || 0;
+      }
+    } finally {
+      if (by.size) {
+        await loadFavorites();
+        document.querySelectorAll('[data-fav]').forEach((b) => showStar(b, favs.has(b.dataset.fav)));
+        renderList();
+        if (plainFav()) favDirty = true;
+      }
+    }
+    return n;
   }
   // The address for the Favorites album, with the open photo (f = its key).
   function setFavHash(file, push = false) {

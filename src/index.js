@@ -1103,6 +1103,29 @@ app.put('/api/favorites', requireVisitor, async (c) => {
   return c.json({ ok: true, on: Boolean(b.on) });
 });
 
+// Star many files of one album at once: { id, files: [{ path, size?, rev? }] }. One Activity entry with the number added.
+app.post('/api/favorites/bulk', requireVisitor, wrap(async (c) => {
+  const b = await body(c), db = c.env.DB, email = favOwner(c), now = new Date().toISOString();
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  if (!link) return c.json({ error: 'Unknown album.' }, 404);
+  if (!Array.isArray(b.files) || !b.files.length || b.files.length > 500) return c.json({ error: 'Pick 1 to 500 files.' }, 400);
+  const ops = [];
+  for (const f of b.files) {
+    let p = '';
+    try { p = normPath(f?.path); } catch { /* skipped below */ }
+    if (!p || !favVisible(c, link, p)) continue;
+    const name = p.split('/').pop();
+    ops.push(db.prepare('INSERT INTO favorites (email, link_id, path, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT DO NOTHING')
+      .bind(email, link.id, p, name, kindOf(name), Number.isFinite(f.size) ? f.size : null, typeof f.rev === 'string' ? f.rev.slice(0, 100) : '', now));
+  }
+  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM favorites WHERE email = ?1').bind(email).first();
+  if (n + ops.length > 5000) return c.json({ error: 'You can have up to 5,000 favorites.' }, 400);
+  let changed = 0;
+  for (let i = 0; i < ops.length; i += 50) changed += (await db.batch(ops.slice(i, i + 50))).reduce((s, r) => s + (r.meta.changes || 0), 0);
+  if (changed) track(c, 'favorite_add', link, '', '', `${changed} file${changed === 1 ? '' : 's'}`);
+  return c.json({ ok: true, changed });
+}));
+
 // ---------------------------------------------------------------- team tags
 // Albums with one or two teams: every file counts as tagged with them (nothing stored). Albums with three or more
 // (or none): visitors tag single files from the viewer, picking from the team list; only the admin can add a new team.

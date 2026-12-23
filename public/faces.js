@@ -94,7 +94,7 @@
         <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label>
           <button type="button" class="link-btn" data-all>Tick all</button><button type="button" class="link-btn" data-none>Clear ticks</button></div>
           <div class="fc-grid"></div>
-          <div class="fc-act"><span data-n></span><select data-team aria-label="Team" data-staff></select><button type="button" class="btn" data-tag data-staff>Tag with team</button><button type="button" class="btn" data-list>Collection…</button></div></div>
+          <div class="fc-act"><span data-n></span><button type="button" class="btn" data-favs title="Add the ticked photos to Favorites">★ <span><i>Add to </i>Favorites</span></button><button type="button" class="btn" data-list title="Add the ticked photos to a collection, or start a new one"><span><i>Add to </i>Collection…</span></button><select data-team aria-label="Team" data-staff></select><button type="button" class="btn" data-tag data-staff>Tag with team</button></div></div>
         <p class="hint" data-note></p>
       </div><div class="error" data-err role="alert"></div>
       <div class="so-foot"><span class="hint" data-say role="status"></span><button class="btn primary" type="button" data-go>Search</button></div></div></div>`;
@@ -318,20 +318,34 @@
           const folder = x.path.slice(0, x.path.lastIndexOf('/')), h = new URLSearchParams({ a: x.linkId, ...(folder ? { p: folder } : {}), f: x.path });
           n = document.createElement('div'); n.className = 'fc-tile'; n.dataset.key = x.key;
           n.innerHTML = `<label><span class="thumb${app.clean() ? '' : ' wm'}"><img alt="" loading="lazy" draggable="false" src="${esc('/api/dropbox/thumb?' + new URLSearchParams({ id: x.linkId, path: x.path, size: 'w256h256', v: x.rev || '', p: '1' }))}"></span><input type="checkbox" aria-label="Select ${esc(x.name)}"></label>
-            <a href="/#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.album)}</small>`;
+            <a href="/#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
         }
         n.querySelector('input').checked = ticked.has(x.key);
         if (grid.children[i] !== n) grid.insertBefore(n, grid.children[i] || null);
       });
       paintPicked();
     }
-    function paintPicked() { const n = picked().length; q('[data-n]').textContent = `${n} ticked`; q('[data-tag]').disabled = !n || !q('[data-team]').value; q('[data-list]').disabled = !n; }
+    function paintPicked() { const n = picked().length; q('[data-n]').textContent = `${n} ticked`; q('[data-tag]').disabled = !n || !q('[data-team]').value; q('[data-list]').disabled = q('[data-favs]').disabled = !n; }
     q('.fc-grid').addEventListener('change', (e) => { const k = e.target.closest('.fc-tile')?.dataset.key; if (!k) return; if (e.target.checked) ticked.add(k); else ticked.delete(k); paintPicked(); });
     q('[data-near]').addEventListener('input', () => { drawResults(); if (!busy) say(total()); });
     q('[data-all]').addEventListener('click', () => { for (const x of shown()) ticked.add(x.key); drawResults(); });
     q('[data-none]').addEventListener('click', () => { ticked.clear(); drawResults(); });
     q('[data-team]').addEventListener('change', paintPicked);
-    q('[data-list]').addEventListener('click', (e) => app.pickLists(e.currentTarget, picked(), []));
+    q('.fc-grid').addEventListener('click', (e) => {
+      const star = e.target.closest('[data-fav]'), x = star && found.find((y) => y.key === star.dataset.fav);
+      if (x) app.toggleFav(x.key, x);
+    });
+    q('[data-favs]').addEventListener('click', async () => {
+      const items = picked(), btn = q('[data-favs]'), many = (n) => `${n} photo${n === 1 ? '' : 's'}`;
+      if (!items.length) return;
+      btn.disabled = true; err('');
+      try {
+        const n = await app.addFavs(items), had = items.length - n;
+        app.notice(n ? `Added ${many(n)} to Favorites.${had ? ` ${had} already there.` : ''}` : `Already in Favorites: ${many(had)}.`);
+      } catch (e) { if (!d.hidden) err(e.message); }
+      if (!d.hidden) paintPicked();
+    });
+    q('[data-list]').addEventListener('click', (e) => app.pickLists(e.currentTarget, picked(), [])); // the list also offers “New collection…”
     q('[data-tag]').addEventListener('click', async () => {
       const team = q('[data-team]').value, items = picked(), btn = q('[data-tag]'), alive = () => !d.hidden, by = new Map();
       if (!team || !items.length) return;

@@ -1092,3 +1092,8 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
   body.premium .lightbox .lb-bar::before { content: ''; order: 2; flex: 0 0 100%; height: 0; margin-top: -6px; }
   body.premium .lightbox .lb-bar .icon-btn:not(#lbClose) { order: 3; flex: 1 1 0; width: auto; height: 40px; }
 }
+.fc-tile { position: relative; } .fc-tile .tile-fav { left: auto; right: 6px; z-index: 2; }
+.fc-act { position: sticky; bottom: 0; z-index: 3; margin: 14px 0 0; padding: 10px 0; background: var(--panel); border-top: 1px solid var(--line); }
+.fc-act i { font-style: normal; }
+@media (max-width: 760px) { .fc-act { flex-wrap: nowrap; overflow-x: auto; padding: 8px 0; } .fc-act > * { flex: none !important; white-space: nowrap; } .fc-act .btn, .fc-act select { padding: 8px 10px; font-size: 13px; } .fc-act select { max-width: 130px; } .fc-act i { display: none; } }
+@media (max-width: 760px) { .faces > *, .faces .st-body, .faces .fc-res { min-width: 0; max-width: 100%; } .faces, .faces > * { grid-template-columns: minmax(0, 1fr); } }
