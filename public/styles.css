@@ -1067,7 +1067,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-ex button { all: unset; cursor: pointer; padding: 0 5px; color: var(--muted); }
 .fc-agree { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; line-height: 1.4; } .fc-agree[hidden] { display: none; } .fc-agree input { margin-top: 3px; flex: none; }
 #buyPlan { margin-bottom: 10px; } .buy-plan { width: 100%; text-align: left; gap: 14px; } .buy-plan small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--muted); }
-.fc-where { margin: 0 0 8px; font-size: 14px; } .fc-close { margin-bottom: 12px; } .fc-photo[hidden] { display: none; }
+.fc-where { margin: 0 0 8px; font-size: 14px; } .fc-close { margin: 0 20px 12px 0; } .fc-photo[hidden] { display: none; }
 .fc-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; } .fc-saved[hidden] { display: none; } .fc-lab { font-size: 13px; color: var(--muted); }
 .fc-face { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 20px; } .fc-face.on { border-color: var(--accent); color: var(--accent); } .fc-face button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 3px 2px 3px 3px; font-size: 14px; }
 .fc-face button:focus-visible { outline: 2px solid var(--accent); border-radius: 20px; } .fc-face [data-forget] { padding: 6px 11px 6px 7px; color: var(--muted); } .fc-face img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; } .fc-face button:disabled { opacity: .5; cursor: default; }

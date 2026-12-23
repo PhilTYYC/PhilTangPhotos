@@ -88,7 +88,8 @@
         <div class="fc-pick"><p data-hint></p><div class="fc-photo"><img alt="" draggable="false"><div class="fc-boxes"></div></div>
           <div class="fc-kept"></div></div>
         <div class="fc-saved"></div>
-        <p class="fc-where">Searches this album: <b data-where></b></p>
+        <p class="fc-where"><span data-what></span> <b data-where></b></p>
+        <label class="check fc-close" hidden><input type="checkbox" data-deep> <span data-inside></span></label>
         <label class="check fc-close"><input type="checkbox" data-close> <span data-small></span></label>
         <label class="check fc-agree" hidden><input type="checkbox" data-agree> <span>I confirm that I am the person I'm searching for, or their parent or guardian. This is recorded.</span></label>
         <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label>
@@ -104,7 +105,7 @@
     // marks: which of the people in the photo were clicked: true = look for them, false = the other team (uniforms only).
     // kept: uniforms picked in other photos, { d, yes, colours, from }. looked: people already found per photo, so that
     // changing the examples doesn't mean going through the photos again. Until the page is closed.
-    let mode = 'face', kept = [], picture = null, saved = [], using = new Set(); // saved: faces kept on this device; using: the ones picked for this search
+    let mode = 'face', folder = '', listing = null, deep = false, kept = [], picture = null, saved = [], using = new Set(); // saved: faces kept on this device; using: the ones picked for this search
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
     const say = (x) => { q('[data-say]').textContent = x; }, err = (x) => { q('[data-err]').textContent = x; };
@@ -123,14 +124,37 @@
     async function open(it) {
       close(); item = it; d.hidden = false; plain = app.staff() || app.clean();
       for (const x of d.querySelectorAll('[data-staff]')) x.hidden = !app.staff();
-      q('[data-where]').textContent = app.links().find((l) => l.id === it.linkId)?.alias || '';
+      // Only the folder that is open (or that the photo is in); the folders inside it when ticked.
+      folder = it.folder ?? it.path.slice(0, Math.max(0, it.path.lastIndexOf('/')));
+      q('[data-what]').textContent = folder ? 'Searches this folder:' : 'Searches this album:';
+      q('[data-where]').textContent = [app.links().find((l) => l.id === it.linkId)?.alias || '', ...folder.split('/').filter(Boolean)].join(' › ');
       saved = readSaved(); q('.fc-photo').hidden = !it.path; // opened from an album: no photo, only saved faces and uniforms
       q('[data-team]').innerHTML = `<option value="">Pick a team…</option>${app.teams().map((x) => `<option>${esc(x)}</option>`).join('')}`;
       q('[data-list]').hidden = !app.canList();
       const img = q('.fc-photo img'), stage = document.querySelector('#lbStage img');
       img.src = stage?.src || '';
+      listing = null; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
+      listPhotos().catch(() => {}); // a search tries again
       await setMode(mode);
     }
+    // Every photo in the folder and the folders inside it, listed once per opening. Also shows the checkbox for the folders
+    // inside: ticked as it was last time, and always when the folder has no photos of its own.
+    function listPhotos() {
+      const l = app.links().find((x) => x.id === item.linkId), it = item, at = folder.toLowerCase();
+      return (listing ||= (async () => {
+        const r = await fetch('/api/premium/media?' + new URLSearchParams({ id: it.linkId, path: folder }));
+        if (!r.ok) throw new Error('Could not list the photos.');
+        const all = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: it.linkId, album: l?.alias || '', albumDate: l?.date || '',
+          inside: x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))).toLowerCase() !== at }));
+        if (item === it) {
+          const n = all.filter((x) => x.inside).length, own = all.length - n, box = q('[data-deep]');
+          box.closest('label').hidden = !n; box.checked = n > 0 && (deep || !own);
+          q('[data-inside]').textContent = `Include all the folders inside it (${n.toLocaleString()} more photo${n === 1 ? '' : 's'})`;
+        }
+        return all;
+      })().catch((e) => { if (item === it) listing = null; throw e; }));
+    }
+    q('[data-deep]').addEventListener('change', (e) => { deep = e.target.checked; });
     async function setMode(to) {
       mode = to;
       try { localStorage.setItem('ptp_find_by', mode); } catch { /* private mode */ }
@@ -252,12 +276,12 @@
     q('[data-go]').addEventListener('click', () => { if (busy) stop('Stopped. '); else search(); });
     function stop(text) { run++; busy = false; q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
     const total = () => `${shown().length} photo${shown().length === 1 ? '' : 's'} found in ${seen.toLocaleString()} looked at.`;
-    const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-agree]')) x.disabled = on; drawSaved(); };
+    const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-deep], [data-agree]')) x.disabled = on; drawSaved(); };
     async function search() {
       const alive = start(), m = M(), want = examples(), list = app.links().filter((l) => l.id === item.linkId), look = q('[data-close]').checked, t0 = Date.now();
       busy = true; seen = 0; found = []; ticked.clear(); err(''); lock(true);
       q('[data-go]').textContent = 'Stop'; q('.fc-res').hidden = false; drawResults(); say('Listing the photos…');
-      const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path, ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
+      const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path || folder, ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
       try { await log; } catch (e) { if (must) { if (alive()) { stop(''); err(e.message); } return; } } // no search without the confirmation on record
       if (!alive()) return;
       let failed = 0;
@@ -265,12 +289,10 @@
         const f = await m.load(), memo = (x, close = look) => `${m.log}|${x.linkId}|${x.path}|${x.rev}|${close}`;
         const known = (x) => looked.get(memo(x, true)) || (look ? null : looked.get(memo(x)));
         for (let a = 0; a < list.length && alive(); a++) {
-          const l = list[a];
           let files;
           try {
-            const r = await fetch('/api/premium/media?' + new URLSearchParams({ id: l.id, path: '' }));
-            if (!r.ok) throw new Error();
-            files = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: l.id, album: l.alias, albumDate: l.date || '' }));
+            const all = await listPhotos();
+            files = all.filter((x) => !x.inside || q('[data-deep]').checked);
           } catch { failed++; continue; }
           // Three pictures are fetched ahead while one is looked at.
           const ahead = new Map(), get = (i) => { if (i < files.length && !ahead.has(i) && !known(files[i])) { const p = getPicture(files[i], alive); p.catch(() => {}); ahead.set(i, p); } return ahead.get(i); };

@@ -983,7 +983,7 @@
       canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists, addFavs, toggleFav, starBtn,
       tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
       clean: () => clean }));
-  $('faceBtn').addEventListener('click', () => { if (current?.link && !current.link.fav && window.PtpFaces) findUi().open({ linkId: current.link.id, path: '', name: '' }); });
+  $('faceBtn').addEventListener('click', () => { if (current?.link && !current.link.fav && window.PtpFaces) findUi().open({ linkId: current.link.id, path: '', name: '', folder: current.path || '' }); });
   $('lbFace').addEventListener('click', () => {
     const item = mediaItems[lbIndex];
     if (!item || !(canTagUser || premiumUi) || !window.PtpFaces) return;
