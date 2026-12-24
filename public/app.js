@@ -628,6 +628,7 @@
       <div class="thumb${overlay ? ' wm' : ''}">${thumb}${tagMark(favKey(f))}</div>
       ${f.kind === 'video' ? '<span class="badge">▶ video</span>' : ''}
       ${starBtn(favKey(f), f.name, 'tile-fav')}
+      ${listBtn(favKey(f), f.name)}
       <button type="button" class="tile-dl" data-download="${esc(f.path)}" aria-label="Download ${esc(f.name)}" title="Download">${DL_ICON}</button>
       ${admin ? hideBtn(f) : ''}
       <div class="name">${esc(f.name)}</div></div>`;
@@ -916,11 +917,12 @@
     } catch (err) { alert(err.message); return null; }
   }
   // The list of collections to tick. Ticking adds the files, unticking takes them out.
+  // anchor: the button, or a function giving it (tiles are drawn again now and then).
   function pickLists(anchor, items, has) {
     if (!lists.length) return newList(items); // nothing to pick from yet: name the first one
     let now = new Set(has), work = Promise.resolve();
     openMulti({
-      anchor: () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.name, note: l.n })),
+      anchor: typeof anchor === 'function' ? anchor : () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.name, note: l.n })),
       extra: { label: 'New collection…', run: () => newList(items) },
       onChange: (names) => {
         const next = new Set(names), changed = lists.filter((l) => next.has(l.name) !== now.has(l.name)).map((l) => [l, next.has(l.name)]);
@@ -936,6 +938,21 @@
       },
     });
   }
+  // One photo ({ …, linkId, path }): the list opens with the collections it is already in ticked.
+  let listsAsked = 0;
+  async function pickListsFor(anchor, item, still) {
+    if (multi) return multi.close(true);
+    const mine = ++listsAsked;
+    try {
+      const got = await sendJson('/api/collections?' + new URLSearchParams({ id: item.linkId, path: item.path }), 'GET');
+      if (mine !== listsAsked || !still()) return;
+      lists = got;
+      pickLists(anchor, [item], lists.filter((l) => l.has).map((l) => l.name));
+    } catch (err) { if (mine === listsAsked) alert(err.message); }
+  }
+  // The button beside the star on each tile; the page only shows it to people who have collections (body.premium).
+  const LIST_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h7M4 18h7M17 12v8M13 16h8"/></svg>';
+  const listBtn = (key, name) => `<button type="button" class="tile-list" data-list-add="${esc(key)}" aria-haspopup="dialog" aria-label="Add ${esc(name)} to a collection" title="Add to a collection">${LIST_SVG}</button>`;
   async function reloadList() {
     const link = current?.link;
     if (!link?.list) return;
@@ -967,16 +984,11 @@
     if (!link?.list || !confirm(`Delete the collection “${link.alias}”? The photos themselves stay in their albums.`)) return;
     try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); openFavorites(true); } catch (err) { alert(err.message); }
   });
-  $('lbList').addEventListener('click', async (e) => {
+  $('lbList').addEventListener('click', (e) => {
     const item = mediaItems[lbIndex], btn = e.currentTarget;
     if (!item || !premiumUi) return;
-    if (multi) return multi.close(true);
     const t = target(item.path);
-    try {
-      lists = await sendJson('/api/collections?' + new URLSearchParams({ id: t.id, path: t.path }), 'GET');
-      if (mediaItems[lbIndex] !== item) return;
-      pickLists(btn, [{ ...item, linkId: t.id, path: t.path }], lists.filter((l) => l.has).map((l) => l.name));
-    } catch (err) { alert(err.message); }
+    pickListsFor(btn, { ...item, linkId: t.id, path: t.path }, () => mediaItems[lbIndex] === item);
   });
   const findUi = () => (facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, sendJson,
       who: () => $('visitorEmail').textContent || 'admin',
@@ -1129,7 +1141,7 @@
     if (!items.length) {
       mediaItems = [];
       afterGridDrawn();
-      viewer.innerHTML = lockedNote + (inList() ? '<div class="notice"><p>This collection is empty. Open a photo and use the <b>Add to a collection</b> button, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
+      viewer.innerHTML = lockedNote + (inList() ? '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
         ? `<div class="notice"><p>No photos are tagged with ${esc(current.link.team)} yet. Open a photo and use <b>+ Tag team</b> under it to add one.${albumsWith(current.link.team) ? ` ${albumsWith(current.link.team)} album${albumsWith(current.link.team) === 1 ? ' lists' : 's list'} this team: see them in the album list.` : ''}</p></div>`
         : '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>');
       return;
@@ -1826,6 +1838,16 @@
       const tile = star.closest('[data-file]');
       const item = inFav() ? favRef.get(tile.dataset.file) : lastRender?.entries?.find((x) => x.path === tile.dataset.file);
       toggleFav(star.dataset.fav, item);
+      return;
+    }
+    const toList = e.target.closest('[data-list-add]');
+    if (toList) {
+      e.stopPropagation();
+      if (!premiumUi) return;
+      const key = toList.dataset.listAdd, path = toList.closest('[data-file]').dataset.file;
+      const item = inFav() ? favRef.get(path) : lastRender?.entries?.find((x) => x.path === path);
+      const btn = () => $('viewer').querySelector(`[data-list-add="${CSS.escape(key)}"]`);
+      if (item) pickListsFor(btn, { ...item, linkId: inFav() ? item.linkId : current.link.id }, () => Boolean(btn()) && lbIndex < 0 && !selecting);
       return;
     }
     const goto = e.target.closest('[data-goto-album]');
