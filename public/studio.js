@@ -116,7 +116,7 @@
       const w = recap, teams = new Map();
       for (const t of [...app.teamNames(), ...app.links().flatMap(app.albumRealTeams)]) if (!teams.has(t.toLowerCase())) teams.set(t.toLowerCase(), t);
       const keep = w.q('[data-src]').value, page = app.pageFilters();
-      w.q('[data-src]').innerHTML = `<option value="fav">★ Favorites</option>${app.lists().map((l) => `<option value="list:${esc(l.id)}">☰ ${esc(l.name)}</option>`).join('')}
+      w.q('[data-src]').innerHTML = `<option value="fav">★ Favorites</option>${app.lists().map((l) => `<option value="list:${esc(l.id)}">☰ ${esc(l.full)}</option>`).join('')}
         <optgroup label="Teams">${[...teams.values()].sort(app.collator.compare).map((t) => `<option value="team:${esc(t)}">${esc(t)}</option>`).join('')}</optgroup>`;
       const first = page.team?.length ? [...w.q('[data-src]').options].find((o) => o.value.toLowerCase() === `team:${page.team[0]}`.toLowerCase())?.value : '';
       w.q('[data-src]').value = first || keep || 'fav';

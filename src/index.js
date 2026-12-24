@@ -984,27 +984,35 @@ app.get('/api/favorites', requireVisitor, async (c) => {
 });
 
 // ---------------------------------------------------------------- collections (named lists, like Favorites, for every visitor) and premium's saved looks
-const LIST_MAX = 100, LIST_FILES_MAX = 2000, LOOKS_MAX = 60;
+const LIST_MAX = 200, LIST_FILES_MAX = 2000, LOOKS_MAX = 60;
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 60) : '');
 const myList = (c) => c.env.DB.prepare('SELECT id, name FROM collections WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).first();
 const nameTaken = (e) => /UNIQUE/i.test(String(e?.message || e));
 
-// Every list with its number of files; with ?id&path, `has` says which ones hold that file.
+// A collection can hold others, one level deep (parent: the outer one's id, or ''). ids of a collection and those in it:
+const FAMILY = '(SELECT id FROM collections WHERE id = ?1 OR parent = ?1)';
+// Every list with its number of files, each followed by those inside it; with ?id&path, `has` says which ones hold that file.
 app.get('/api/collections', requireVisitor, wrap(async (c) => {
   const id = c.req.query('id') || '', p = id ? normPath(c.req.query('path')) : '';
-  const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
-      FROM collections l LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1 GROUP BY l.id ORDER BY l.name`).bind(favOwner(c), id, p).all();
-  return c.json(results.map((r) => ({ id: r.id, name: r.name, n: r.n, has: Boolean(r.has) })));
+  const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, l.parent, p.name AS outer_name, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
+      FROM collections l LEFT JOIN collections p ON p.id = l.parent LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1
+      GROUP BY l.id ORDER BY COALESCE(p.name, l.name) COLLATE NOCASE, l.parent <> '', l.name`).bind(favOwner(c), id, p).all();
+  return c.json(results.map((r) => ({ id: r.id, name: r.name, parent: r.parent, full: r.parent ? `${r.outer_name} › ${r.name}` : r.name, n: r.n, has: Boolean(r.has) })));
 }));
 app.post('/api/collections', requireVisitor, wrap(async (c) => {
-  const name = cleanName((await body(c)).name), email = favOwner(c), db = c.env.DB;
+  const b = await body(c), name = cleanName(b.name), email = favOwner(c), db = c.env.DB, parent = typeof b.parent === 'string' ? b.parent : '';
   if (!name) return c.json({ error: 'Type a name.' }, 400);
+  if (parent) {
+    const outer = await db.prepare('SELECT parent FROM collections WHERE id = ?1 AND email = ?2').bind(parent, email).first();
+    if (!outer) return c.json({ error: 'Unknown collection.' }, 404);
+    if (outer.parent) return c.json({ error: 'A sub collection cannot hold another one.' }, 400);
+  }
   const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collections WHERE email = ?1').bind(email).first();
   if (n >= LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections.` }, 400);
   const id = crypto.randomUUID();
-  try { await db.prepare('INSERT INTO collections (id, email, name, created) VALUES (?1, ?2, ?3, ?4)').bind(id, email, name, new Date().toISOString()).run(); }
-  catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
-  return c.json({ id, name, n: 0, has: false });
+  try { await db.prepare('INSERT INTO collections (id, email, name, created, parent) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, email, name, new Date().toISOString(), parent).run(); }
+  catch (e) { if (nameTaken(e)) return c.json({ error: `You already have a ${parent ? 'sub ' : ''}collection with that name${parent ? ' here' : ''}.` }, 409); throw e; }
+  return c.json({ id, name, parent, n: 0, has: false });
 }));
 app.put('/api/collections/:id', requireVisitor, wrap(async (c) => {
   const name = cleanName((await body(c)).name);
@@ -1017,8 +1025,10 @@ app.put('/api/collections/:id', requireVisitor, wrap(async (c) => {
 app.delete('/api/collections/:id', requireVisitor, wrap(async (c) => {
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
   const db = c.env.DB, id = c.req.param('id');
-  await db.batch([db.prepare('DELETE FROM collection_items WHERE collection_id = ?1').bind(id), db.prepare('DELETE FROM collections WHERE id = ?1').bind(id),
-    db.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE collection_id = ?1 AND state = 'pending'").bind(id)]);
+  await db.batch([ // with the ones inside it
+    db.prepare(`DELETE FROM collection_items WHERE collection_id IN ${FAMILY}`).bind(id),
+    db.prepare(`UPDATE collection_shares SET state = 'cancelled' WHERE collection_id IN ${FAMILY} AND state = 'pending'`).bind(id),
+    db.prepare('DELETE FROM collections WHERE id = ?1 OR parent = ?1').bind(id)]);
   return c.json({ ok: true });
 }));
 app.get('/api/collections/:id', requireVisitor, wrap(async (c) => {
@@ -1085,17 +1095,18 @@ app.get('/api/shares', requireVisitor, wrap(async (c) => {
     return c.json(results.map((r) => ({ id: r.id, to: r.to_email, state: r.state })));
   }
   const [inc, ans] = await db.batch([
-    db.prepare(`SELECT s.id, s.from_email, l.name, (SELECT COUNT(*) FROM collection_items i WHERE i.collection_id = l.id) AS n
+    db.prepare(`SELECT s.id, s.from_email, l.name, (SELECT COUNT(*) FROM collection_items i WHERE i.collection_id IN (SELECT id FROM collections WHERE id = l.id OR parent = l.id)) AS n,
+        (SELECT COUNT(*) FROM collections k WHERE k.parent = l.id) AS subs
         FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.to_email = ?1 AND s.state = 'pending' ORDER BY s.created LIMIT 50`).bind(me),
     db.prepare(`SELECT id, to_email, name, state FROM collection_shares WHERE from_email = ?1 AND state IN ('accepted', 'declined') AND seen = 0 ORDER BY answered LIMIT 50`).bind(me),
   ]);
-  return c.json({ incoming: inc.results.map((r) => ({ id: r.id, from: r.from_email, name: r.name, n: r.n })), answers: ans.results.map((r) => ({ id: r.id, to: r.to_email, name: r.name, state: r.state })) });
+  return c.json({ incoming: inc.results.map((r) => ({ id: r.id, from: r.from_email, name: r.name, n: r.n, subs: r.subs })), answers: ans.results.map((r) => ({ id: r.id, to: r.to_email, name: r.name, state: r.state })) });
 }));
 app.post('/api/shares', requireVisitor, wrap(async (c) => {
   const b = await body(c), db = c.env.DB, me = favOwner(c), to = normEmail(b.email);
   if (!EMAIL_RE.test(to) || to.length > 254) return c.json({ error: 'Please enter a valid email address.' }, 400);
   if (to === me) return c.json({ error: 'That is your own address.' }, 400);
-  const l = await db.prepare('SELECT id, name, (SELECT COUNT(*) FROM collection_items WHERE collection_id = ?1) AS n FROM collections WHERE id = ?1 AND email = ?2').bind(String(b.id || ''), me).first();
+  const l = await db.prepare(`SELECT id, name, (SELECT COUNT(*) FROM collection_items WHERE collection_id IN ${FAMILY}) AS n FROM collections WHERE id = ?1 AND email = ?2`).bind(String(b.id || ''), me).first();
   if (!l) return c.json({ error: 'Unknown collection.' }, 404);
   if (!l.n) return c.json({ error: 'This collection is empty. Add some photos first.' }, 400);
   const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collection_shares WHERE from_email = ?1 AND created > ?2').bind(me, new Date(Date.now() - 864e5).toISOString()).first();
@@ -1127,17 +1138,24 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
     logShare(c, 'share_declined', `${s.name} · from ${from}`);
     return c.json({ ok: true });
   }
-  const { results: mine } = await db.prepare('SELECT name FROM collections WHERE email = ?1').bind(me).all();
-  if (mine.length >= LIST_MAX) return c.json({ error: `You already have ${LIST_MAX} collections. Delete one first, then accept this.` }, 400);
-  const taken = new Set(mine.map((r) => r.name.toLowerCase()));
+  const { results: mine } = await db.prepare('SELECT name, parent FROM collections WHERE email = ?1').bind(me).all();
+  const { results: subs } = await db.prepare('SELECT id FROM collections WHERE parent = ?1').bind(s.id).all();
+  if (mine.length + 1 + subs.length > LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections. Delete some first, then accept this.` }, 400);
+  const taken = new Set(mine.filter((r) => !r.parent).map((r) => r.name.toLowerCase()));
   let name = s.name;
   for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
   // One transaction, and the copy is only made while the offer is still open: a second click or tab can't make another.
+  // The copy is an outer collection, also when a sub collection was shared; the ones inside it come along.
   const copy = crypto.randomUUID();
+  const copyFiles = (to, from) => db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?1, link_id, path, name, kind, size, rev, created FROM collection_items
+        WHERE collection_id = ?2 AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)`).bind(to, from);
   const [made] = await db.batch([
     db.prepare(`INSERT INTO collections (id, email, name, created) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM collection_shares WHERE id = ?5 AND to_email = ?2 AND state = 'pending')`).bind(copy, me, name, now, id),
-    db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?1, link_id, path, name, kind, size, rev, created FROM collection_items
-        WHERE collection_id = ?2 AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)`).bind(copy, s.id),
+    copyFiles(copy, s.id),
+    ...subs.flatMap((x) => {
+      const to = crypto.randomUUID();
+      return [db.prepare('INSERT INTO collections (id, email, name, created, parent) SELECT ?1, ?2, name, ?3, ?4 FROM collections WHERE id = ?5 AND EXISTS (SELECT 1 FROM collections WHERE id = ?4)').bind(to, me, now, copy, x.id), copyFiles(to, x.id)];
+    }),
     settle('accepted'),
   ]);
   if (!made.meta.changes) return gone();

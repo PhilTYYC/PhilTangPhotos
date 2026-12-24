@@ -61,7 +61,7 @@
   let teamList = [];
   let fileTags = null;     // { key, item, implied, tags, albumTeams, maxTeams, canAddTeams } | { key, loading } | { key, error }
   const inTeamView = () => Boolean(current?.link?.team);
-  // Premium: collections, named lists shown like Favorites ({ id, name, n }).
+  // Collections, named lists shown like Favorites ({ id, name, n, parent, full }). parent: the collection it is inside (one level), or ''.
   let lists = [], listNow = [], listsReady = Promise.resolve();
   const inList = () => Boolean(current?.link?.list);
   const plainFav = () => inFav() && !inTeamView() && !inList();
@@ -99,7 +99,7 @@
     btn.setAttribute('aria-label', `${title}: ${values.length ? values.join(', ') : all}`);
   }
   let multi = null; // { anchor(), pop, close(refocus) } while the list is open
-  function openMulti({ anchor, title, options, values, onChange, extra }) { // options: [{ value, note }]; extra: { label, run }, one more button
+  function openMulti({ anchor, title, options, values, onChange, extra }) { // options: [{ value, label (if not the value), note }]; extra: { label, run }, one more button
     const again = multi && multi.anchor() === anchor();
     multi?.close(again);
     if (again) return; // a second click on the button closes it
@@ -109,7 +109,7 @@
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-label', title);
     pop.innerHTML = `${options.length > 10 ? `<input type="text" class="ms-find" placeholder="Find…" aria-label="Find in ${esc(title)}">` : ''}
-      <div class="ms-list">${options.map((o) => `<label class="ms-row"><input type="checkbox" value="${esc(o.value)}"${picked.has(o.value) ? ' checked' : ''}><span>${esc(o.value)}</span>${o.note === undefined ? '' : `<span class="ms-note">${esc(String(o.note))}</span>`}</label>`).join('')}<p class="ms-none" hidden>Nothing matches.</p></div>
+      <div class="ms-list">${options.map((o) => `<label class="ms-row"><input type="checkbox" value="${esc(o.value)}"${picked.has(o.value) ? ' checked' : ''}><span>${esc(o.label ?? o.value)}</span>${o.note === undefined ? '' : `<span class="ms-note">${esc(String(o.note))}</span>`}</label>`).join('')}<p class="ms-none" hidden>Nothing matches.</p></div>
       <div class="ms-foot"><button type="button" class="link-btn" data-clear>Clear</button>${extra ? `<button type="button" class="link-btn" data-extra>${esc(extra.label)}</button>` : ''}<button type="button" class="link-btn" data-done>Done</button></div>`;
     document.body.appendChild(pop);
     const clearBtn = pop.querySelector('[data-clear]');
@@ -146,7 +146,7 @@
     pop.addEventListener('input', (e) => {
       if (!e.target.matches('.ms-find')) return;
       const q = e.target.value.trim().toLowerCase(); let n = 0;
-      for (const row of pop.querySelectorAll('.ms-row')) { row.hidden = !row.firstElementChild.value.toLowerCase().includes(q); if (!row.hidden) n++; }
+      for (const row of pop.querySelectorAll('.ms-row')) { row.hidden = !row.children[1].textContent.toLowerCase().includes(q); if (!row.hidden) n++; }
       pop.querySelector('.ms-none').hidden = n > 0;
     });
     pop.addEventListener('click', (e) => {
@@ -213,8 +213,8 @@
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
-    const showNode = lists.map((l) => `<li class="fav-node list-node"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
-        <div class="alias"><span class="list-ico" aria-hidden="true">☰</span> ${esc(l.name)} <span class="node-count">${l.n}</span></div></button></li>`).join('')
+    const showNode = lists.map((l) => `<li class="fav-node list-node${l.parent ? ' list-sub' : ''}"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
+        <div class="alias"><span class="list-ico" aria-hidden="true">☰</span> ${esc(l.name)} <span class="node-count">${withSubs(l)}</span></div></button></li>`).join('')
       + `<li class="fav-node list-node"><button type="button" class="album list-new" data-list-new><div class="alias"><span class="list-ico" aria-hidden="true">＋</span> New collection</div></button></li>` + (premiumUi ? `
       <li class="page-node custom-show"><button type="button" class="album" data-custom-show>
         <div class="alias"><span aria-hidden="true">▶</span> Custom slide show</div></button></li>
@@ -903,8 +903,11 @@
   };
   async function loadLists() {
     try { const r = await fetch('/api/collections'); if (r.ok) lists = await r.json(); } catch { /* keep what we have */ }
+    for (const t of $('viewer').querySelectorAll('[data-list-tile]')) { const l = lists.find((x) => x.id === t.dataset.listTile); if (l) t.querySelector('.name').textContent = `${l.name} · ${l.n}`; }
     if (links.length) renderList();
   }
+  const subsOf = (id) => lists.filter((l) => l.parent === id);
+  const withSubs = (l) => l.n + subsOf(l.id).reduce((n, x) => n + x.n, 0); // files, with those in its sub collections
   async function listFiles(id) {
     const r = await fetch(`/api/collections/${encodeURIComponent(id)}`);
     if (!r.ok) throw new Error('Could not load the collection.');
@@ -915,11 +918,12 @@
     for (let i = 0; i < items.length; i += 500) await sendJson(`/api/collections/${encodeURIComponent(id)}/files`, 'POST', { on, files: forList(items.slice(i, i + 500)) });
     await loadLists();
   }
-  async function newList(items = []) {
-    const name = prompt('Name the new collection (for example “Grad video”):', '')?.trim();
+  async function newList(items = [], parent = '') { // parent: the id of the collection to make it in
+    const outer = parent && lists.find((l) => l.id === parent);
+    const name = prompt(outer ? `Name the new sub collection in “${outer.name}”:` : 'Name the new collection (for example “Grad video”):', '')?.trim();
     if (!name) return null;
     try {
-      const l = await sendJson('/api/collections', 'POST', { name });
+      const l = await sendJson('/api/collections', 'POST', { name, parent });
       if (items.length) await changeList(l.id, items, true); else await loadLists();
       if (items.length) notice(`Added ${items.length} file${items.length === 1 ? '' : 's'} to “${l.name}”.`);
       return l;
@@ -931,16 +935,16 @@
     if (!lists.length) return newList(items); // nothing to pick from yet: name the first one
     let now = new Set(has), work = Promise.resolve();
     openMulti({
-      anchor: typeof anchor === 'function' ? anchor : () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.name, note: l.n })),
+      anchor: typeof anchor === 'function' ? anchor : () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.id, label: l.full, note: l.n })),
       extra: { label: 'New collection…', run: () => newList(items) },
-      onChange: (names) => {
-        const next = new Set(names), changed = lists.filter((l) => next.has(l.name) !== now.has(l.name)).map((l) => [l, next.has(l.name)]);
+      onChange: (ids) => {
+        const next = new Set(ids), changed = lists.filter((l) => next.has(l.id) !== now.has(l.id)).map((l) => [l, next.has(l.id)]);
         now = next;
         work = work.then(async () => {
           for (const [l, on] of changed) {
             await changeList(l.id, items, on);
             if (!on && inList() && current.link.list === l.id) { if (lbIndex >= 0) favDirty = true; else reloadList(); }
-            const text = on ? `Added to “${l.name}”` : `Removed from “${l.name}”`;
+            const text = on ? `Added to “${l.full}”` : `Removed from “${l.full}”`;
             if (lbIndex >= 0) toast(text); else notice(`${text}: ${items.length} file${items.length === 1 ? '' : 's'}.`);
           }
         }).catch((err) => { alert(err.message); });
@@ -956,7 +960,7 @@
       const got = await sendJson('/api/collections?' + new URLSearchParams({ id: item.linkId, path: item.path }), 'GET');
       if (mine !== listsAsked || !still()) return;
       lists = got;
-      pickLists(anchor, [item], lists.filter((l) => l.has).map((l) => l.name));
+      pickLists(anchor, [item], lists.filter((l) => l.has).map((l) => l.id));
     } catch (err) { if (mine === listsAsked) alert(err.message); }
   }
   // The button beside the star on each tile.
@@ -972,7 +976,7 @@
     await listsReady;
     const l = lists.find((x) => x.id === id);
     if (!l) return showHome();
-    return openCollection({ id: '', alias: l.name, fav: true, list: l.id }, push, file);
+    return openCollection({ id: '', alias: l.name, fav: true, list: l.id, parent: l.parent }, push, file);
   };
   $('bulkColl').addEventListener('click', (e) => { const items = selectedItems(); if (items.length) pickLists(e.currentTarget, items, []); });
   $('bulkRemove').addEventListener('click', async () => {
@@ -990,7 +994,7 @@
     sharesAsked = true;
     listsReady.then(() => sharing()?.check());
   }
-  $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias }); });
+  $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias, subs: subsOf(link.list).length }); });
   $('listRename').addEventListener('click', async () => {
     const link = current?.link, name = link?.list && prompt('New name:', link.alias)?.trim();
     if (!name || name === link.alias) return;
@@ -999,8 +1003,9 @@
   });
   $('listDelete').addEventListener('click', async () => {
     const link = current?.link;
-    if (!link?.list || !confirm(`Delete the collection “${link.alias}”? The photos themselves stay in their albums.`)) return;
-    try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); openFavorites(true); } catch (err) { alert(err.message); }
+    const subs = link?.list ? subsOf(link.list).length : 0;
+    if (!link?.list || !confirm(`Delete the ${link.parent ? 'sub ' : ''}collection “${link.alias}”${subs ? ` and the ${subs === 1 ? 'sub collection' : `${subs} sub collections`} in it` : ''}? The photos themselves stay in their albums.`)) return;
+    try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); if (link.parent) openList(link.parent, true); else openFavorites(true); } catch (err) { alert(err.message); }
   });
   $('lbList').addEventListener('click', (e) => {
     const item = mediaItems[lbIndex], btn = e.currentTarget;
@@ -1124,7 +1129,6 @@
     renderList();
     $('viewerBar').hidden = false;
     paintFavTitle(link);
-    $('crumbs').hidden = true;
     $('viewer').innerHTML = '<div class="spinner"></div>';
     updatePaneBar();
     setFiltersOpen(false, false);
@@ -1140,6 +1144,16 @@
   function paintFavTitle(link) {
     $('viewerTitle').innerHTML = link.list ? `<span class="list-ico" aria-hidden="true">☰</span> ${esc(link.alias)}` : link.team ? `<span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(link.team)}`
       : `<span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites`;
+    const outer = link.parent && lists.find((l) => l.id === link.parent); // in a sub collection: the way back up
+    $('crumbs').hidden = !outer;
+    if (outer) $('crumbs').innerHTML = `<button type="button" data-list-up="${esc(outer.id)}">${esc(outer.name)}</button><span class="sep">/</span><span>${esc(link.alias)}</span>`;
+  }
+  // The top of an outer collection: the collections inside it, and a button to make one.
+  function subsHtml() {
+    if (!inList() || current.link.parent) return '';
+    const subs = subsOf(current.link.list);
+    return `<div class="section-title grp">${subs.length ? `<span>Sub collections · ${subs.length}</span>` : ''}<button type="button" class="link-btn sub-new" data-sub-new>＋ New sub collection</button></div>`
+      + (subs.length ? `<div class="grid">${subs.map((l) => `<div role="button" tabindex="0" class="tile folder" data-list-tile="${esc(l.id)}"><div class="thumb"><span class="icon list-ico" aria-hidden="true">☰</span></div><div class="name">${esc(l.name)} · ${l.n}</div></div>`).join('')}</div>` : '');
   }
   // Grouped by album, newest album first; files in name order.
   function renderFavorites(keepScroll = false) {
@@ -1156,14 +1170,14 @@
     if (!order.length) {
       mediaItems = [];
       afterGridDrawn();
-      viewer.innerHTML = (inList() ? '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
+      viewer.innerHTML = subsHtml() + (inList() ? subsOf(current.link.list).length ? '' : '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
         ? `<div class="notice"><p>No photos are tagged with ${esc(current.link.team)} yet. Open a photo and use <b>+ Tag team</b> under it to add one.${albumsWith(current.link.team) ? ` ${albumsWith(current.link.team)} album${albumsWith(current.link.team) === 1 ? ' lists' : 's list'} this team: see them in the album list.` : ''}</p></div>`
         : '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>');
       return;
     }
     const thumbSize = gridThumbSize();
     const tiles = [];
-    let html = '';
+    let html = subsHtml();
     for (const g of order) {
       const name = esc(g[0].album), id = esc(g[0].linkId), n = source.filter((f) => f.linkId === g[0].linkId).length; // n: also those the file type filter leaves out
       const drop = inList() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from this collection" title="Take all of this album's files out of the collection">${TRASH_SVG}</button>` : '';
@@ -1869,7 +1883,7 @@
     }
   }
   $('viewer').addEventListener('keydown', (e) => {
-    const tile = e.target.closest('div.tile[data-file], div.tile[data-folder]');
+    const tile = e.target.closest('div.tile[data-file], div.tile[data-folder], div.tile[data-list-tile]');
     if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tile.click(); }
   });
   $('viewer').addEventListener('click', (e) => {
@@ -1899,6 +1913,9 @@
       if (item) pickListsFor(btn, { ...item, linkId: inFav() ? item.linkId : current.link.id }, () => Boolean(btn()) && lbIndex < 0 && !selecting);
       return;
     }
+    const sub = e.target.closest('[data-list-tile]');
+    if (sub) { openList(sub.dataset.listTile, true); return; }
+    if (e.target.closest('[data-sub-new]')) { newList([], current.link.list).then((l) => { if (l) openList(l.id, true); }); return; }
     const unlock = e.target.closest('[data-unlock-album]');
     if (unlock) { askUnlock(unlock); return; }
     const drop = e.target.closest('[data-drop-album]');
@@ -1915,6 +1932,8 @@
   });
 
   $('crumbs').addEventListener('click', (e) => {
+    const up = e.target.closest('button[data-list-up]');
+    if (up) { openList(up.dataset.listUp, true); return; }
     const b = e.target.closest('button[data-path]');
     if (!b) return;
     current.path = b.dataset.path; setHash(current.link, current.path, '', true); loadFolder();

@@ -1123,3 +1123,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .section-title.grp { display: flex; align-items: center; gap: 6px; } .section-title.grp .fav-album { min-width: 0; overflow-wrap: anywhere; text-align: left; } .section-title.grp .lock svg { width: 14px; height: 14px; }
 .drop-album { margin: -8px 0 -8px auto; flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); } .drop-album:hover { color: var(--danger); }
 .unlock.in-list { margin: 0 0 24px; padding: 14px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); } .unlock.in-list p { margin-bottom: 10px; } .unlock.in-list .unlock-error { margin: 8px 0 0; } .unlock.in-list .unlock-error:empty { display: none; }
+/* Sub collections: under their collection in the list, and as tiles at the top of its page */
+.link-list .list-sub .album { padding-left: 32px; } .tile.folder .icon.list-ico { opacity: 1; }
+.sub-new { margin-left: auto; padding: 8px 0 8px 12px; text-transform: none; letter-spacing: 0; font-size: 13px; } .sub-new:only-child { margin-left: 0; padding-left: 0; }
+.tile[data-list-tile] { flex-direction: row; align-items: center; } .tile[data-list-tile] .thumb { aspect-ratio: auto; width: 52px; height: 48px; flex: none; } .tile[data-list-tile] .thumb .icon { font-size: 22px; } .tile[data-list-tile] .name { font-size: 14px; min-width: 0; }

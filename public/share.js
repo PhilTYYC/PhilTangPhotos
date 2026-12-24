@@ -34,7 +34,7 @@ window.PtpShare = { create(app) {
     send.q('[data-sent]').innerHTML = rows.length ? `<h3>Shared with</h3><ul class="sh-list">${rows.map((r) => `<li><span class="sh-what"><b>${esc(r.to)}</b><small class="sh-${esc(r.state)}">${esc(STATES[r.state] || r.state)}</small></span>
       ${r.state === 'pending' ? `<button type="button" class="link-btn" data-cancel="${esc(r.id)}" aria-label="Cancel sharing with ${esc(r.to)}">Cancel</button>` : ''}</li>`).join('')}</ul>` : '';
   }
-  function openSend(l) { // { id, name }
+  function openSend(l) { // { id, name, subs: how many are inside it }
     if (!send) {
       send = dialog('Share this collection', `<p data-intro></p>
         <form class="sh-form" data-form novalidate><label>Their email address<input type="email" name="email" autocomplete="off" maxlength="254" required></label><button class="btn primary" type="submit">Share</button></form>
@@ -62,7 +62,7 @@ window.PtpShare = { create(app) {
       });
     }
     list = l;
-    send.q('[data-intro]').innerHTML = `<b>${esc(l.name)}</b>: the next time they open the site, they are asked whether they want it. If they accept, they get their own copy, and you are told their answer.`;
+    send.q('[data-intro]').innerHTML = `<b>${esc(l.name)}</b>: the next time they open the site, they are asked whether they want it. If they accept, they get their own copy, and you are told their answer.${l.subs ? ` ${l.subs === 1 ? 'The sub collection in it goes' : `The ${l.subs} sub collections in it go`} with it.` : ''}`;
     send.q('[data-sent]').innerHTML = '';
     send.q('[data-form]').reset();
     send.open();
@@ -98,7 +98,7 @@ window.PtpShare = { create(app) {
         }
       });
     }
-    box.q('[data-body]').innerHTML = (got.incoming.length ? `<h3>Shared with you</h3><ul class="sh-list">${got.incoming.map((s) => `<li data-id="${esc(s.id)}"><span class="sh-what"><b>${esc(s.name)}</b><small>${many(s.n)} · from ${esc(who(s.from))}</small></span>
+    box.q('[data-body]').innerHTML = (got.incoming.length ? `<h3>Shared with you</h3><ul class="sh-list">${got.incoming.map((s) => `<li data-id="${esc(s.id)}"><span class="sh-what"><b>${esc(s.name)}</b><small>${many(s.n)}${s.subs ? ` · ${s.subs} sub collection${s.subs === 1 ? '' : 's'}` : ''} · from ${esc(who(s.from))}</small></span>
         <span class="sh-act"><button type="button" class="btn primary" data-answer="yes" aria-label="Accept ${esc(s.name)}">Accept</button><button type="button" class="btn" data-answer="no" aria-label="Decline ${esc(s.name)}">Decline</button></span></li>`).join('')}</ul>
         <p class="so-note">Accept adds your own copy to your collections. Close this window to decide later.</p>` : '')
       + (got.answers.length ? `<ul class="sh-list sh-answers">${got.answers.map((s) => `<li><span class="sh-what"><b>${esc(s.name)}</b><small class="sh-${esc(s.state)}">${esc(s.to)} ${s.state === 'accepted' ? 'accepted it' : 'declined it'}</small></span></li>`).join('')}</ul>` : '');

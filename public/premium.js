@@ -362,7 +362,7 @@
         <span class="cs-name">${name}</span><span class="cs-meta">${meta}</span>${n === '' ? '' : `<span class="node-count">${n}</span>`}</label>`;
       const favN = app.favorites().filter((f) => !f.locked).length, albums = shownAlbums();
       let html = row('fav', '★ Favorites', '', favN, !favN);
-      for (const l of app.lists()) html += row(`list:${l.id}`, `☰ ${esc(l.name)}`, '', l.n, !l.n);
+      for (const l of app.lists()) html += row(`list:${l.id}`, `☰ ${esc(l.full)}`, '', l.n, !l.n);
       for (const t of cf.team) if (teamCount(t)) html += row(`team:${t}`, `Tagged photos · ${esc(t)}`, '', teamCount(t), false);
       html += albums.map((l) => row(l.id, app.lockIcon(l) + esc(l.alias), [l.date && app.fmtDate(l.date), l.location].filter(Boolean).map(esc).join(' · ') + (isLocked(l) ? ' (open it and enter its password first)' : ''), '', isLocked(l))).join('');
       if (!albums.length) html += '<p class="hint">No albums match these filters.</p>';
