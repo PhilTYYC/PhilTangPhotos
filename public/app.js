@@ -918,16 +918,64 @@
     for (let i = 0; i < items.length; i += 500) await sendJson(`/api/collections/${encodeURIComponent(id)}/files`, 'POST', { on, files: forList(items.slice(i, i + 500)) });
     await loadLists();
   }
+  // Asks for a name in a window of the page. (Some phones leave the keyboard up after the browser's own prompt.)
+  // save(name) does the work; if it fails, the window stays open with the reason. Gives what save returned, or null.
+  let naming = null; // { d, done } while it is open
+  const nameDlg = document.createElement('div');
+  nameDlg.className = 'gate buy show-dlg share-dlg name-dlg'; nameDlg.hidden = true;
+  nameDlg.setAttribute('role', 'dialog'); nameDlg.setAttribute('aria-modal', 'true'); nameDlg.setAttribute('aria-labelledby', 'nameTitle');
+  nameDlg.innerHTML = `<div class="gate-card"><button class="buy-close" type="button" data-x aria-label="Close" title="Close">×</button><h2 id="nameTitle"></h2>
+    <form class="sh-form" novalidate><label><span></span><input type="text" maxlength="60" autocomplete="off" enterkeyhint="done"></label><button class="btn primary" type="submit"></button></form><div class="error" role="alert"></div></div>`;
+  function closeName(result) {
+    if (!naming) return;
+    const { done, back } = naming;
+    naming = null;
+    nameDlg.querySelector('input').blur(); // puts the keyboard away; hiding a focused box doesn't on every phone
+    nameDlg.hidden = true;
+    if (back?.isConnected && !back.matches('input, textarea')) back.focus({ preventScroll: true });
+    done(result);
+  }
+  function askName({ title, label = 'Name', value = '', ok = 'Save', save }) {
+    closeName(null);
+    const input = nameDlg.querySelector('input'), btn = nameDlg.querySelector('[type=submit]'), err = nameDlg.querySelector('.error');
+    nameDlg.querySelector('h2').textContent = title;
+    nameDlg.querySelector('label span').textContent = label;
+    btn.textContent = ok; btn.disabled = false; err.textContent = ''; input.value = value;
+    const back = document.activeElement;
+    document.body.append(nameDlg); // over any window already open
+    nameDlg.hidden = false;
+    input.focus(); input.select(); // straight from the tap, or phones won't bring up the keyboard
+    return new Promise((done) => {
+      const mine = naming = { done, back };
+      nameDlg.querySelector('form').onsubmit = async (e) => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (btn.disabled) return;
+        if (!name) { err.textContent = 'Type a name.'; return input.focus(); }
+        btn.disabled = true; err.textContent = '';
+        input.blur();
+        try { const r = await save(name); if (naming === mine) closeName(r); else done(r); }
+        catch (x) { if (naming === mine) { err.textContent = x.message; btn.disabled = false; } else alert(x.message); }
+      };
+    });
+  }
+  nameDlg.querySelector('[data-x]').addEventListener('click', () => closeName(null));
+  nameDlg.addEventListener('mousedown', (e) => { if (e.target === nameDlg) closeName(null); });
+  addEventListener('keydown', (e) => { // typing here is not for the page underneath
+    if (!naming) return;
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeName(null); }
+  }, true);
   async function newList(items = [], parent = '') { // parent: the id of the collection to make it in
     const outer = parent && lists.find((l) => l.id === parent);
-    const name = prompt(outer ? `Name the new sub collection in “${outer.name}”:` : 'Name the new collection (for example “Grad video”):', '')?.trim();
-    if (!name) return null;
+    const l = await askName({ title: outer ? 'New sub collection' : 'New collection', label: outer ? `Name (it goes in “${outer.name}”)` : 'Name, for example “Grad video”', ok: 'Create',
+      save: (name) => sendJson('/api/collections', 'POST', { name, parent }) });
+    if (!l) return null;
     try {
-      const l = await sendJson('/api/collections', 'POST', { name, parent });
       if (items.length) await changeList(l.id, items, true); else await loadLists();
       if (items.length) notice(`Added ${items.length} file${items.length === 1 ? '' : 's'} to “${l.name}”.`);
-      return l;
-    } catch (err) { alert(err.message); return null; }
+    } catch (err) { await loadLists(); alert(err.message); }
+    return l;
   }
   // The list of collections to tick. Ticking adds the files, unticking takes them out.
   // anchor: the button, or a function giving it (tiles are drawn again now and then).
@@ -996,10 +1044,14 @@
   }
   $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias, subs: subsOf(link.list).length }); });
   $('listRename').addEventListener('click', async () => {
-    const link = current?.link, name = link?.list && prompt('New name:', link.alias)?.trim();
-    if (!name || name === link.alias) return;
-    try { const d = await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'PUT', { name }); link.alias = d.name; paintFavTitle(link); updatePaneBar(); await loadLists(); }
-    catch (err) { alert(err.message); }
+    const link = current?.link;
+    if (!link?.list) return;
+    const d = await askName({ title: `Rename this ${link.parent ? 'sub ' : ''}collection`, label: 'New name', value: link.alias, ok: 'Rename',
+      save: (name) => (name === link.alias ? null : sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'PUT', { name })) });
+    if (!d) return;
+    link.alias = d.name;
+    if (current?.link === link) { paintFavTitle(link); updatePaneBar(); }
+    await loadLists();
   });
   $('listDelete').addEventListener('click', async () => {
     const link = current?.link;
@@ -2663,7 +2715,7 @@
       config: () => config, links: () => links, favorites: () => favList, teams: () => teamsInfo.counts, pageFilters: () => structuredClone(filters), MULTI, noFilter, isSet, typeNames, paintMulti, openMulti,
       teamFiles: async (team) => { const r = await fetch('/api/tags/team?' + new URLSearchParams({ team })); if (!r.ok) throw new Error('Could not load the tagged photos.'); return r.json(); },
       downloaded: () => refreshCredits(), unmarked, paysPerDownload: () => credits.mode === 'credits',
-      lists: () => lists, listFiles, albumRealTeams, teamNames: () => teamsInfo.teams,
+      askName, lists: () => lists, listFiles, albumRealTeams, teamNames: () => teamsInfo.teams,
     }) : null;
     if (!on) premiumUi = null;
     document.body.classList.toggle('premium', Boolean(premiumUi));

@@ -46,6 +46,7 @@ window.PtpShare = { create(app) {
         send.err('');
         if (!email) return form.elements.email.focus();
         btn.disabled = true;
+        form.elements.email.blur(); // puts a phone's keyboard away
         try {
           const r = await sendJson('/api/shares', 'POST', { id: list.id, email });
           form.reset();

@@ -755,7 +755,7 @@
     }
     async function saveLook() {
       if (E.filter === 'none' && !Object.values(E.adj).some(Boolean)) return status('Pick a filter or move a slider first.', true);
-      const name = prompt('Name this look:', '')?.trim();
+      const name = await app.askName({ title: 'Name this look', save: (n) => n });
       if (!name) return;
       if (looks.some((l) => l.name.toLowerCase() === name.toLowerCase()) && !confirm(`Replace your look “${name}”?`)) return;
       const r = await fetch('/api/looks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, filter: E.filter, strength: E.strength, adj: E.adj }) });

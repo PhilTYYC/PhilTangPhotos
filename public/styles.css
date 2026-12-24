@@ -1127,3 +1127,5 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .link-list .list-sub .album { padding-left: 32px; } .tile.folder .icon.list-ico { opacity: 1; }
 .sub-new { margin-left: auto; padding: 8px 0 8px 12px; text-transform: none; letter-spacing: 0; font-size: 13px; } .sub-new:only-child { margin-left: 0; padding-left: 0; }
 .tile[data-list-tile] { flex-direction: row; align-items: center; } .tile[data-list-tile] .thumb { aspect-ratio: auto; width: 52px; height: 48px; flex: none; } .tile[data-list-tile] .thumb .icon { font-size: 22px; } .tile[data-list-tile] .name { font-size: 14px; min-width: 0; }
+.name-dlg h2 { padding-right: 28px; }
+@media (max-width: 760px) { .name-dlg { place-items: start center; padding-top: 12vh; } } /* clear of the keyboard */
