@@ -509,22 +509,30 @@
   function renderLocked() {
     const link = current.link;
     $('crumbs').innerHTML = '';
-    $('viewer').innerHTML = `<form class="unlock" id="unlockForm" autocomplete="off">
-        <div class="unlock-icon" aria-hidden="true">🔒</div>
-        <h3>${esc(link.alias)} is password protected</h3>
-        <p>Enter the album password to see the photos. You'll only need to do this once on this device.</p>
+    $('viewer').innerHTML = `<div class="unlock"><div class="unlock-icon" aria-hidden="true">🔒</div>
+        <h3>${esc(link.alias)} is password protected</h3></div>`;
+    $('viewer').firstElementChild.append(unlockForm(link, () => {
+      if (current?.link !== link) return;
+      $('viewerTitle').innerHTML = lockIcon(link) + esc(link.alias);
+      loadFolder();
+    }));
+    if (!isPhone.matches) $('viewer').querySelector('.unlock input').focus();
+  }
+  // Asks for an album's password; done() runs once it is unlocked on this device.
+  function unlockForm(link, done) {
+    const form = document.createElement('form');
+    form.autocomplete = 'off';
+    form.innerHTML = `<p>Enter the album password to see the photos. You'll only need to do this once on this device.</p>
         <div class="unlock-row">
-          <input type="password" id="unlockPw" placeholder="Album password" aria-label="Album password" required maxlength="200" autocomplete="off">
-          <button class="btn primary" type="submit" id="unlockBtn">Unlock</button>
+          <input type="password" placeholder="Album password" aria-label="Password for ${esc(link.alias)}" required maxlength="200" autocomplete="off">
+          <button class="btn primary" type="submit">Unlock</button>
         </div>
-        <p class="unlock-error" id="unlockError" role="alert"></p>
-      </form>`;
-    const pw = $('unlockPw');
-    if (!isPhone.matches) pw.focus();
-    $('unlockForm').addEventListener('submit', async (e) => {
+        <p class="unlock-error" role="alert"></p>`;
+    const pw = form.querySelector('input'), btn = form.querySelector('button'), error = form.querySelector('.unlock-error');
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      $('unlockBtn').disabled = true;
-      $('unlockError').textContent = '';
+      btn.disabled = true;
+      error.textContent = '';
       try {
         const res = await fetch(`/api/links/${encodeURIComponent(link.id)}/unlock`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw.value }),
@@ -535,15 +543,15 @@
         if (!res.ok) throw new Error(data.error || 'Could not unlock this album.');
         link.unlocked = true;
         renderList();
-        $('viewerTitle').innerHTML = lockIcon(link) + esc(link.alias);
-        loadFolder();
+        await done();
       } catch (err) {
-        $('unlockError').textContent = err.message;
+        error.textContent = err.message;
         pw.select();
       } finally {
-        if ($('unlockBtn')) $('unlockBtn').disabled = false;
+        btn.disabled = false;
       }
     });
+    return form;
   }
 
   // Admin only: a crossed-out eye on each folder and file; when on, visitors don't see that item.
@@ -1140,30 +1148,33 @@
     const y = scrollY;
     const source = inList() ? listNow : inTeamView() ? teamList : favList;
     const shown = source.filter((f) => !f.locked && typeFits(f));
-    const lockedN = source.filter((f) => f.locked).length;
     const items = shown.map((f) => ({ ...f, key: `${f.linkId}|${f.path}` }));
     favRef = new Map(items.map((f) => [f.key, f]));
     const groups = new Map();
-    for (const f of items) { if (!groups.has(f.linkId)) groups.set(f.linkId, []); groups.get(f.linkId).push(f); }
+    for (const f of [...items, ...source.filter((f) => f.locked)]) { if (!groups.has(f.linkId)) groups.set(f.linkId, []); groups.get(f.linkId).push(f); }
     const order = [...groups.values()].sort((a, b) => (b[0].albumDate || '').localeCompare(a[0].albumDate || '') || a[0].album.localeCompare(b[0].album));
-    const what = inTeamView() ? 'tagged photo' : inList() ? 'file in this collection' : 'favorite';
-    const lockedNote = lockedN ? `<div class="hidden-note fav-note">${lockedN} ${what}${lockedN === 1 ? ' is' : 's are'} in password-protected albums. Open those albums and enter the password to see ${lockedN === 1 ? 'it' : 'them'} here.</div>` : '';
-    if (!items.length) {
+    if (!order.length) {
       mediaItems = [];
       afterGridDrawn();
-      viewer.innerHTML = lockedNote + (inList() ? '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
+      viewer.innerHTML = (inList() ? '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
         ? `<div class="notice"><p>No photos are tagged with ${esc(current.link.team)} yet. Open a photo and use <b>+ Tag team</b> under it to add one.${albumsWith(current.link.team) ? ` ${albumsWith(current.link.team)} album${albumsWith(current.link.team) === 1 ? ' lists' : 's list'} this team: see them in the album list.` : ''}</p></div>`
         : '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>');
       return;
     }
     const thumbSize = gridThumbSize();
     const tiles = [];
-    let html = lockedNote;
+    let html = '';
     for (const g of order) {
+      const name = esc(g[0].album), id = esc(g[0].linkId), n = source.filter((f) => f.linkId === g[0].linkId).length; // n: also those the file type filter leaves out
+      const drop = inList() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from this collection" title="Take all of this album's files out of the collection">Remove</button>` : '';
+      if (g[0].locked) { // the album's name only; pressing it asks for the password
+        html += `<div class="section-title grp"><button type="button" class="link-btn fav-album" data-unlock-album="${id}" aria-expanded="false" title="Password protected: press to enter the password">${lockIcon({ locked: true })}${name}</button> · ${g.length}${drop}</div>`;
+        continue;
+      }
       g.sort((a, b) => collator.compare(a.path, b.path));
       const view = g.map((f) => ({ ...f, path: f.key })); // tiles and the viewer address files by key
       tiles.push(...view);
-      html += `<div class="section-title"><button type="button" class="link-btn fav-album" data-goto-album="${esc(g[0].linkId)}" title="Open this album">${esc(g[0].album)}</button> · ${g.length}</div>
+      html += `<div class="section-title grp"><button type="button" class="link-btn fav-album" data-goto-album="${id}" title="Open this album">${name}</button> · ${g.length}${drop}</div>
         <div class="grid files">${view.map((f) => fileTile(f, thumbSize, false)).join('')}</div>`;
     }
     mediaItems = tiles.filter((f) => f.kind === 'image' || f.kind === 'video');
@@ -1171,6 +1182,35 @@
     watchGrid();
     afterGridDrawn();
     if (keepScroll) scrollTo({ top: y });
+  }
+  // Show or put away the password box under a locked album's name (Favorites, collections and team pages).
+  function askUnlock(btn) {
+    const row = btn.closest('.section-title'), open = row.nextElementSibling?.classList.contains('unlock') ? row.nextElementSibling : null;
+    btn.setAttribute('aria-expanded', String(!open));
+    if (open) return open.remove();
+    const link = links.find((l) => l.id === btn.dataset.unlockAlbum), view = current.link;
+    if (!link) return;
+    const box = document.createElement('div');
+    box.className = 'unlock in-list';
+    box.append(unlockForm(link, async () => {
+      if (inList()) await reloadList();
+      else { if (inTeamView()) await loadTeamList(view.team); else await loadFavorites(); if (current?.link === view) renderFavorites(true); }
+      $('viewer').querySelector(`[data-goto-album="${CSS.escape(link.id)}"]`)?.focus({ preventScroll: true });
+    }));
+    row.after(box);
+    box.querySelector('input').focus();
+  }
+  // Take every file of one album out of the open collection, whether or not the album is unlocked here.
+  async function dropAlbum(btn) {
+    const list = current?.link?.list, album = links.find((l) => l.id === btn.dataset.dropAlbum)?.alias || 'this album', n = Number(btn.dataset.n);
+    if (!list || !confirm(`Remove “${album}” (${n} file${n === 1 ? '' : 's'}) from this collection? The photos themselves stay in the album.`)) return;
+    btn.disabled = true;
+    try {
+      await sendJson(`/api/collections/${encodeURIComponent(list)}/albums/${encodeURIComponent(btn.dataset.dropAlbum)}`, 'DELETE');
+      if (selecting) setSelecting(false);
+      await loadLists(); await reloadList();
+      notice(`Removed “${album}” from the collection.`);
+    } catch (err) { btn.disabled = false; alert(err.message); }
   }
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const albumsWith = (team) => links.filter((l) => (l.teams || []).some((t) => t.toLowerCase() === team.toLowerCase())).length;
@@ -1858,6 +1898,10 @@
       if (item) pickListsFor(btn, { ...item, linkId: inFav() ? item.linkId : current.link.id }, () => Boolean(btn()) && lbIndex < 0 && !selecting);
       return;
     }
+    const unlock = e.target.closest('[data-unlock-album]');
+    if (unlock) { askUnlock(unlock); return; }
+    const drop = e.target.closest('[data-drop-album]');
+    if (drop) { dropAlbum(drop); return; }
     const goto = e.target.closest('[data-goto-album]');
     if (goto) { const link = links.find((l) => l.id === goto.dataset.gotoAlbum); if (link) openLink(link, '', '', true); return; }
     const folder = e.target.closest('[data-folder]');

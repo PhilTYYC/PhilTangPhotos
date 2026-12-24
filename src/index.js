@@ -1034,6 +1034,12 @@ app.get('/api/collections/:id', requireVisitor, wrap(async (c) => {
   }
   return c.json(out);
 }));
+// Take a whole album out of a list. The page may only know the album: files of a locked one aren't named to it.
+app.delete('/api/collections/:id/albums/:link', requireVisitor, wrap(async (c) => {
+  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  const r = await c.env.DB.prepare('DELETE FROM collection_items WHERE collection_id = ?1 AND link_id = ?2').bind(c.req.param('id'), c.req.param('link')).run();
+  return c.json({ ok: true, changed: r.meta.changes || 0 });
+}));
 // Put files in a list or take them out: { on, files: [{ id, path, name?, size?, rev? }] }.
 app.post('/api/collections/:id/files', requireVisitor, wrap(async (c) => {
   const b = await body(c), db = c.env.DB, id = c.req.param('id');
