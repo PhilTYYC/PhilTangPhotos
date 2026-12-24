@@ -15,7 +15,7 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const RESEND_AFTER_MS = 45 * 1000;
 const MAX_ATTEMPTS = 5;
 const SENDS_PER_IP_PER_HOUR = 10;
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
+export const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
 const BLOCKED_MSG = 'Access to the photos has been turned off for this email.';
 
 export const clientIp = (c) => c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '';

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { loadSettings, POWER_SECTION_KEYS, VISITOR_COLUMNS } from './settings.js';
 import setupVisitors, { periodStart, clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
-import { testMail } from './visitors.js';
+import { testMail, EMAIL_RE } from './visitors.js';
 import setupCredits from './credits.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
@@ -1017,7 +1017,8 @@ app.put('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) =
 app.delete('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
   const db = c.env.DB, id = c.req.param('id');
-  await db.batch([db.prepare('DELETE FROM collection_items WHERE collection_id = ?1').bind(id), db.prepare('DELETE FROM collections WHERE id = ?1').bind(id)]);
+  await db.batch([db.prepare('DELETE FROM collection_items WHERE collection_id = ?1').bind(id), db.prepare('DELETE FROM collections WHERE id = ?1').bind(id),
+    db.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE collection_id = ?1 AND state = 'pending'").bind(id)]);
   return c.json({ ok: true });
 }));
 app.get('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
@@ -1027,7 +1028,9 @@ app.get('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) =
   for (const r of results) {
     const link = byId.get(r.link_id);
     if (!link || (!c.get('isAdmin') && isHidden(link, r.path))) continue;
-    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created, ...(isUnlocked(c, link) ? {} : { locked: true }) });
+    // A copy from someone else can hold files of albums this visitor hasn't unlocked: those are only counted, not named.
+    if (!isUnlocked(c, link)) { out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: '', name: '', kind: r.kind, locked: true }); continue; }
+    out.push({ linkId: r.link_id, album: link.alias, albumDate: link.date || '', path: r.path, name: r.name, kind: r.kind, size: r.size, rev: r.rev || '', added: r.created });
   }
   return c.json(out);
 }));
@@ -1055,6 +1058,77 @@ app.post('/api/collections/:id/files', requireVisitor, requirePremium, wrap(asyn
   let changed = 0;
   for (let i = 0; i < ops.length; i += 50) changed += (await db.batch(ops.slice(i, i + 50))).reduce((s, r) => s + (r.meta.changes || 0), 0);
   return c.json({ ok: true, changed });
+}));
+
+// Sharing a collection: the receiver is asked the next time they open the site. Accepting copies the collection as it is
+// then; the sender sees the answer the next time they open the site. Nothing says whether an address belongs to a visitor.
+const SHARES_PER_DAY = 50;
+app.get('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
+  const db = c.env.DB, me = favOwner(c), list = c.req.query('list');
+  if (list) { // who one collection was shared with: the latest for each address
+    const { results } = await db.prepare(`SELECT id, to_email, state, MAX(created) FROM collection_shares WHERE collection_id = ?1 AND from_email = ?2 AND state <> 'cancelled'
+        GROUP BY to_email ORDER BY MAX(created) DESC LIMIT 200`).bind(list, me).all();
+    return c.json(results.map((r) => ({ id: r.id, to: r.to_email, state: r.state })));
+  }
+  const [inc, ans] = await db.batch([
+    db.prepare(`SELECT s.id, s.from_email, l.name, (SELECT COUNT(*) FROM collection_items i WHERE i.collection_id = l.id) AS n
+        FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.to_email = ?1 AND s.state = 'pending' ORDER BY s.created LIMIT 50`).bind(me),
+    db.prepare(`SELECT id, to_email, name, state FROM collection_shares WHERE from_email = ?1 AND state IN ('accepted', 'declined') AND seen = 0 ORDER BY answered LIMIT 50`).bind(me),
+  ]);
+  return c.json({ incoming: inc.results.map((r) => ({ id: r.id, from: r.from_email, name: r.name, n: r.n })), answers: ans.results.map((r) => ({ id: r.id, to: r.to_email, name: r.name, state: r.state })) });
+}));
+app.post('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
+  const b = await body(c), db = c.env.DB, me = favOwner(c), to = normEmail(b.email);
+  if (!EMAIL_RE.test(to) || to.length > 254) return c.json({ error: 'Please enter a valid email address.' }, 400);
+  if (to === me) return c.json({ error: 'That is your own address.' }, 400);
+  const l = await db.prepare('SELECT id, name, (SELECT COUNT(*) FROM collection_items WHERE collection_id = ?1) AS n FROM collections WHERE id = ?1 AND email = ?2').bind(String(b.id || ''), me).first();
+  if (!l) return c.json({ error: 'Unknown collection.' }, 404);
+  if (!l.n) return c.json({ error: 'This collection is empty. Add some photos first.' }, 400);
+  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collection_shares WHERE from_email = ?1 AND created > ?2').bind(me, new Date(Date.now() - 864e5).toISOString()).first();
+  if (n >= SHARES_PER_DAY) return c.json({ error: `You can share up to ${SHARES_PER_DAY} times a day. Please try again tomorrow.` }, 429);
+  try { await db.prepare('INSERT INTO collection_shares (id, collection_id, name, from_email, to_email, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(crypto.randomUUID(), l.id, l.name, me, to, new Date().toISOString()).run(); }
+  catch (e) { if (nameTaken(e)) return c.json({ error: 'You already shared this with them. They have not answered yet.' }, 409); throw e; }
+  track(c, 'share_sent', null, '', '', `${l.name} · to ${to}`);
+  return c.json({ ok: true, to });
+}));
+app.post('/api/shares/seen', requireVisitor, requirePremium, wrap(async (c) => {
+  const ids = ((await body(c)).ids || []), db = c.env.DB, me = favOwner(c);
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad request.' }, 400);
+  if (ids.length) await db.batch(ids.map((id) => db.prepare("UPDATE collection_shares SET seen = 1 WHERE id = ?1 AND from_email = ?2 AND state <> 'pending'").bind(String(id), me)));
+  return c.json({ ok: true });
+}));
+app.delete('/api/shares/:id', requireVisitor, requirePremium, wrap(async (c) => {
+  const r = await c.env.DB.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE id = ?1 AND from_email = ?2 AND state = 'pending'").bind(c.req.param('id'), favOwner(c)).run();
+  return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'They have already answered.' }, 409);
+}));
+app.post('/api/shares/:id/answer', requireVisitor, requirePremium, wrap(async (c) => {
+  const db = c.env.DB, me = favOwner(c), id = c.req.param('id'), accept = (await body(c)).accept === true, now = new Date().toISOString();
+  const gone = () => c.json({ error: 'This collection is no longer being shared with you.' }, 404);
+  const s = await db.prepare(`SELECT l.id, l.name, s.from_email FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.id = ?1 AND s.to_email = ?2 AND s.state = 'pending'`).bind(id, me).first();
+  if (!s) return gone();
+  const settle = (state) => db.prepare("UPDATE collection_shares SET state = ?3, answered = ?4, name = ?5 WHERE id = ?1 AND to_email = ?2 AND state = 'pending'").bind(id, me, state, now, s.name);
+  const from = s.from_email === 'admin' ? 'the site owner' : s.from_email;
+  if (!accept) {
+    if (!(await settle('declined').run()).meta.changes) return gone();
+    track(c, 'share_declined', null, '', '', `${s.name} · from ${from}`);
+    return c.json({ ok: true });
+  }
+  const { results: mine } = await db.prepare('SELECT name FROM collections WHERE email = ?1').bind(me).all();
+  if (mine.length >= LIST_MAX) return c.json({ error: `You already have ${LIST_MAX} collections. Delete one first, then accept this.` }, 400);
+  const taken = new Set(mine.map((r) => r.name.toLowerCase()));
+  let name = s.name;
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
+  // One transaction, and the copy is only made while the offer is still open: a second click or tab can't make another.
+  const copy = crypto.randomUUID();
+  const [made] = await db.batch([
+    db.prepare(`INSERT INTO collections (id, email, name, created) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM collection_shares WHERE id = ?5 AND to_email = ?2 AND state = 'pending')`).bind(copy, me, name, now, id),
+    db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?1, link_id, path, name, kind, size, rev, created FROM collection_items
+        WHERE collection_id = ?2 AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)`).bind(copy, s.id),
+    settle('accepted'),
+  ]);
+  if (!made.meta.changes) return gone();
+  track(c, 'share_accepted', null, '', '', `${s.name} · from ${from}`);
+  return c.json({ ok: true, id: copy, name });
 }));
 
 // Saved looks: a filter, its strength and the light and colour settings.

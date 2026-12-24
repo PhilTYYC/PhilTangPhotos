@@ -24,6 +24,7 @@ const TABLES = [
   ['favorites', 'favorites'],
   ['collections', 'collections'],
   ['collection_items', 'collection-files'],
+  ['collection_shares', 'collection-shares'],
   ['looks', 'looks'],
   ['tags', 'team-tags'],
   ['teams', 'teams'],

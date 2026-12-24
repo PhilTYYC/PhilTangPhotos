@@ -1115,3 +1115,9 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-act i { font-style: normal; }
 @media (max-width: 760px) { .fc-act { flex-wrap: nowrap; overflow-x: auto; padding: 8px 0; } .fc-act > * { flex: none !important; white-space: nowrap; } .fc-act .btn, .fc-act select { padding: 8px 10px; font-size: 13px; } .fc-act select { max-width: 130px; } .fc-act i { display: none; } }
 @media (max-width: 760px) { .faces > *, .faces .st-body, .faces .fc-res { min-width: 0; max-width: 100%; } .faces, .faces > * { grid-template-columns: minmax(0, 1fr); } }
+/* Sharing a collection */
+.share-dlg h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 6px; } .share-dlg [data-body] > h3:first-child { margin-top: 0; }
+.share-dlg .sh-body, .share-dlg [data-sent] { min-height: 0; flex: 0 1 auto; overflow-y: auto; }
+.sh-form { display: flex; align-items: end; gap: 8px; margin: 14px 0 0; } .sh-form label { flex: 1; min-width: 0; display: grid; gap: 4px; margin: 0; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--muted); } .sh-form input { width: 100%; box-sizing: border-box; font-size: 16px; }
+.sh-list { list-style: none; margin: 0; padding: 0; } .sh-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); } .sh-list li:first-child { border-top: 0; }
+.sh-what { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; } .sh-what b, .sh-what small { display: block; } .sh-what small { color: var(--muted); font-size: 13px; margin-top: 2px; } .sh-act { display: flex; gap: 8px; } .sh-what .sh-accepted { color: var(--accent); }

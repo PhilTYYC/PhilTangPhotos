@@ -695,7 +695,7 @@
     $('bulkTeams').hidden = !tag;
     for (const id of ['bulkColl', 'bulkLook', 'bulkCal']) $(id).hidden = !premiumUi;
     $('bulkRemove').hidden = !premiumUi || !inList();
-    $('listRename').hidden = $('listDelete').hidden = !inList() || aboutOpen;
+    $('listShare').hidden = $('listRename').hidden = $('listDelete').hidden = !inList() || aboutOpen;
     if (!ok && selecting) setSelecting(false);
     applyHideTagged();
   }
@@ -889,7 +889,7 @@
   const sendJson = async (url, method, b) => {
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: b && JSON.stringify(b) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || 'That did not work. Please try again.');
+    if (!r.ok) throw Object.assign(new Error(d.error || 'That did not work. Please try again.'), { status: r.status });
     return d;
   };
   async function loadLists() {
@@ -973,6 +973,15 @@
   });
   $('bulkLook').addEventListener('click', () => premiumUi?.openBatch?.(selectedItems()));
   $('bulkCal').addEventListener('click', () => premiumUi?.openCalendar?.(selectedItems()));
+  // Sharing (public/share.js). Once per visit, after the page is drawn: collections offered to them, and answers to theirs.
+  let shareUi = null, sharesAsked = false;
+  const sharing = () => (shareUi ||= window.PtpShare?.create({ esc, notice, sendJson, loadLists, openList: (id) => openList(id, true) }));
+  function checkShares() {
+    if (sharesAsked || !premiumUi || !links.length) return;
+    sharesAsked = true;
+    listsReady.then(() => sharing()?.check());
+  }
+  $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias }); });
   $('listRename').addEventListener('click', async () => {
     const link = current?.link, name = link?.list && prompt('New name:', link.alias)?.trim();
     if (!name || name === link.alias) return;
@@ -2311,6 +2320,7 @@
     fillMonths();
     refresh();
     openFromHash();
+    checkShares();
     finishPayReturn();
   }
 
