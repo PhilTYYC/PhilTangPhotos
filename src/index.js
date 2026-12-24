@@ -983,20 +983,20 @@ app.get('/api/favorites', requireVisitor, async (c) => {
   return c.json(out);
 });
 
-// ---------------------------------------------------------------- premium: collections (named lists, like Favorites) and saved looks
+// ---------------------------------------------------------------- collections (named lists, like Favorites, for every visitor) and premium's saved looks
 const LIST_MAX = 100, LIST_FILES_MAX = 2000, LOOKS_MAX = 60;
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 60) : '');
 const myList = (c) => c.env.DB.prepare('SELECT id, name FROM collections WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).first();
 const nameTaken = (e) => /UNIQUE/i.test(String(e?.message || e));
 
 // Every list with its number of files; with ?id&path, `has` says which ones hold that file.
-app.get('/api/collections', requireVisitor, requirePremium, wrap(async (c) => {
+app.get('/api/collections', requireVisitor, wrap(async (c) => {
   const id = c.req.query('id') || '', p = id ? normPath(c.req.query('path')) : '';
   const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
       FROM collections l LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1 GROUP BY l.id ORDER BY l.name`).bind(favOwner(c), id, p).all();
   return c.json(results.map((r) => ({ id: r.id, name: r.name, n: r.n, has: Boolean(r.has) })));
 }));
-app.post('/api/collections', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/collections', requireVisitor, wrap(async (c) => {
   const name = cleanName((await body(c)).name), email = favOwner(c), db = c.env.DB;
   if (!name) return c.json({ error: 'Type a name.' }, 400);
   const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collections WHERE email = ?1').bind(email).first();
@@ -1006,7 +1006,7 @@ app.post('/api/collections', requireVisitor, requirePremium, wrap(async (c) => {
   catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
   return c.json({ id, name, n: 0, has: false });
 }));
-app.put('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+app.put('/api/collections/:id', requireVisitor, wrap(async (c) => {
   const name = cleanName((await body(c)).name);
   if (!name) return c.json({ error: 'Type a name.' }, 400);
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
@@ -1014,14 +1014,14 @@ app.put('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) =
   catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
   return c.json({ ok: true, name });
 }));
-app.delete('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+app.delete('/api/collections/:id', requireVisitor, wrap(async (c) => {
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
   const db = c.env.DB, id = c.req.param('id');
   await db.batch([db.prepare('DELETE FROM collection_items WHERE collection_id = ?1').bind(id), db.prepare('DELETE FROM collections WHERE id = ?1').bind(id),
     db.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE collection_id = ?1 AND state = 'pending'").bind(id)]);
   return c.json({ ok: true });
 }));
-app.get('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) => {
+app.get('/api/collections/:id', requireVisitor, wrap(async (c) => {
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
   const { results } = await c.env.DB.prepare('SELECT * FROM collection_items WHERE collection_id = ?1 ORDER BY created DESC').bind(c.req.param('id')).all();
   const byId = new Map((await getLinks(c)).map((l) => [l.id, l])), out = [];
@@ -1035,7 +1035,7 @@ app.get('/api/collections/:id', requireVisitor, requirePremium, wrap(async (c) =
   return c.json(out);
 }));
 // Put files in a list or take them out: { on, files: [{ id, path, name?, size?, rev? }] }.
-app.post('/api/collections/:id/files', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/collections/:id/files', requireVisitor, wrap(async (c) => {
   const b = await body(c), db = c.env.DB, id = c.req.param('id');
   if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
   if (!Array.isArray(b.files) || !b.files.length || b.files.length > 1000) return c.json({ error: 'Pick 1 to 1,000 files.' }, 400);
@@ -1063,7 +1063,7 @@ app.post('/api/collections/:id/files', requireVisitor, requirePremium, wrap(asyn
 // Sharing a collection: the receiver is asked the next time they open the site. Accepting copies the collection as it is
 // then; the sender sees the answer the next time they open the site. Nothing says whether an address belongs to a visitor.
 const SHARES_PER_DAY = 50;
-app.get('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
+app.get('/api/shares', requireVisitor, wrap(async (c) => {
   const db = c.env.DB, me = favOwner(c), list = c.req.query('list');
   if (list) { // who one collection was shared with: the latest for each address
     const { results } = await db.prepare(`SELECT id, to_email, state, MAX(created) FROM collection_shares WHERE collection_id = ?1 AND from_email = ?2 AND state <> 'cancelled'
@@ -1077,7 +1077,7 @@ app.get('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
   ]);
   return c.json({ incoming: inc.results.map((r) => ({ id: r.id, from: r.from_email, name: r.name, n: r.n })), answers: ans.results.map((r) => ({ id: r.id, to: r.to_email, name: r.name, state: r.state })) });
 }));
-app.post('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/shares', requireVisitor, wrap(async (c) => {
   const b = await body(c), db = c.env.DB, me = favOwner(c), to = normEmail(b.email);
   if (!EMAIL_RE.test(to) || to.length > 254) return c.json({ error: 'Please enter a valid email address.' }, 400);
   if (to === me) return c.json({ error: 'That is your own address.' }, 400);
@@ -1091,17 +1091,17 @@ app.post('/api/shares', requireVisitor, requirePremium, wrap(async (c) => {
   track(c, 'share_sent', null, '', '', `${l.name} · to ${to}`);
   return c.json({ ok: true, to });
 }));
-app.post('/api/shares/seen', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/shares/seen', requireVisitor, wrap(async (c) => {
   const ids = ((await body(c)).ids || []), db = c.env.DB, me = favOwner(c);
   if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad request.' }, 400);
   if (ids.length) await db.batch(ids.map((id) => db.prepare("UPDATE collection_shares SET seen = 1 WHERE id = ?1 AND from_email = ?2 AND state <> 'pending'").bind(String(id), me)));
   return c.json({ ok: true });
 }));
-app.delete('/api/shares/:id', requireVisitor, requirePremium, wrap(async (c) => {
+app.delete('/api/shares/:id', requireVisitor, wrap(async (c) => {
   const r = await c.env.DB.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE id = ?1 AND from_email = ?2 AND state = 'pending'").bind(c.req.param('id'), favOwner(c)).run();
   return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'They have already answered.' }, 409);
 }));
-app.post('/api/shares/:id/answer', requireVisitor, requirePremium, wrap(async (c) => {
+app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
   const db = c.env.DB, me = favOwner(c), id = c.req.param('id'), accept = (await body(c)).accept === true, now = new Date().toISOString();
   const gone = () => c.json({ error: 'This collection is no longer being shared with you.' }, 404);
   const s = await db.prepare(`SELECT l.id, l.name, s.from_email FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.id = ?1 AND s.to_email = ?2 AND s.state = 'pending'`).bind(id, me).first();

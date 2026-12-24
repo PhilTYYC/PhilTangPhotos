@@ -213,13 +213,13 @@
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
-    const showNode = premiumUi ? lists.map((l) => `<li class="fav-node list-node"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
+    const showNode = lists.map((l) => `<li class="fav-node list-node"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
         <div class="alias"><span class="list-ico" aria-hidden="true">☰</span> ${esc(l.name)} <span class="node-count">${l.n}</span></div></button></li>`).join('')
-      + `<li class="fav-node list-node"><button type="button" class="album list-new" data-list-new><div class="alias"><span class="list-ico" aria-hidden="true">＋</span> New collection</div></button></li>
+      + `<li class="fav-node list-node"><button type="button" class="album list-new" data-list-new><div class="alias"><span class="list-ico" aria-hidden="true">＋</span> New collection</div></button></li>` + (premiumUi ? `
       <li class="page-node custom-show"><button type="button" class="album" data-custom-show>
         <div class="alias"><span aria-hidden="true">▶</span> Custom slide show</div></button></li>
       <li class="page-node custom-show"><button type="button" class="album" data-recap>
-        <div class="alias"><span aria-hidden="true">✦</span> Season recap</div></button></li>` : '';
+        <div class="alias"><span aria-hidden="true">✦</span> Season recap</div></button></li>` : '');
     // Favorites: right under the album tree.
     const favNode = filters.team.map((team) => `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(team)}" aria-current="${inTeamView() && current.link.team === team && !aboutOpen}">
         <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(team)} <span class="node-count">${taggedCount(team)}</span></div></button></li>`).join('')
@@ -686,15 +686,16 @@
     return !(n >= 1 && n <= 2);
   }
   // Premium visitors select too: for collections, looks and calendars.
-  const canSelect = () => canBulk() || Boolean(premiumUi && current?.link && !aboutOpen);
+  const canSelect = () => canBulk() || Boolean(current?.link && !aboutOpen);
   function updateSelectBtn() {
     const ok = canSelect(), tag = canBulk();
     $('faceBtn').hidden = !((canTagUser || premiumUi) && current?.link && !inFav() && !aboutOpen);
     $('selectBtn').hidden = !ok;
     $('hideTaggedWrap').hidden = !tag;
     $('bulkTeams').hidden = !tag;
-    for (const id of ['bulkColl', 'bulkLook', 'bulkCal']) $(id).hidden = !premiumUi;
-    $('bulkRemove').hidden = !premiumUi || !inList();
+    $('bulkColl').hidden = false;
+    for (const id of ['bulkLook', 'bulkCal']) $(id).hidden = !premiumUi;
+    $('bulkRemove').hidden = !inList();
     $('listShare').hidden = $('listRename').hidden = $('listDelete').hidden = !inList() || aboutOpen;
     if (!ok && selecting) setSelecting(false);
     applyHideTagged();
@@ -950,7 +951,7 @@
       pickLists(anchor, [item], lists.filter((l) => l.has).map((l) => l.name));
     } catch (err) { if (mine === listsAsked) alert(err.message); }
   }
-  // The button beside the star on each tile; the page only shows it to people who have collections (body.premium).
+  // The button beside the star on each tile.
   const LIST_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h7M4 18h7M17 12v8M13 16h8"/></svg>';
   const listBtn = (key, name) => `<button type="button" class="tile-list" data-list-add="${esc(key)}" aria-haspopup="dialog" aria-label="Add ${esc(name)} to a collection" title="Add to a collection">${LIST_SVG}</button>`;
   async function reloadList() {
@@ -977,7 +978,7 @@
   let shareUi = null, sharesAsked = false;
   const sharing = () => (shareUi ||= window.PtpShare?.create({ esc, notice, sendJson, loadLists, openList: (id) => openList(id, true) }));
   function checkShares() {
-    if (sharesAsked || !premiumUi || !links.length) return;
+    if (sharesAsked || !links.length) return;
     sharesAsked = true;
     listsReady.then(() => sharing()?.check());
   }
@@ -995,13 +996,13 @@
   });
   $('lbList').addEventListener('click', (e) => {
     const item = mediaItems[lbIndex], btn = e.currentTarget;
-    if (!item || !premiumUi) return;
+    if (!item) return;
     const t = target(item.path);
     pickListsFor(btn, { ...item, linkId: t.id, path: t.path }, () => mediaItems[lbIndex] === item);
   });
   const findUi = () => (facesUi ||= window.PtpFaces.create({ esc, notice, links: () => links, teams: () => teamsInfo.teams, albumRealTeams, sendJson,
       who: () => $('visitorEmail').textContent || 'admin',
-      canList: () => Boolean(premiumUi), staff: () => canTagUser, newList, pickLists, addFavs, toggleFav, starBtn,
+      canList: () => true, staff: () => canTagUser, newList, pickLists, addFavs, toggleFav, starBtn,
       tagged: () => { loadTeams().then(() => renderList()); if (current?.link && !inFav()) loadAlbumTags(current.link); },
       clean: () => clean }));
   $('faceBtn').addEventListener('click', () => { if (current?.link && !current.link.fav && window.PtpFaces) findUi().open({ linkId: current.link.id, path: '', name: '', folder: current.path || '' }); });
@@ -1665,7 +1666,6 @@
     $('lbEdit').hidden = !premiumUi || (item.kind === 'video' && !premiumUi.openVideo);
     $('lbEdit').title = item.kind === 'video' ? 'Trim, slow down or save a frame' : 'Edit and download';
     $('lbEdit').setAttribute('aria-label', $('lbEdit').title);
-    $('lbList').hidden = !premiumUi;
     $('lbMake').hidden = !premiumUi || item.kind !== 'image';
     $('lbFace').hidden = !(canTagUser || premiumUi) || item.kind !== 'image';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
@@ -1852,7 +1852,6 @@
     const toList = e.target.closest('[data-list-add]');
     if (toList) {
       e.stopPropagation();
-      if (!premiumUi) return;
       const key = toList.dataset.listAdd, path = toList.closest('[data-file]').dataset.file;
       const item = inFav() ? favRef.get(path) : lastRender?.entries?.find((x) => x.path === path);
       const btn = () => $('viewer').querySelector(`[data-list-add="${CSS.escape(key)}"]`);
@@ -2316,7 +2315,7 @@
       $('linkList').innerHTML = '<li class="empty">Could not load albums.</li>';
       return;
     }
-    await Promise.all([loadFavorites(), loadTeams(), refreshCredits()]);
+    await Promise.all([loadFavorites(), loadTeams(), refreshCredits(), listsReady = loadLists()]);
     fillMonths();
     refresh();
     openFromHash();
@@ -2336,7 +2335,6 @@
     }
     if (/^#list=/.test(location.hash)) {
       const h = new URLSearchParams(location.hash.slice(1)), id = h.get('list') || '', file = h.get('f') || '';
-      if (!premiumUi) return showHome();
       if (!inList() || current.link.list !== id || aboutOpen) return openList(id, false, file);
       if (file) { const i = mediaItems.findIndex((m) => m.path === file); if (i >= 0) return openLightbox(i); }
       if (lbIndex >= 0) closeLightbox();
@@ -2605,7 +2603,6 @@
     }) : null;
     if (!on) premiumUi = null;
     document.body.classList.toggle('premium', Boolean(premiumUi));
-    if (premiumUi) listsReady = loadLists(); else lists = [];
     if (!links.length) return; // still loading: the page is drawn after this
     renderList();
     redrawView();
@@ -2808,7 +2805,7 @@
     if (me.blocked) { setVisitor(me.email); return showBlocked(me); }
     if (!me.verified) return showGate();
     isAdmin = Boolean(me.admin);
-    canTagUser = Boolean(me.canTag || me.admin);
+    canTagUser = Boolean(me.canTag || me.admin); document.body.classList.toggle('staff', canTagUser);
     setVisitor(me.email);
     if (me.roleSetup && !skippedRole()) return showRoleSetup(me.email, me.roleSetup);
     loadSite();

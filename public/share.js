@@ -38,7 +38,7 @@ window.PtpShare = { create(app) {
     if (!send) {
       send = dialog('Share this collection', `<p data-intro></p>
         <form class="sh-form" data-form novalidate><label>Their email address<input type="email" name="email" autocomplete="off" maxlength="254" required></label><button class="btn primary" type="submit">Share</button></form>
-        <p class="so-note">They need premium features on this site, and must sign in with this email address. No email is sent.</p><div data-sent></div>`);
+        <p class="so-note">They must sign in with this email address. No email is sent.</p><div data-sent></div>`);
       const form = send.q('[data-form]');
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
