@@ -1069,6 +1069,14 @@ app.post('/api/collections/:id/files', requireVisitor, wrap(async (c) => {
 // Sharing a collection: the receiver is asked the next time they open the site. Accepting copies the collection as it is
 // then; the sender sees the answer the next time they open the site. Nothing says whether an address belongs to a visitor.
 const SHARES_PER_DAY = 50;
+// Shares are in the activity table whoever makes them. Other things the admin does are not (see track), and 'admin' is not
+// a visitor, so that one is written without touching the visitors table.
+function logShare(c, type, detail) {
+  const me = favOwner(c);
+  if (me !== 'admin') return track(c, type, null, '', me, detail);
+  c.executionCtx.waitUntil(c.env.DB.prepare("INSERT INTO activity (t, email, type, link_id, album, path, ip, detail) VALUES (?1, 'admin', ?2, '', '', '', ?3, ?4)")
+    .bind(new Date().toISOString(), type, clientIp(c), detail).run().catch((e) => console.error('activity write failed', e)));
+}
 app.get('/api/shares', requireVisitor, wrap(async (c) => {
   const db = c.env.DB, me = favOwner(c), list = c.req.query('list');
   if (list) { // who one collection was shared with: the latest for each address
@@ -1094,7 +1102,7 @@ app.post('/api/shares', requireVisitor, wrap(async (c) => {
   if (n >= SHARES_PER_DAY) return c.json({ error: `You can share up to ${SHARES_PER_DAY} times a day. Please try again tomorrow.` }, 429);
   try { await db.prepare('INSERT INTO collection_shares (id, collection_id, name, from_email, to_email, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(crypto.randomUUID(), l.id, l.name, me, to, new Date().toISOString()).run(); }
   catch (e) { if (nameTaken(e)) return c.json({ error: 'You already shared this with them. They have not answered yet.' }, 409); throw e; }
-  track(c, 'share_sent', null, '', '', `${l.name} · to ${to}`);
+  logShare(c, 'share_sent', `${l.name} · to ${to}`);
   return c.json({ ok: true, to });
 }));
 app.post('/api/shares/seen', requireVisitor, wrap(async (c) => {
@@ -1116,7 +1124,7 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
   const from = s.from_email === 'admin' ? 'the site owner' : s.from_email;
   if (!accept) {
     if (!(await settle('declined').run()).meta.changes) return gone();
-    track(c, 'share_declined', null, '', '', `${s.name} · from ${from}`);
+    logShare(c, 'share_declined', `${s.name} · from ${from}`);
     return c.json({ ok: true });
   }
   const { results: mine } = await db.prepare('SELECT name FROM collections WHERE email = ?1').bind(me).all();
@@ -1133,7 +1141,7 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
     settle('accepted'),
   ]);
   if (!made.meta.changes) return gone();
-  track(c, 'share_accepted', null, '', '', `${s.name} · from ${from}`);
+  logShare(c, 'share_accepted', `${s.name} · from ${from}`);
   return c.json({ ok: true, id: copy, name });
 }));
 
