@@ -1166,7 +1166,7 @@
     let html = '';
     for (const g of order) {
       const name = esc(g[0].album), id = esc(g[0].linkId), n = source.filter((f) => f.linkId === g[0].linkId).length; // n: also those the file type filter leaves out
-      const drop = inList() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from this collection" title="Take all of this album's files out of the collection">Remove</button>` : '';
+      const drop = inList() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from this collection" title="Take all of this album's files out of the collection">${TRASH_SVG}</button>` : '';
       if (g[0].locked) { // the album's name only; pressing it asks for the password
         html += `<div class="section-title grp"><button type="button" class="link-btn fav-album" data-unlock-album="${id}" aria-expanded="false" title="Password protected: press to enter the password">${lockIcon({ locked: true })}${name}</button> · ${g.length}${drop}</div>`;
         continue;
@@ -1183,6 +1183,7 @@
     afterGridDrawn();
     if (keepScroll) scrollTo({ top: y });
   }
+  const TRASH_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
   // Show or put away the password box under a locked album's name (Favorites, collections and team pages).
   function askUnlock(btn) {
     const row = btn.closest('.section-title'), open = row.nextElementSibling?.classList.contains('unlock') ? row.nextElementSibling : null;

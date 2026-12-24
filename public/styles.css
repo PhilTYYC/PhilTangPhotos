@@ -1121,5 +1121,5 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .sh-what { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; } .sh-what b, .sh-what small { display: block; } .sh-what small { color: var(--muted); font-size: 13px; margin-top: 2px; } .sh-act { display: flex; gap: 8px; } .sh-what .sh-accepted { color: var(--accent); }
 /* Favorites, collections and team pages: one heading per album; a locked album asks for its password under its name */
 .section-title.grp { display: flex; align-items: center; gap: 6px; } .section-title.grp .fav-album { min-width: 0; overflow-wrap: anywhere; text-align: left; } .section-title.grp .lock svg { width: 14px; height: 14px; }
-.drop-album { margin-left: auto; flex: none; font-size: 13px; padding: 6px 0 6px 12px; color: var(--muted); text-transform: none; letter-spacing: 0; } .drop-album:hover { color: var(--danger); }
+.drop-album { margin: -8px 0 -8px auto; flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); } .drop-album:hover { color: var(--danger); }
 .unlock.in-list { margin: 0 0 24px; padding: 14px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); } .unlock.in-list p { margin-bottom: 10px; } .unlock.in-list .unlock-error { margin: 8px 0 0; } .unlock.in-list .unlock-error:empty { display: none; }
