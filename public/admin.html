@@ -34,7 +34,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=51ead707f2" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=b26945143a" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -55,9 +55,9 @@
 
   <!-- manage links -->
   <div class="admin-wrap" id="adminView" hidden>
-    <section class="card" data-section="links">
-      <h2 id="formTitle">Add a Dropbox link</h2>
-      <form id="linkForm" autocomplete="off">
+    <section class="card" id="addCard" data-section="links" data-collapse="addlink">
+      <div class="card-head"><button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><h2 id="formTitle" style="margin:0" data-collapse-title>Add a Dropbox link</h2></div>
+      <form id="linkForm" class="collapsible-body" autocomplete="off">
         <div class="form-grid">
           <div class="full">
             <div class="row"><label for="folder">Dropbox folder *</label>
@@ -274,9 +274,7 @@
       </div>
     </section>
 
-    <h2 class="settings-heading" id="settings">Settings</h2>
-    <div class="settings-grid">
-      <section class="card" id="tagsCard" style="grid-column:1 / -1" data-section="tags" data-collapse="tags">
+      <section class="card" id="tagsCard" data-section="tags" data-collapse="tags">
         <div class="card-head" style="flex-wrap:wrap">
           <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -309,6 +307,27 @@
         </div>
       </section>
 
+    <section class="card" id="newsCard" data-admin-only data-collapse="news">
+      <div class="card-head"><button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><h2 style="margin:0" data-collapse-title>News <span id="newsCount" style="color:var(--muted);font-weight:400"></span></h2></div>
+      <div class="collapsible-body">
+        <p class="hint" style="margin:0 0 12px">Write an email to everyone who subscribed to news. Visitors subscribe with the settings button at the top right of the site, where they can also choose new album emails.
+          <a href="/#alerts" target="_blank">See the subscribe window</a>. <span id="newsAlbums"></span></p>
+        <form id="newsForm" autocomplete="off">
+          <div class="row"><label for="newsSubject">Subject</label><input type="text" id="newsSubject" maxlength="150" required></div>
+          <div class="row" style="margin-top:12px"><label for="newsMessage">Message</label><textarea id="newsMessage" rows="8" maxlength="10000" required></textarea>
+            <span class="hint" style="margin-top:4px">Plain text. Web addresses become links. A link to stop the emails is added at the end.</span></div>
+          <div class="form-actions"><button class="btn primary" type="submit" id="newsSend">Send to subscribers</button>
+            <button class="btn" type="button" id="newsTest">Send me a test</button><span id="newsMsg"></span></div>
+        </form>
+        <table id="newsTable" style="margin-top:16px" hidden><thead><tr><th>When</th><th>Subject</th><th>Sent</th><th></th></tr></thead><tbody id="newsRows"></tbody></table>
+      </div>
+    </section>
+
+    <!-- Closed every time this page is opened, so nothing in it is changed by accident. -->
+    <div class="settings-group" id="settingsGroup" data-collapse="settings" data-always-closed>
+    <div class="card-head"><button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><h2 class="settings-heading" id="settings" data-collapse-title>Settings</h2></div>
+    <div class="collapsible-body">
+    <div class="settings-grid">
       <section class="card" id="pwCard">
         <h2>Change password</h2>
         <form id="pwForm" autocomplete="off">
@@ -330,7 +349,7 @@
       </section>
 
       <section class="card" data-section="email">
-        <h2>Email settings <span class="hint" style="font-weight:400">(for visitor verification codes)</span></h2>
+        <h2>Email settings <span class="hint" style="font-weight:400">(for verification codes, new album emails and news)</span></h2>
         <form id="mailForm" autocomplete="off">
           <div class="form-grid">
             <div class="row"><label for="smtpHost">SMTP server</label><input type="text" id="smtpHost" required placeholder="smtp.gmail.com"></div>
@@ -502,6 +521,8 @@
         </div>
       </form>
     </section>
+    </div>
+    </div>
   </div>
 
   <!-- a file from the Activity table -->
@@ -588,18 +609,19 @@
     const isAdminRole = () => me.role === 'owner' || me.role === 'admin';
     async function showAdmin(info) {
       me = info || await api('GET', '/api/admin/me');
+      setCollapsed($('settingsGroup'), false);
       $('loginView').hidden = true; $('adminView').hidden = false; $('logout').hidden = false;
       $('whoAmI').textContent = me.email || '';
       document.querySelectorAll('[data-section]').forEach((el) => { el.hidden = !can(el.dataset.section); });
       document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !isAdminRole(); });
-      const anySettings = ['email', 'tags', 'filetypes', 'social'].some(can);
+      const anySettings = ['email', 'filetypes', 'social', 'photosDropbox', 'backup', 'payments'].some(can);
       $('settings').textContent = anySettings || isAdminRole() ? 'Settings' : 'Your account';
       setupPowerBoxes();
       setupPowerCols();
       applyVisitorCols();
       setupPwCard();
       const jobs = Object.entries(LOADERS).filter(([k]) => can(k)).map(([, f]) => f().catch((err) => console.warn(err)));
-      if (isAdminRole()) jobs.push(loadUsers());
+      if (isAdminRole()) jobs.push(loadUsers(), loadNews().catch((err) => console.warn(err)));
       await Promise.all(jobs);
     }
 
@@ -675,16 +697,19 @@
       card.classList.toggle('collapsed', !open);
       const btn = card.querySelector('[data-collapse-btn]');
       if (btn) { btn.setAttribute('aria-expanded', String(open)); btn.title = open ? 'Hide' : 'Show'; }
-      if (remember) try { localStorage.setItem(`ptp_open_${card.dataset.collapse}`, open ? '1' : '0'); } catch { /* private mode */ }
+      if (remember && !('alwaysClosed' in card.dataset)) try { localStorage.setItem(`ptp_open_${card.dataset.collapse}`, open ? '1' : '0'); } catch { /* private mode */ }
     }
     document.querySelectorAll('[data-collapse]').forEach((card) => {
       let open = true;
-      try { open = localStorage.getItem(`ptp_open_${card.dataset.collapse}`) !== '0'; } catch { /* private mode */ }
+      if ('alwaysClosed' in card.dataset) open = false;
+      else try { open = localStorage.getItem(`ptp_open_${card.dataset.collapse}`) !== '0'; } catch { /* private mode */ }
       setCollapsed(card, open, false);
       const toggle = () => setCollapsed(card, card.classList.contains('collapsed'), true);
       card.querySelector('[data-collapse-btn]')?.addEventListener('click', toggle);
       card.querySelector('[data-collapse-title]')?.addEventListener('click', toggle);
     });
+
+    window.addEventListener('pageshow', () => setCollapsed($('settingsGroup'), false)); // also when the browser brings the page back with Back
 
     // ---------------- power users and admins list
     async function loadUsers() {
@@ -730,6 +755,46 @@
         } else return;
         await loadUsers();
       } catch (err) { alert(err.message); }
+    });
+
+    // ---------------- news to subscribers
+    let newsN = 0;
+    function showNews(r) {
+      newsN = r.subscribers;
+      $('newsCount').textContent = `(${newsN} subscriber${newsN === 1 ? '' : 's'})`;
+      $('newsAlbums').textContent = `${r.albumSubscribers} subscribed to new albums.`;
+      $('newsTable').hidden = !r.items.length;
+      $('newsRows').innerHTML = r.items.map((n) => `<tr><td style="white-space:nowrap">${esc(when(n.created))}</td><td title="${esc(n.message)}">${esc(n.subject)}</td>
+        <td>${n.sent} of ${n.people}${n.waiting ? ', still sending' : n.sent < n.people ? ' (the rest were stopped, unsubscribed or failed)' : ''}</td><td class="actions">${n.waiting ? `<button class="btn" type="button" data-news-stop="${esc(n.id)}">Stop</button>` : ''}</td></tr>`).join('');
+    }
+    async function loadNews() { showNews(await api('GET', '/api/admin/news')); }
+    const newsBody = () => ({ subject: $('newsSubject').value, message: $('newsMessage').value });
+    $('newsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btns = [$('newsSend'), $('newsTest')];
+      btns.forEach((b) => { b.disabled = true; });
+      try {
+        await loadNews(); // how many there are now
+        if (!newsN) return say('newsMsg', 'No one has subscribed to news yet.', false);
+        if (!confirm(`Email “${$('newsSubject').value.trim()}” to ${newsN} subscriber${newsN === 1 ? '' : 's'}? An email that has gone out can't be taken back.`)) return;
+        showNews(await api('POST', '/api/admin/news', newsBody()));
+        $('newsForm').reset();
+        say('newsMsg', 'Sending now, a few emails every two minutes.', true);
+      } catch (err) { say('newsMsg', err.message, false); }
+      finally { btns.forEach((b) => { b.disabled = false; }); }
+    });
+    $('newsTest').addEventListener('click', async () => {
+      $('newsTest').disabled = true;
+      try { say('newsMsg', `Test sent to ${(await api('POST', '/api/admin/news/test', newsBody())).to}.`, true); }
+      catch (err) { say('newsMsg', err.message, false); }
+      finally { $('newsTest').disabled = false; }
+    });
+    $('newsRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-news-stop]');
+      if (!b) return;
+      b.disabled = true;
+      try { showNews(await api('POST', `/api/admin/news/${encodeURIComponent(b.dataset.newsStop)}/stop`)); say('newsMsg', 'Stopped. Emails that had already gone out are not affected.', true); }
+      catch (err) { say('newsMsg', err.message, false); b.disabled = false; }
     });
 
     // ---------------- file types
@@ -1289,9 +1354,11 @@
       if (body.organizations.length && !body.password.trim()
         && !confirm('This album has no password, so everyone can already see it and the organizations make no difference. Save anyway?')) return;
       try {
+        let added = null;
         if (editingId) await api('PUT', `/api/admin/links/${encodeURIComponent(editingId)}`, body);
-        else await api('POST', '/api/admin/links', body);
-        msg(editingId ? 'Saved.' : `Added “${body.alias}”.`, true);
+        else added = await api('POST', '/api/admin/links', body);
+        const n = added?.notify || 0;
+        msg(!added ? 'Saved.' : `Added “${body.alias}”.${n ? ` ${n} ${n === 1 ? 'person' : 'people'} will get an email about it in about 10 minutes. Until then you can still correct or delete it.` : ''}`, true);
         resetForm();
         await loadLinks();
         $('alias').focus();
@@ -1314,6 +1381,7 @@
         teams = [...(l.teams || [])]; teamInput.value = ''; drawTeams();
         albumOrgs = [...(l.orgs || [])]; orgInput.value = ''; drawOrgs();
         datePicker.setDate(l.date || null, false);
+        setCollapsed($('addCard'), true);
         $('formTitle').textContent = `Add a Dropbox link (copy of “${l.alias}”)`;
         msg('Copied. Pick the Dropbox folder, check the details, then click Add link.', true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1327,6 +1395,7 @@
         teams = [...(l.teams || [])]; teamInput.value = ''; drawTeams();
         albumOrgs = [...(l.orgs || [])]; orgInput.value = ''; drawOrgs();
         datePicker.setDate(l.date || null, false);
+        setCollapsed($('addCard'), true);
         $('formTitle').textContent = `Edit “${l.alias}”`;
         $('saveBtn').textContent = 'Save changes';
         $('cancelEdit').hidden = false;
@@ -1598,7 +1667,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', filter: 'Filtered albums', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started buying downloads', bought_downloads: 'Bought downloads', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection', alert_on: 'Set a new album alert', alert_off: 'Turned off a new album alert', news_on: 'Subscribed to news', news_off: 'Unsubscribed from news' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.

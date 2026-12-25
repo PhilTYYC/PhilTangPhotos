@@ -1131,3 +1131,10 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .faces .fc-unclear { margin: 0 0 14px; padding: 9px 12px; border: 1px solid #d9a441; border-radius: 8px; font-size: 14px; line-height: 1.4; } .fc-unclear[hidden] { display: none; }
 .studio-dlg label.fc-row { display: inline-flex !important; align-items: center; gap: 6px; margin: 0; white-space: nowrap; } .fc-row ~ .link-btn { padding-bottom: 7px; } .fc-row select { width: auto; padding: 4px 8px; font-size: 14px; }
 .fc-grid.one .thumb { aspect-ratio: 3 / 2; }
+/* ---- new album alerts, and the admin settings group */
+.settings-group { margin: 32px 0; } .settings-group > .card-head { margin-bottom: 12px; } .settings-group .settings-heading { margin: 0; } .settings-group.collapsed > .collapsible-body { display: none; } .settings-group.collapsed > .card-head .collapse-btn svg { transform: rotate(0deg); }
+.settings-group:not(.collapsed) > .card-head .collapse-btn svg { transform: rotate(90deg); }
+.alert-dlg .al-intro { margin: 0 0 4px; overflow-wrap: anywhere; } .alert-dlg .al-now { margin: 14px 0 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; } .alert-dlg .al-now b { color: var(--text); font-weight: 600; } .alert-dlg .sh-list li.on .sh-what { color: var(--accent); } .alert-dlg .sh-act { gap: 14px; }
+@media (max-width: 420px) { .alert-dlg .cs-filters { grid-template-columns: 1fr; } }
+.alert-dlg .so-foot .btn:not([hidden]) + .btn { margin-left: 0; }
+.alert-dlg h3:empty { margin: 8px 0 0; } .alert-dlg label.al-news { display: flex; align-items: center; gap: 8px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); } #newsForm textarea { width: 100%; box-sizing: border-box; resize: vertical; }

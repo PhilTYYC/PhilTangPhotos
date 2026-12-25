@@ -11,6 +11,7 @@ import { purgeOrphans } from './previews.js';
 import { sendMail } from './smtp.js';
 import { mailConfigured } from './visitors.js';
 import { runDropboxBackup, isConnected } from './dropbox-backup.js';
+import { runAlerts } from './alerts.js';
 
 const TZ = 'America/Edmonton';
 const TABLES = [
@@ -28,6 +29,9 @@ const TABLES = [
   ['looks', 'looks'],
   ['tags', 'team-tags'],
   ['teams', 'teams'],
+  ['album_alerts', 'album-alerts'],
+  ['news_subs', 'news-subscribers'],
+  ['news', 'news'],
 ];
 const GZIP_OVER = 1024 * 1024;
 
@@ -96,10 +100,22 @@ export async function sendBackup(env, settings) {
   return { to: s.inbox, files: files.length, size: human(total) };
 }
 
+/** Sends one email from the site's address, or null while email isn't set up. */
+export function mailer(settings) {
+  const s = settings.getSmtp();
+  return mailConfigured(s) ? (m) => sendMail(s, { fromName: s.fromName, from: s.from, ...(s.inbox !== s.from ? { replyTo: s.inbox } : {}), ...m }) : null;
+}
+/** Emails about new albums, and news (src/alerts.js). Nothing is marked as sent while email isn't set up. */
+async function sendAlerts(env) {
+  const send = mailer(await loadSettings(env));
+  if (send) await runAlerts(env, send);
+}
+
 /** Cron, every hour on the hour: Dropbox copy (if connected); at midnight Alberta time also the email. */
 export async function runScheduled(event, env, ctx) {
   if (event.cron === '*/2 * * * *') {
     ctx.waitUntil(watchPayments(env, loadSettings).catch((e) => console.error('payment watch failed', e.message)));
+    ctx.waitUntil(sendAlerts(env).catch((e) => console.error('album alerts failed', e.message)));
     return;
   }
   const now = new Date(event.scheduledTime);

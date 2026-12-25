@@ -47,7 +47,7 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <link rel="stylesheet" href="/styles.css?v=51ead707f2" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=b26945143a" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -58,7 +58,7 @@
         <button id="creditsChip" class="credits-chip" type="button" hidden></button>
       </span>
       <button id="helpOpen" class="settings-link help-link" type="button" aria-label="Help" title="Help" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4.1"/><path d="M12 17.6h.01"/></svg></button>
-      <a href="/admin" class="settings-link" aria-label="Admin settings" title="Admin settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+      <a href="/admin" id="settingsLink" class="settings-link" aria-label="Admin settings" title="Admin settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
     </nav>
   </header>
 
@@ -296,7 +296,8 @@
   <script src="/uniforms.js?v=917ec82a8f" onerror="ptpRetry(this)"></script>
   <script src="/faces.js?v=359076b5db" onerror="ptpRetry(this)"></script>
   <script src="/share.js?v=5a03a9b19e" onerror="ptpRetry(this)"></script>
+  <script src="/alerts.js?v=50d92f5ace" onerror="ptpRetry(this)"></script>
   <script src="/premium.js?v=45117bb81e" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=b11b0903ea" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=f7d32278c2" onerror="ptpRetry(this)"></script>
 </body>
 </html>

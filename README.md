@@ -89,12 +89,21 @@ links that are in your list.
 
 ## Changing the admin password and email settings
 
-Sign in to `/admin` and scroll to **Settings** at the bottom.
+Sign in to `/admin` and open **Settings** at the bottom. It is closed every time the page is opened, so nothing in it is changed by accident.
 
 - **Change admin password**: needs the current password. The new one is stored only as a salted hash in `data/settings.json` and replaces `ADMIN_PASSWORD` from `.env`. Changing it signs the admin page out everywhere else.
 - **Email settings**: the SMTP server, port, username, App Password and "send from" details used for visitor codes. Saving checks the sign-in right away; **Test connection** checks it again without saving. The password is stored encrypted (with a key derived from `SESSION_SECRET`) and is never shown in the page. Leave the password box blank to keep the current one.
 
 Saved settings override `.env`. To go back to the `.env` values, stop the server, delete `data/settings.json` and start it again. If you change `SESSION_SECRET`, re-enter the email password on the Settings page.
+
+## Email subscriptions: new albums and news
+
+For visitors the settings button opens **Email subscriptions** (`public/alerts.js`, `src/alerts.js`); admins and power users go to the admin page, which is always at `/admin`. A visitor picks event types, categories, leagues and teams (any of the values in a list, and every list used; nothing picked means every album) and can have up to 10 alerts. An album for "All teams" counts as having every team.
+
+- When an album is added, the admin page says how many people will be told. Emails go out about 10 minutes after the last album added (an hour at most), from the two-minute cron, using the album as it is then. Deleting it before that stops the email. Several albums go in one email. Editing an older album sends nothing.
+- At most 10 emails per run and 300 a day, to leave room for sign-in codes in the mail account's daily limit; the rest go out later. A failed email is tried three times.
+- Every email has a link that turns the alerts off without signing in. Blocked visitors get none. Alerts turned on and off show in Activity.
+- **News**: visitors tick *Email me news and announcements*. Admins write and send it under **News** on the admin page (**Send me a test** goes only to their own inbox). It uses the same sending limits; **Stop** cancels what hasn't gone out.
 
 ## Premium visitors
 

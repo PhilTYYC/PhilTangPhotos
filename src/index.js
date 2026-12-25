@@ -12,8 +12,9 @@ import setupCredits from './credits.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
 import * as previews from './previews.js';
-import { sendBackup, runScheduled } from './backup.js';
+import { sendBackup, runScheduled, mailer } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
+import setupAlerts, { albumAdded } from './alerts.js';
 
 const app = new Hono();
 const body = (c) => c.req.json().catch(() => ({}));
@@ -372,6 +373,7 @@ async function listMedia(c, link, folderPath) {
 const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, requireVisitorColumn, visitorColumns, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
   roleInfo: (c, email) => roleInfo(c, email), afterVerify: (c, email) => afterVerify(c, email) });
 const credits = setupCredits(app, { requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track });
+setupAlerts(app, { requireVisitor, requireAdmin, track, mailer });
 
 // ---------------------------------------------------------------- album passwords
 // An album with a password stays listed, but its photos only load for visitors who have entered it.
@@ -524,19 +526,21 @@ app.get('/api/admin/me', (c) => {
 });
 
 // For the gallery (via /api/visitor/me): is this visitor on the Users list, and do they still need to set a password
-// (roleSetup) or sign in with it (roleSignIn)?
+// (roleSetup) or sign in with it (roleSignIn)? staff: their settings button opens the admin page (visitors get album alerts).
 async function roleInfo(c, email) {
-  if (c.get('role')) return { role: c.get('role'), canTag: canTag(c) };
+  if (c.get('role')) return { staff: true, role: c.get('role'), canTag: canTag(c) };
   if (!email) return {};
+  if (email === normEmail(c.env.ADMIN_EMAIL)) return { staff: true }; // the site owner, not signed in as admin
   const row = await c.env.DB.prepare('SELECT role, pw_hash FROM users WHERE email = ?1').bind(email).first();
   if (!row) return {};
-  return row.pw_hash ? { roleSignIn: row.role } : { roleSetup: row.role };
+  return { staff: true, ...(row.pw_hash ? { roleSignIn: row.role } : { roleSetup: row.role }) };
 }
 // After the email code is confirmed: someone on the list without a password gets a pass to set one.
 async function afterVerify(c, email) {
+  if (email === normEmail(c.env.ADMIN_EMAIL)) return { staff: true };
   const row = await c.env.DB.prepare('SELECT role, pw_hash FROM users WHERE email = ?1').bind(email).first();
   if (!row) return {};
-  return row.pw_hash ? { roleSignIn: row.role } : { setupToken: setupToken(email), roleSetup: row.role };
+  return { staff: true, ...(row.pw_hash ? { roleSignIn: row.role } : { setupToken: setupToken(email), roleSetup: row.role }) };
 }
 app.post('/api/user/set-password', async (c) => {
   const b = await body(c);
@@ -860,7 +864,9 @@ app.post('/api/admin/links', requireSection('links'), async (c) => {
   setLinkPassword(c, record, b.password);
   try { setLinkOrgs(record, b.organizations); } catch (e) { return c.json({ error: e.message }, 400); }
   await saveLink(c, record);
-  return c.json(adminLink(c)(record), 201);
+  let notify = 0; // how many people get an email about it (src/alerts.js)
+  try { notify = await albumAdded(c.env.DB, record); } catch (e) { console.error('album alerts', e.message); }
+  return c.json({ ...adminLink(c)(record), notify }, 201);
 });
 
 app.put('/api/admin/links/:id', requireSection('links'), async (c) => {

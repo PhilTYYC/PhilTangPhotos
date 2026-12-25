@@ -90,8 +90,8 @@ export async function verify(cfg) {
 }
 
 /** Send one message with a plain-text and an HTML part. `replyTo` (optional) is where replies go.
- *  `attachments` (optional): [{ filename, contentType, data: Uint8Array | string }]. */
-export async function sendMail(cfg, { fromName, from, to, replyTo, subject, text, html, attachments = [] }) {
+ *  `headers` (optional): more header lines, by name. `attachments` (optional): [{ filename, contentType, data: Uint8Array | string }]. */
+export async function sendMail(cfg, { fromName, from, to, replyTo, subject, text, html, attachments = [], headers = {} }) {
   const c = await withTimeout(open(cfg), 'Connecting to the mail server');
   try {
     await withTimeout((async () => {
@@ -116,6 +116,7 @@ export async function sendMail(cfg, { fromName, from, to, replyTo, subject, text
         `Subject: ${encodeWord(subject)}`,
         `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
         `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+        ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
         'MIME-Version: 1.0',
         ...(attachments.length ? [`Content-Type: multipart/mixed; boundary="${outer}"`, '', `--${outer}`] : []),
         `Content-Type: multipart/alternative; boundary="${boundary}"`,

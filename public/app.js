@@ -99,7 +99,7 @@
     btn.setAttribute('aria-label', `${title}: ${values.length ? values.join(', ') : all}`);
   }
   let multi = null; // { anchor(), pop, close(refocus) } while the list is open
-  function openMulti({ anchor, title, options, values, onChange, extra }) { // options: [{ value, label (if not the value), note }]; extra: { label, run }, one more button
+  function openMulti({ anchor, title, options, values, onChange, extra, selectAll }) { // options: [{ value, label (if not the value), note }]; extra: { label, run }, one more button; selectAll: a Select all button (onChange's second value: everything was ticked with it)
     const again = multi && multi.anchor() === anchor();
     multi?.close(again);
     if (again) return; // a second click on the button closes it
@@ -110,7 +110,7 @@
     pop.setAttribute('aria-label', title);
     pop.innerHTML = `${options.length > 10 ? `<input type="text" class="ms-find" placeholder="Find…" aria-label="Find in ${esc(title)}">` : ''}
       <div class="ms-list">${options.map((o) => `<label class="ms-row"><input type="checkbox" value="${esc(o.value)}"${picked.has(o.value) ? ' checked' : ''}><span>${esc(o.label ?? o.value)}</span>${o.note === undefined ? '' : `<span class="ms-note">${esc(String(o.note))}</span>`}</label>`).join('')}<p class="ms-none" hidden>Nothing matches.</p></div>
-      <div class="ms-foot"><button type="button" class="link-btn" data-clear>Clear</button>${extra ? `<button type="button" class="link-btn" data-extra>${esc(extra.label)}</button>` : ''}<button type="button" class="link-btn" data-done>Done</button></div>`;
+      <div class="ms-foot">${selectAll ? '<button type="button" class="link-btn" data-tickall>Select all</button>' : ''}<button type="button" class="link-btn" data-clear>Clear</button>${extra ? `<button type="button" class="link-btn" data-extra>${esc(extra.label)}</button>` : ''}<button type="button" class="link-btn" data-done>Done</button></div>`;
     document.body.appendChild(pop);
     const clearBtn = pop.querySelector('[data-clear]');
     const place = () => {
@@ -125,7 +125,7 @@
       pop.style.top = up ? 'auto' : `${r.bottom + gap}px`;
       pop.style.bottom = up ? `${innerHeight - r.top + gap}px` : 'auto';
     };
-    const send = () => { clearBtn.disabled = !picked.size; onChange(options.map((o) => o.value).filter((v) => picked.has(v))); anchor()?.setAttribute('aria-expanded', 'true'); place(); };
+    const send = (all = false) => { clearBtn.disabled = !picked.size; onChange(options.map((o) => o.value).filter((v) => picked.has(v)), all); anchor()?.setAttribute('aria-expanded', 'true'); place(); };
     const outside = (e) => { if (!pop.contains(e.target) && !anchor()?.contains(e.target)) close(false); };
     const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(true); } };
     function close(refocus) {
@@ -152,7 +152,10 @@
     pop.addEventListener('click', (e) => {
       if (e.target.closest('[data-done]')) close(true);
       else if (e.target.closest('[data-extra]')) { close(true); extra.run(); }
-      else if (e.target.closest('[data-clear]')) { picked.clear(); for (const b of pop.querySelectorAll('.ms-row input')) b.checked = false; send(); }
+      else if (e.target.closest('[data-tickall]')) { // only those listed, when the Find box narrows them
+        for (const row of pop.querySelectorAll('.ms-row:not([hidden])')) { const b = row.querySelector('input'); b.checked = true; picked.add(b.value); }
+        send(options.every((o) => picked.has(o.value)));
+      } else if (e.target.closest('[data-clear]')) { picked.clear(); for (const b of pop.querySelectorAll('.ms-row input')) b.checked = false; send(); }
     });
     pop.addEventListener('keydown', (e) => e.stopPropagation()); // arrows in here don't change the photo underneath
     pop.addEventListener('focusout', (e) => { if (e.relatedTarget && !pop.contains(e.relatedTarget) && !anchor()?.contains(e.relatedTarget)) close(false); }); // the button closes it itself
@@ -2434,7 +2437,7 @@
     await Promise.all([loadFavorites(), loadTeams(), refreshCredits(), listsReady = loadLists()]);
     fillMonths();
     refresh();
-    openFromHash();
+    if (!alertsFromHash()) openFromHash();
     checkShares();
     finishPayReturn();
   }
@@ -2493,7 +2496,7 @@
     $('viewer').innerHTML = homeHtml;
     updatePaneBar();
   }
-  window.addEventListener('popstate', () => { if (premiumUi?.onPop()) return; if (links.length) openFromHash(); });
+  window.addEventListener('popstate', () => { if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
 
   // ------------------------------------------------------------ email gate
   const gate = $('gate');
@@ -2674,7 +2677,7 @@
       if (data.setupToken) return showPasswordStep(data.setupToken, data.roleSetup, data.email);
       gate.hidden = true;
       document.body.classList.remove('gated');
-      setVisitor(data.email);
+      setVisitor(data.email); setupSettings({ verified: true, ...data });
       loadSite();
     } catch (err) {
       $('gateError').textContent = err.message;
@@ -2870,6 +2873,28 @@
     refreshCredits();
   }
 
+  // ---- the settings button: the admin page for staff, email subscriptions for everyone else (public/alerts.js)
+  let alertsUi = null, ownSettings = false;
+  function openAlerts() {
+    alertsUi ||= window.PtpAlerts?.create({ esc, notice, sendJson, valuesOf, FACETS, openMulti, paintMulti,
+      links: () => links, teams: () => teamsInfo.teams, me: () => $('visitorEmail').textContent || 'your email address' });
+    alertsUi?.open();
+  }
+  function setupSettings(me) {
+    ownSettings = Boolean(me.verified && me.email && !me.staff && !me.admin);
+    if (!ownSettings) return;
+    const a = $('settingsLink');
+    a.href = '/#alerts'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
+    a.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (links.length) openAlerts(); });
+  }
+  // From the link in an alert email.
+  function alertsFromHash() {
+    if (location.hash !== '#alerts') return false;
+    history.replaceState(null, '', '/');
+    openAlerts();
+    return true;
+  }
+
   function setVisitor(email) {
     $('visitorEmail').textContent = email || '';
     $('visitorBox').hidden = !email;
@@ -2923,6 +2948,7 @@
     isAdmin = Boolean(me.admin);
     canTagUser = Boolean(me.canTag || me.admin); document.body.classList.toggle('staff', canTagUser);
     setVisitor(me.email);
+    setupSettings(me);
     if (me.roleSetup && !skippedRole()) return showRoleSetup(me.email, me.roleSetup);
     loadSite();
   })();
