@@ -1,6 +1,6 @@
 // Admins, power users and premium visitors: "Find a person or team" on an open photo or album, by face or by uniform (uniforms.js),
 // in one album at a time. Everything is compared inside this browser (public/vendor); nothing about a face is sent
-// anywhere. Faces someone chooses to save stay in this browser's storage; everything else is forgotten with the page.
+// anywhere. Faces and uniforms someone chooses to save stay in this browser's storage; everything else is forgotten with the page.
 // Visitors confirm that a face search is for themselves or their child (the server
 // records it); only staff can tag what they find.
 (() => {
@@ -83,6 +83,30 @@
       await wait(400);
     }
   }
+  // Is a face clear enough to compare? Blurry people in the background, ears, hair and helmets count as faces to the finder,
+  // and all look alike to the comparison: that made most of the wrong matches (measured on 352 of the site's photos, a
+  // third of the pairs of different people; 3% among clear faces). The face is turned upright at a set size; then its
+  // edges must be sharp enough, and its eyes far enough apart (they aren't on an ear, or on a face turned far away).
+  const eyes = document.createElement('canvas'); eyes.width = eyes.height = 112;
+  const eg = eyes.getContext('2d', { willReadFrequently: true });
+  const PLACES = [[38.3, 51.7], [73.5, 51.5], [56, 71.7], [41.5, 92.4], [70.7, 92.2]]; // eyes, nose, corners of the mouth
+  function isClear(from, box, marks) {
+    const mean = (a, z) => { let x = 0, y = 0; for (let i = a; i < z; i++) { x += marks[i].x; y += marks[i].y; } return [x / (z - a), y / (z - a)]; };
+    const at = [mean(36, 42), mean(42, 48), mean(30, 31), mean(48, 49), mean(54, 55)];
+    if (Math.hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]) <= box.width * 0.25) return false;
+    const mid = (l, k) => l.reduce((s, p) => s + p[k] / 5, 0), sx = mid(at, 0), sy = mid(at, 1), dx = mid(PLACES, 0), dy = mid(PLACES, 1);
+    let a = 0, b = 0, s = 0;
+    at.forEach(([x, y], i) => { const X = x - sx, Y = y - sy, U = PLACES[i][0] - dx, V = PLACES[i][1] - dy; a += X * U + Y * V; b += X * V - Y * U; s += X * X + Y * Y; });
+    if (!s) return false;
+    a /= s; b /= s;
+    eg.setTransform(1, 0, 0, 1, 0, 0); eg.fillStyle = '#000'; eg.fillRect(0, 0, 112, 112);
+    eg.setTransform(a, b, -b, a, dx - a * sx + b * sy, dy - b * sx - a * sy); eg.imageSmoothingQuality = 'high'; eg.drawImage(from, 0, 0);
+    const p = eg.getImageData(0, 0, 112, 112).data, g = new Float32Array(12544);
+    for (let i = 0; i < 12544; i++) g[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2];
+    let n = 0, sum = 0, sq = 0;
+    for (let y = 1; y < 111; y++) for (let x = 1; x < 111; x++) { const i = y * 112 + x, v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 112] - g[i + 112]; n++; sum += v; sq += v * v; }
+    return sq / n - (sum / n) ** 2 > 40;
+  }
   async function facesIn(f, pic, areas) {
     const W = pic.width, H = pic.height;
     const out = [], opts = new f.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 60 });
@@ -93,6 +117,7 @@
         const b = r.detection.box, face = { x: (x + b.x) / W, y: (y + b.y) / H, w: b.width / W, h: b.height / H, d: r.descriptor };
         if (w < W && b.width > w * 0.6) continue; // in an enlarged part: such a big face shows in the whole picture, so this is an empty wall or floor
         if (b.width < 18 || out.some((o) => overlap(o, face) > 0.5)) continue; // too small to compare, or found already
+        face.clear = isClear(c, b, r.landmarks.positions);
         out.push(face);
       }
       c.width = c.height = 1;
@@ -103,12 +128,12 @@
 
   // The two ways to search. near: the slider's lowest, highest and starting value (hundredths), and where its words change.
   const MODES = {
-    face: { load: loadEngine, find: findFaces, distance: faceDistance, near: [35, 65, 50, 44, 53], log: 'faces',
+    face: { load: loadEngine, find: findFaces, distance: faceDistance, near: [35, 65, 44, 44, 53], log: 'faces',
       looking: 'Looking for faces in this photo…', none: 'No face was found in this photo that is clear enough to compare. Try one where the face is larger and facing the camera.',
-      note: 'Results are suggestions and can be wrong, so check them. Faces are compared on this device only, and never sent anywhere. Saved faces stay on this device.' },
+      note: 'Results are suggestions and can be wrong, so check them. Faces that are blurry or turned away are skipped. Faces are compared on this device only, and never sent anywhere. Saved faces stay on this device.' },
     uniform: { load: () => window.PtpUniforms.load(), find: (...a) => window.PtpUniforms.find(...a), distance: (a, b) => window.PtpUniforms.distance(a, b), near: [15, 70, 42, 32, 48], log: 'uniforms',
       looking: 'Looking for people in this photo…', none: 'No one was found in this photo. Try one where the players are larger.',
-      note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. Everything is compared on this device only.' },
+      note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. Everything is compared on this device only, and saved uniforms stay on it.' },
   };
 
   function create(app) {
@@ -119,7 +144,7 @@
       <div class="st-body">
         <div class="fc-mode" role="group" aria-label="Search by"><button type="button" class="btn" data-mode="face">By face</button><button type="button" class="btn" data-mode="uniform">By uniform</button></div>
         <div class="fc-pick"><p data-hint></p><div class="fc-photo"><img alt="" draggable="false"><div class="fc-boxes"></div></div>
-          <div class="fc-kept"></div></div>
+          <p class="fc-unclear" role="status" hidden></p></div>
         <div class="fc-saved"></div>
         <p class="fc-where"><span data-what></span> <b data-where></b></p>
         <label class="check fc-close" hidden><input type="checkbox" data-deep> <span data-inside></span></label>
@@ -136,9 +161,9 @@
     document.body.append(d);
     let run = 0, item = null, faces = [], marks = new Map(), found = [], ticked = new Set(), busy = false, seen = 0;
     // marks: which of the people in the photo were clicked: true = look for them, false = the other team (uniforms only).
-    // kept: uniforms picked in other photos, { d, yes, colours, from }. looked: people already found per photo, so that
-    // changing the examples doesn't mean going through the photos again. Until the page is closed.
-    let mode = 'face', folder = '', listing = null, deep = false, kept = [], picture = null, saved = [], using = new Set(); // saved: faces kept on this device; using: the ones picked for this search
+    // looked: people already found per photo, so that changing the examples doesn't mean going through the photos again.
+    // Until the page is closed.
+    let mode = 'face', folder = '', listing = null, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
     const say = (x) => { q('[data-say]').textContent = x; }, err = (x) => { q('[data-err]').textContent = x; };
@@ -161,7 +186,7 @@
       folder = it.folder ?? it.path.slice(0, Math.max(0, it.path.lastIndexOf('/')));
       q('[data-what]').textContent = folder ? 'Searches this folder:' : 'Searches this album:';
       q('[data-where]').textContent = [app.links().find((l) => l.id === it.linkId)?.alias || '', ...folder.split('/').filter(Boolean)].join(' › ');
-      saved = readSaved(); q('.fc-photo').hidden = !it.path; // opened from an album: no photo, only saved faces and uniforms
+      q('.fc-photo').hidden = !it.path; // opened from an album: no photo, only saved faces and uniforms
       q('[data-team]').innerHTML = `<option value="">Pick a team…</option>${app.teams().map((x) => `<option>${esc(x)}</option>`).join('')}`;
       q('[data-list]').hidden = !app.canList();
       const img = q('.fc-photo img'), stage = document.querySelector('#lbStage img');
@@ -192,15 +217,16 @@
       mode = to;
       try { localStorage.setItem('ptp_find_by', mode); } catch { /* private mode */ }
       const alive = start(), m = M(), near = q('[data-near]');
+      saved = readSaved();
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       [near.min, near.max, near.value] = m.near;
       q('[data-small]').textContent = `Look closer (slower, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
-      q('.fc-res').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); drawKept(); drawSaved();
+      q('.fc-res').hidden = true; q('.fc-unclear').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); q('.fc-saved').replaceChildren(); drawSaved();
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
       if (!item.path) {
         say(''); paintScope();
-        q('[data-hint]').textContent = mode === 'uniform' ? (kept.length ? 'Looking for the uniforms you kept.' : 'To search by uniform, open a photo of the team first and press Find there.')
+        q('[data-hint]').textContent = mode === 'uniform' ? (saved.length ? 'Pick one or more saved uniforms to look for.' : 'You have no saved uniforms yet. Open a photo of the team, press Find there, click one or more of its players and save their uniform.')
           : saved.length ? 'Pick one or more saved faces to look for.' : 'You have no saved faces yet. Open a photo of the person, press Find there, click their face and save it.';
         return;
       }
@@ -212,7 +238,7 @@
         const got = await m.find(f, pic, parts(pic, true));
         if (!alive()) return;
         faces = got; say('');
-        if (!faces.length && !kept.length) { q('[data-hint]').textContent = m.none + (app.staff() && mode === 'face' ? ` (For the site owner: ${pic.width}×${pic.height}, ${f.tf.getBackend()}, ${plain ? 'plain' : 'marked'} copy.)` : ''); return; }
+        if (!faces.length && !using.size) { q('[data-hint]').textContent = m.none + (app.staff() && mode === 'face' ? ` (For the site owner: ${pic.width}×${pic.height}, ${f.tf.getBackend()}, ${plain ? 'plain' : 'marked'} copy.)` : ''); return; }
         faces.sort((a, b) => a.x - b.x);
         if (faces.length === 1 && !using.size) marks.set(0, true);
         drawBoxes();
@@ -224,35 +250,78 @@
     function ask() { q('[data-agree]').checked = false; q('.fc-agree').hidden = !mustAgree(); }
     q('[data-agree]').addEventListener('change', () => { paintScope(); drawSaved(); });
 
-    // ---- saved faces: { name, pic (a small picture), d: [several views of the face] }, in this browser, per visitor
-    const KEY = () => `ptp_faces_${app.who()}`, MOST = 30, VIEWS = 8;
+    // ---- saved faces and uniforms: { name, pic (a small picture), d: [several views] }, in this browser, per visitor.
+    // A uniform's name is its team; its views (home, away, front, back) are packed as text to take less room.
+    const KEY = () => `ptp_${mode === 'face' ? 'faces' : 'uniforms'}_${app.who()}`, MOST = 30, VIEWS = { face: 8, uniform: 12 };
     const readSaved = () => { try { return JSON.parse(localStorage.getItem(KEY())) || []; } catch { return []; } };
-    function writeSaved() { try { localStorage.setItem(KEY(), JSON.stringify(saved)); return true; } catch { err('This browser would not store the face (private browsing, or its storage is full).'); return false; } }
+    const packed = (d) => d.map((part) => btoa(String.fromCharCode(...part))), unpacked = (d) => d.map((part) => Uint8Array.from(atob(part), (x) => x.charCodeAt(0)));
+    // The teams a uniform can be saved for: the album's own, or every team when the album has all of them (or none listed).
+    function albumTeams() {
+      const l = app.links().find((x) => x.id === item.linkId), own = app.albumRealTeams(l), every = (l?.teams || []).length > own.length;
+      return own.length && !every ? [...own].sort((a, b) => a.localeCompare(b)) : app.teams();
+    }
+    const savedFor = (name) => saved.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    function writeSaved() { try { localStorage.setItem(KEY(), JSON.stringify(saved)); return true; } catch { err('This browser would not store it (private browsing, or its storage is full).'); return false; } }
     function drawSaved() {
+      if (d.hidden) return;
+      if (mode === 'uniform') return drawUniforms();
       const box = q('.fc-saved'), typed = q('[data-name]')?.value || '', to = saved.some((x) => x.name === q('[data-person]')?.value) ? q('[data-person]').value : '', can = marks.size && (app.staff() || q('[data-agree]').checked);
-      box.hidden = mode !== 'face' || !(saved.length || marks.size);
+      box.hidden = !(saved.length || marks.size);
       box.innerHTML = (saved.length ? `<span class="fc-lab">Saved faces</span>${saved.map((x, i) => `<span class="fc-face${using.has(i) ? ' on' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" title="Look for ${esc(x.name)}"><img alt="" src="${esc(x.pic)}">${esc(x.name)} <small title="Faces saved for ${esc(x.name)}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${esc(x.name)}" title="Forget this face">×</button></span>`).join('')}` : '')
         + (marks.size ? `<form class="fc-new">${saved.length ? `<select data-person aria-label="Save this face to"><option value="">New person…</option>${saved.map((x) => `<option value="${esc(x.name)}"${x.name === to ? ' selected' : ''}>Add to ${esc(x.name)}</option>`).join('')}</select>` : ''}<input type="text" data-name maxlength="40" placeholder="Name of this person" aria-label="Name of this person" value="${esc(typed)}"${to ? ' hidden' : ''}><button type="submit" class="btn"${can ? '' : ' disabled title="Tick the confirmation first"'}>Save face</button></form>` : '');
       for (const x of box.querySelectorAll('button, input, select')) if (busy) x.disabled = true;
+    }
+    // The teams of the open album come first. Clicking one: look for it, then the other team (red), then neither.
+    function drawUniforms() {
+      const box = q('.fc-saved'), teams = albumTeams(), was = q('[data-for]')?.value || '', any = [...marks.values()].includes(true), here = (x) => teams.some((n) => n.toLowerCase() === x.name.toLowerCase());
+      const to = teams.includes(was) ? was : teams.length === 1 ? teams[0] : '';
+      box.hidden = !(saved.length || any);
+      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved uniforms</span>${saved.map((x, i) => [x, i]).sort((a, b) => here(b[0]) - here(a[0]) || a[0].name.localeCompare(b[0].name)).map(([x, i]) => { const v = using.get(i);
+        return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${esc(x.name)}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${esc(x.name)}`}"><img alt="" src="${esc(x.pic)}">${esc(x.name)} <small title="Uniforms saved for ${esc(x.name)}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${esc(x.name)}" title="Forget these uniforms">×</button></span>`; }).join('')}` : '')
+        + (any ? `<form class="fc-new"><select data-for aria-label="Team this uniform belongs to"><option value="">Pick the team…</option>${teams.map((x) => { const n = savedFor(x)?.d.length; return `<option value="${esc(x)}"${x === to ? ' selected' : ''}>${esc(x)}${n ? ` (${n} saved)` : ''}</option>`; }).join('')}</select><button type="submit" class="btn"${to ? '' : ' disabled'}>Save uniform${[...marks.values()].filter(Boolean).length > 1 ? 's' : ''}</button></form>` : '');
+      for (const x of box.querySelectorAll('button, select')) if (busy) x.disabled = true;
+    }
+    async function saveUniforms() {
+      const team = q('[data-for]').value, picks = [...marks].filter(([, yes]) => yes).map(([i]) => faces[i]), alive = () => !d.hidden && mode === 'uniform', it = item;
+      if (busy || !team || !picks.length || !picture) return;
+      let x = savedFor(team);
+      if (!x && saved.length >= MOST) return err(`You can save uniforms for up to ${MOST} teams. Forget one first.`);
+      err('');
+      const pic = await picture.catch(() => null);
+      if (!pic || !alive() || it !== item) return;
+      if (!x) {
+        const f = picks[0], c = document.createElement('canvas'), W = pic.width, H = pic.height, side = Math.min(f.w * W * 1.1, f.h * H, W, H); c.width = c.height = 72;
+        c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, f.y * H)), side, side, 0, 0, 72, 72);
+        saved.push(x = { name: team, pic: c.toDataURL('image/jpeg', 0.8), d: [] });
+      }
+      const all = [...x.d.map((v) => JSON.stringify(v))]; let n = 0;
+      for (const f of picks) { const v = JSON.stringify(packed(f.d)); if (!all.includes(v)) { all.push(v); n++; } } // the same player saved twice counts once
+      x.d = all.slice(-VIEWS.uniform).map((v) => JSON.parse(v));
+      if (!writeSaved()) { saved = readSaved(); using.clear(); return drawBoxes(); }
+      drawSaved();
+      app.notice(n ? `${team}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the away jersey, and the back of each, from other photos.` : `Already saved for ${team}.`);
     }
     q('.fc-saved').addEventListener('click', (e) => {
       const use = e.target.closest('[data-use]'), forget = e.target.closest('[data-forget]');
       if (busy || !(use || forget)) return;
       if (forget) {
         const i = Number(forget.dataset.forget);
-        if (!confirm(`Forget ${saved[i].name} and every face saved for them on this device?`)) return;
+        if (!confirm(mode === 'uniform' ? `Forget every uniform saved for ${saved[i].name} on this device?` : `Forget ${saved[i].name} and every face saved for them on this device?`)) return;
         saved.splice(i, 1); using.clear(); writeSaved();
-      } else { const i = Number(use.dataset.use); if (using.has(i)) using.delete(i); else using.add(i); marks.clear(); ask(); }
-      drawBoxes();
+      } else if (mode === 'uniform') { const i = Number(use.dataset.use); if (!using.has(i)) using.set(i, true); else if (using.get(i)) using.set(i, false); else using.delete(i);
+      } else { const i = Number(use.dataset.use); if (using.has(i)) using.delete(i); else using.set(i, true); marks.clear(); ask(); }
+      drawBoxes(); if (use) q(`[data-use="${use.dataset.use}"]`)?.focus();
     });
-    q('.fc-saved').addEventListener('change', (e) => { if (e.target.matches('[data-person]')) { drawSaved(); q(e.target.value ? '[data-person]' : '[data-name]')?.focus(); } });
+    q('.fc-saved').addEventListener('change', (e) => { if (e.target.matches('[data-for]')) { drawSaved(); q('[data-for]')?.focus(); } else if (e.target.matches('[data-person]')) { drawSaved(); q(e.target.value ? '[data-person]' : '[data-name]')?.focus(); } });
     q('.fc-saved').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (mode === 'uniform') return saveUniforms();
       const name = q('[data-person]')?.value || q('[data-name]').value.trim(), i = [...marks.keys()][0], f = faces[i], alive = () => !d.hidden && marks.has(i);
       if (busy || !f || !picture) return;
       if (!name) return q('[data-name]').focus();
       const must = mustAgree(), old = saved.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (must && !q('[data-agree]').checked) return;
+      if (f.clear === false && !confirm("This face is blurry or turned away. Saving it would make searches for this person find more wrong people. Save it anyway?")) return;
       if (old && Math.min(...old.d.map((x) => faceDistance(x, f.d))) > 0.6 && !confirm(`This face doesn't look much like the ones saved for ${old.name}. Add it anyway?`)) return;
       if (!old && saved.length >= MOST) return err(`You can save up to ${MOST} people. Forget one first.`);
       err('');
@@ -260,7 +329,7 @@
       const pic = await picture.catch(() => null);
       if (!pic || !alive()) return;
       const view = Array.from(f.d, (v) => Math.round(v * 1e4) / 1e4);
-      if (old) old.d = [...old.d, view].slice(-VIEWS);
+      if (old) old.d = [...old.d, view].slice(-VIEWS.face);
       else {
         const c = document.createElement('canvas'), W = pic.width, H = pic.height, side = Math.min(Math.max(f.w * W, f.h * H) * 1.4, W, H); c.width = c.height = 72;
         c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, (f.y + f.h / 2) * H - side / 2)), side, side, 0, 0, 72, 72);
@@ -275,13 +344,17 @@
       q('[data-go]').disabled = !busy && (!ready() || (mustAgree() && !q('[data-agree]').checked));
     }
 
+    // The face picked is a poor one to search with: it would match all sorts of people.
+    const UNCLEAR = "This face is blurry or turned away, so the search may find the wrong people. A photo where it's sharper and facing the camera works better.";
+    const pickedUnclear = () => mode === 'face' && [...marks.keys()].some((i) => faces[i]?.clear === false);
     function drawBoxes() {
-      const any = [...marks.values()].includes(true), names = [...using].map((i) => saved[i].name);
-      q('[data-hint]').textContent = mode === 'uniform' ? (any ? 'Looking for the uniforms marked. Click more players on the team to improve it, or click one twice to mark the other team (red).' : 'Click one or more players on the team to look for.')
+      const any = [...marks.values()].includes(true), names = [...using].filter(([, yes]) => yes).map(([i]) => saved[i].name);
+      q('[data-hint]').textContent = mode === 'uniform' ? (any ? `Looking for ${names.length ? `${names.join(' or ')}, and ` : ''}the uniforms marked. Click more players on the team to improve it, or click one twice to mark the other team (red).` : names.length ? `Looking for ${names.join(' or ')}. Click a saved uniform twice to mark it as the other team (red).` : item.path ? 'Click one or more players on the team to look for.' : 'Pick one or more saved uniforms to look for.')
         : names.length ? `Looking for ${names.join(' or ')}.` : !item.path ? 'Pick one or more saved faces to look for.' : !any ? 'Click the person to look for.' : faces.length > 1 ? 'Looking for the person marked. Click another to change.' : 'Looking for this person.';
       q('.fc-boxes').innerHTML = [...faces.keys()].sort((a, b) => faces[b].w * faces[b].h - faces[a].w * faces[a].h).map((i) => [faces[i], i]) // the smallest on top, so each can be clicked
         .map(([f, i]) => `<button type="button" data-face="${i}"${marks.get(i) === false ? ' class="other"' : ''} aria-pressed="${marks.has(i)}" aria-label="Person ${i + 1} from the left${marks.get(i) === false ? ', other team' : ''}" style="left:${f.x * 100}%;top:${f.y * 100}%;width:${f.w * 100}%;height:${f.h * 100}%"></button>`).join('');
-      drawKept(); drawSaved(); paintScope();
+      q('.fc-unclear').hidden = !pickedUnclear(); q('.fc-unclear').textContent = UNCLEAR;
+      drawSaved(); paintScope();
     }
     q('.fc-boxes').addEventListener('click', (e) => { const b = e.target.closest('[data-face]'); if (!b || busy) return;
       const i = Number(b.dataset.face);
@@ -289,23 +362,9 @@
       drawBoxes(); q(`[data-face="${i}"]`)?.focus();
     });
     q('.fc-mode').addEventListener('click', (e) => { const to = e.target.closest('[data-mode]')?.dataset.mode; if (to && to !== mode) setMode(to); });
-    // What to look for: { d, yes }. Uniforms picked in other photos count too.
-    const examples = () => [...marks].map(([i, yes]) => ({ d: faces[i].d, colours: faces[i].colours, yes })).concat(mode === 'uniform' ? kept : [...using].flatMap((i) => saved[i].d.map((x) => ({ d: x, yes: true }))));
+    // What to look for: { d, yes }.
+    const examples = () => [...marks].map(([i, yes]) => ({ d: faces[i].d, yes })).concat([...using].flatMap(([i, yes]) => saved[i].d.map((x) => ({ d: mode === 'uniform' ? unpacked(x) : x, yes }))));
     const ready = () => examples().some((x) => x.yes);
-    function drawKept() {
-      const swatch = (x) => x.colours.map((c) => `<i style="background:${c}"></i>`).join('');
-      q('.fc-kept').innerHTML = mode !== 'uniform' ? '' : kept.map((x, i) => `<span class="fc-ex${x.yes ? '' : ' other'}">${swatch(x)} ${x.yes ? 'Also' : 'Other team'}: ${esc(x.from)} <button type="button" data-unkeep="${i}" aria-label="Remove this example" title="Remove">×</button></span>`).join('')
-        + (marks.size ? '<button type="button" class="link-btn" data-keep title="For example the away jersey, or the back of it">+ Add another example from a different photo</button>' : '');
-    }
-    q('.fc-kept').addEventListener('click', (e) => {
-      if (busy) return;
-      const u = e.target.closest('[data-unkeep]');
-      if (u) { kept.splice(Number(u.dataset.unkeep), 1); drawKept(); return paintScope(); }
-      if (!e.target.closest('[data-keep]')) return;
-      for (const [i, yes] of marks) kept.push({ d: faces[i].d, yes, colours: faces[i].colours, from: item.name });
-      close(); app.notice('Uniform kept. Open another photo and press Find again to add to it.');
-    });
-
     q('[data-go]').addEventListener('click', () => { if (busy) stop('Stopped. '); else search(); });
     function stop(text) { run++; busy = false; q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
     const total = () => `${shown().length} photo${shown().length === 1 ? '' : 's'} found in ${seen.toLocaleString()} looked at.`;
@@ -338,7 +397,7 @@
               if (!got) {
                 const pic = await get(i); ahead.delete(i);
                 if (!alive()) { pic.close(); break; }
-                got = (await m.find(f, pic, parts(pic, look))).map((x) => ({ d: x.d })); pic.close();
+                got = (await m.find(f, pic, parts(pic, look))).map((x) => ({ d: x.d, clear: x.clear })); pic.close();
                 if (!alive()) break;
                 if (looked.size >= 4000) looked.delete(looked.keys().next().value);
                 looked.set(memo(files[i]), got);
@@ -347,6 +406,7 @@
               // How close the closest one is, leaving out those that look more like the other team.
               let far = 9;
               for (const x of got) {
+                if (x.clear === false) continue; // too unclear to compare
                 const to = (yes) => Math.min(9, ...want.filter((w) => w.yes === yes).map((w) => m.distance(w.d, x.d))), v = to(true);
                 if (v < far && v < to(false)) far = v;
               }
