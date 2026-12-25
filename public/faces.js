@@ -150,7 +150,7 @@
         <label class="check fc-close" hidden><input type="checkbox" data-deep> <span data-inside></span></label>
         <label class="check fc-close"><input type="checkbox" data-close> <span data-small></span></label>
         <label class="check fc-agree" hidden><input type="checkbox" data-agree> <span>I confirm that I am the person I'm searching for, or their parent or guardian. This is recorded.</span></label>
-        <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label>
+        <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label><label class="fc-row">Per row <select data-row aria-label="Photos per row"></select></label>
           <button type="button" class="link-btn" data-all>Tick all</button><button type="button" class="link-btn" data-none>Clear ticks</button></div>
           <div class="fc-grid"></div>
           <div class="fc-act"><span data-n></span><button type="button" class="btn" data-favs title="Add the ticked photos to Favorites">★ <span><i>Add to </i>Favorites</span></button><button type="button" class="btn" data-list title="Add the ticked photos to a collection, or start a new one"><span><i>Add to </i>Collection…</span></button><select data-team aria-label="Team" data-staff></select><button type="button" class="btn" data-tag data-staff>Tag with team</button></div></div>
@@ -422,6 +422,36 @@
     const limit = () => Number(q('[data-near]').value) / 100;
     const shown = () => found.filter((x) => x.far <= limit()).sort((a, b) => a.far - b.far);
     const picked = () => shown().filter((x) => ticked.has(x.key));
+    // Photos per row: 1–5, or 1–3 on a narrow screen, remembered on this device. One or two per row are big enough to need
+    // the viewer's preview, which comes with the watermark in it; the small one gets it drawn over it here.
+    const narrow = matchMedia('(max-width: 760px)'), most = () => (narrow.matches ? 3 : 5);
+    let row = 0;
+    try { const n = Number(localStorage.getItem('ptp_find_row')); if (n >= 1 && n <= 5) row = n; } catch { /* private mode */ }
+    const perRow = () => Math.min(row || (narrow.matches ? 2 : 5), most());
+    function setPic(n, x) {
+      const big = perRow() <= 2, size = big ? 'w1024h768' : 'w256h256', img = n.querySelector('.thumb img');
+      if (img.dataset.size === size) return;
+      img.dataset.size = size;
+      n.querySelector('.thumb').classList.toggle('wm', !big && !app.clean());
+      img.src = '/api/dropbox/thumb?' + new URLSearchParams({ id: x.linkId, path: x.path, size, v: x.rev || '', ...(!big ? { p: '1' } : app.clean() ? { u: '1' } : {}) });
+    }
+    function drawRow() {
+      const grid = q('.fc-grid'), body = q('.st-body'), pick = q('[data-row]'), top = body.getBoundingClientRect().top;
+      const first = [...grid.children].find((n) => n.getBoundingClientRect().bottom > top), was = first?.getBoundingClientRect().top; // the photo at the top stays there
+      pick.innerHTML = Array.from({ length: most() }, (_, i) => `<option>${i + 1}</option>`).join('');
+      pick.value = String(perRow());
+      grid.style.setProperty('--row', perRow());
+      grid.classList.toggle('one', perRow() === 1);
+      for (const n of grid.children) { const x = found.find((y) => y.key === n.dataset.key); if (x) setPic(n, x); }
+      if (first && was < top) body.scrollTop += first.getBoundingClientRect().top - top;
+    }
+    q('[data-row]').addEventListener('change', (e) => {
+      row = Number(e.target.value);
+      try { localStorage.setItem('ptp_find_row', String(row)); } catch { /* private mode */ }
+      drawRow();
+    });
+    narrow.addEventListener('change', drawRow);
+    drawRow();
     function drawResults() {
       const list = shown(), grid = q('.fc-grid');
       q('.fc-tools output').textContent = limit() * 100 <= M().near[3] ? 'Very alike' : limit() * 100 <= M().near[4] ? 'Alike' : 'Somewhat alike';
@@ -432,8 +462,9 @@
         if (!n) {
           const folder = x.path.slice(0, x.path.lastIndexOf('/')), h = new URLSearchParams({ a: x.linkId, ...(folder ? { p: folder } : {}), f: x.path });
           n = document.createElement('div'); n.className = 'fc-tile'; n.dataset.key = x.key;
-          n.innerHTML = `<label><span class="thumb${app.clean() ? '' : ' wm'}"><img alt="" loading="lazy" draggable="false" src="${esc('/api/dropbox/thumb?' + new URLSearchParams({ id: x.linkId, path: x.path, size: 'w256h256', v: x.rev || '', p: '1' }))}"></span><input type="checkbox" aria-label="Select ${esc(x.name)}"></label>
+          n.innerHTML = `<label><span class="thumb"><img alt="" loading="lazy" draggable="false"></span><input type="checkbox" aria-label="Select ${esc(x.name)}"></label>
             <a href="/#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
+          setPic(n, x);
         }
         n.querySelector('input').checked = ticked.has(x.key);
         if (grid.children[i] !== n) grid.insertBefore(n, grid.children[i] || null);

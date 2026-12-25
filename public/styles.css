@@ -1057,7 +1057,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-boxes button { all: unset; box-sizing: border-box; position: absolute; border: 2px solid rgba(255,255,255,.85); border-radius: 5px; cursor: pointer; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
 .fc-boxes button:hover, .fc-boxes button:focus-visible { border-color: var(--accent); } .fc-boxes button[aria-pressed="true"] { border: 3px solid var(--accent); }
 .fc-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin: 12px 0; } .fc-tools .ed-slider { flex: 1; min-width: 180px; margin: 0; grid-template-columns: 1fr auto; }
-.fc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; min-height: 20px; }
+.fc-grid { display: grid; grid-template-columns: repeat(var(--row, 5), minmax(0, 1fr)); gap: 10px; min-height: 20px; }
 .fc-tile { font-size: 12px; min-width: 0; } .fc-tile label { position: relative; display: block !important; cursor: pointer; margin: 0; } .fc-tile .thumb { display: block; position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: #000; }
 .fc-tile img { width: 100%; height: 100%; object-fit: contain; display: block; } .fc-tile input { position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; margin: 0; z-index: 2; accent-color: var(--accent); } .fc-tile label:has(:checked) .thumb { outline: 2px solid var(--accent); }
 .fc-tile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); } .fc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 6px; } .fc-act select { width: auto; flex: 1; min-width: 130px; } .fc-act .btn:disabled { opacity: .5; }
@@ -1129,3 +1129,5 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 @media (max-width: 760px) { .name-dlg { place-items: start center; padding-top: 12vh; } } /* clear of the keyboard */
 .fc-face.other { border-color: #ff5d52; color: #ff5d52; } .faces .fc-new select[data-for] { flex: 1 1 200px; min-width: 0; }
 .faces .fc-unclear { margin: 0 0 14px; padding: 9px 12px; border: 1px solid #d9a441; border-radius: 8px; font-size: 14px; line-height: 1.4; } .fc-unclear[hidden] { display: none; }
+.studio-dlg label.fc-row { display: inline-flex !important; align-items: center; gap: 6px; margin: 0; white-space: nowrap; } .fc-row ~ .link-btn { padding-bottom: 7px; } .fc-row select { width: auto; padding: 4px 8px; font-size: 14px; }
+.fc-grid.one .thumb { aspect-ratio: 3 / 2; }

@@ -118,6 +118,8 @@ Admins, power users and visitors with **Premium** or **Unlimited** have a **Find
 
 For staff and Unlimited visitors the pictures it compares come straight from Dropbox without a watermark (`scan` in `/api/dropbox/thumb`): they are not shown, stored or counted as views, and staff without Unlimited get a smaller size. Premium alone compares the usual watermarked previews, which uses one image transformation for each photo that has no stored preview yet.
 
+**Per row** above the results sets how large the found photos are: 1–5 across (1–3 on a phone), remembered in the browser. At 1 or 2 across they use the larger preview, with the watermark in it for everyone who gets watermarks.
+
 ## Paid downloads
 
 Admin › Settings › **Paid downloads**. It's off until you tick **Charge for downloads**.
