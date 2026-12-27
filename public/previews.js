@@ -56,7 +56,7 @@
   const albumState = (a) => (a.error ? `<b class="bad">${a.gone ? 'Folder not found' : 'Could not check'}</b>${a.gone ? 'Not in your Dropbox' : esc(a.error)}`
     : a.keys ? stateHtml(foldersOf(a)) : 'Checking…');
   const foldersOf = (a) => (a.keys || []).map((k) => folders.get(k));
-  const isPicked = (a) => (a.keys ? a.keys.length > 0 && a.keys.every((k) => picked.has(k)) : a.want);
+  const isPicked = (a) => (a.keys ? a.keys.length > 0 && a.keys.every((k) => picked.has(k)) : a.want === true);
   function albumHtml(a) {
     const off = running || a.gone || (a.keys && !a.keys.length) ? ' disabled' : '';
     const subs = a.keys && (a.keys.length > 1 || a.paths[a.keys[0]]) ? foldersOf(a) : [];
@@ -72,7 +72,7 @@
     const find = !at ? '' : at.dataset.key ? `[data-key="${CSS.escape(at.dataset.key)}"]` : 'album' in at.dataset ? '[data-album]' : 'button.mk-fold';
     a.el.innerHTML = albumHtml(a);
     const box = a.el.querySelector('[data-album]');
-    box.indeterminate = !box.checked && (a.keys || []).some((k) => picked.has(k));
+    box.indeterminate = !box.checked && (a.keys ? a.keys.some((k) => picked.has(k)) : a.want === 'new');
     if (find) a.el.querySelector(find)?.focus({ preventScroll: true });
   }
   // Every album showing one of these folders.
@@ -88,7 +88,7 @@
     const checked = albums.filter((a) => a.keys || a.error).length, waiting = albums.filter((a) => a.want && !a.keys && !a.error).length;
     $('mkCount').textContent = `${picked.size} of ${plural(folders.size, 'folder')} selected${checked < albums.length ? ` · checking album ${checked + 1} of ${albums.length}` : ''}`;
     $('mkStart').disabled = running || !(picked.size || waiting) || !canWrite;
-    $('mkAll').disabled = $('mkNone').disabled = running;
+    $('mkAll').disabled = $('mkNew').disabled = $('mkNone').disabled = running;
   }
   const pick = (k, on) => { if (on) picked.add(k); else picked.delete(k); };
   $('mkList').addEventListener('change', (e) => {
@@ -102,8 +102,12 @@
     const a = e.target.closest('button.mk-fold') && albums.find((x) => x.el === e.target.closest('[data-id]'));
     if (a) { a.closed = !a.closed; drawAlbum(a); }
   });
-  const pickAll = (on) => { picked.clear(); if (on) for (const k of folders.keys()) picked.add(k); albums.forEach((a) => { a.want = on && !a.gone; }); drawAll(); };
+  // `on`: true, false, or 'new' for only the folders with photos that have no preview yet. Albums still being checked
+  // remember it in `want` and get their ticks once their folders are known.
+  const wanted = (f, on) => (on === 'new' ? f.missing.length > 0 : on);
+  const pickAll = (on) => { picked.clear(); for (const [k, f] of folders) if (wanted(f, on)) picked.add(k); albums.forEach((a) => { a.want = !a.gone && !a.keys && on; }); drawAll(); };
   $('mkAll').addEventListener('click', () => pickAll(true));
+  $('mkNew').addEventListener('click', () => pickAll('new'));
   $('mkNone').addEventListener('click', () => pickAll(false));
 
   async function check(a) {
@@ -115,7 +119,7 @@
         const key = (a.folder + f.path).toLowerCase();
         a.paths[key] = f.path;
         folders.set(key, { ...f, key, id: a.id, now: folders.get(key)?.now });
-        if (a.want) picked.add(key); // the album was ticked before its folders were known
+        if (wanted(f, a.want)) picked.add(key); // the album was ticked before its folders were known
         return key;
       });
       a.want = false; a.error = ''; a.gone = false; a.at = Date.now();
