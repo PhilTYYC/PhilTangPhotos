@@ -72,7 +72,8 @@ window.PtpShare = { create(app) {
   }
 
   // ---- receiving, and the answers to what was sent
-  let box = null;
+  let box = null, shares = new Map(); // offers on screen: id -> { about, have: their own collection with that name }
+  const size = (s) => `${many(s.n)}${s.subs ? ` · ${s.subs} sub collection${s.subs === 1 ? '' : 's'}` : ''}`;
   async function check() {
     let got;
     try { const r = await fetch('/api/shares'); if (!r.ok) return; got = await r.json(); } catch { return; } // asked again next time
@@ -84,22 +85,41 @@ window.PtpShare = { create(app) {
         if (open) { box.close(); return app.openList(open.dataset.open); }
         const b = e.target.closest('[data-answer]');
         if (!b) return;
-        const li = b.closest('li'), accept = b.dataset.answer === 'yes', act = li.querySelector('.sh-act'), btns = [...act.children];
-        btns.forEach((x) => { x.disabled = true; }); box.err('');
+        const li = b.closest('li'), act = li.querySelector('.sh-act'), small = li.querySelector('small'), say = b.dataset.answer;
+        const share = shares.get(li.dataset.id), btns = [...act.children];
+        const buttons = (text, list) => {
+          small.textContent = text;
+          act.innerHTML = list.map(([v, t, cls = '']) => `<button type="button" class="btn${cls}" data-answer="${v}">${esc(t)}</button>`).join('');
+          act.querySelector('.btn:not(.danger)').focus(); // never on Replace: Enter pressed twice must not empty a collection
+        };
+        // They already have one with this name: what to do with it. Replacing asks once more.
+        const choose = () => buttons(`You already have a collection named “${share.have.name}” (${size(share.have)}).`,
+          [['merge', 'Add to mine', ' primary'], ['replace?', 'Replace mine'], ['new', 'Keep both'], ['back', 'Back']]);
+        box.err('');
+        if (say === 'choose') return choose();
+        if (say === 'back') return buttons(share.about, [['yes', 'Accept', ' primary'], ['no', 'Decline']]);
+        if (say === 'replace?') return buttons(`Replace what is in your “${share.have.name}” (${size(share.have)}) with these ${many(share.have.incoming)}? This can't be undone.`, [['replace', 'Replace', ' danger'], ['choose', 'Back']]);
+        btns.forEach((x) => { x.disabled = true; });
         try {
-          const r = await sendJson(`/api/shares/${encodeURIComponent(li.dataset.id)}/answer`, 'POST', { accept });
+          const accept = say !== 'no';
+          const r = await sendJson(`/api/shares/${encodeURIComponent(li.dataset.id)}/answer`, 'POST', { accept, mode: say === 'yes' ? 'ask' : say });
+          if (r.choose) { share.have = r.choose; return choose(); }
           act.innerHTML = accept ? `<button type="button" class="btn" data-open="${esc(r.id)}">Open</button>` : '';
-          li.querySelector('small').textContent = accept ? `Added to your collections as “${r.name}”` : 'Declined';
+          small.textContent = !accept ? 'Declined' : r.mode === 'replace' ? `Replaced your “${r.name}”`
+            : r.mode === 'merge' ? (r.files ? `Added ${r.files} new file${r.files === 1 ? '' : 's'} to your “${r.name}”` : `Your “${r.name}” already had all of these files`)
+            : `Added to your collections as “${r.name}”`;
           (act.firstElementChild || box.q('[data-x]')).focus();
           if (accept) await app.loadLists();
         } catch (x) {
           box.err(x.message);
           btns.forEach((y) => { y.disabled = false; });
-          if (x.status === 404) { act.innerHTML = ''; li.querySelector('small').textContent = 'No longer available'; }
+          if (x.status === 404) { act.innerHTML = ''; small.textContent = 'No longer available'; }
         }
       });
     }
-    box.q('[data-body]').innerHTML = (got.incoming.length ? `<h3>Shared with you</h3><ul class="sh-list">${got.incoming.map((s) => `<li data-id="${esc(s.id)}"><span class="sh-what"><b>${esc(s.name)}</b><small>${many(s.n)}${s.subs ? ` · ${s.subs} sub collection${s.subs === 1 ? '' : 's'}` : ''} · from ${esc(who(s.from))}</small></span>
+    const about = (s) => `${size(s)} · from ${who(s.from)}`;
+    shares = new Map(got.incoming.map((s) => [s.id, { about: about(s) }]));
+    box.q('[data-body]').innerHTML = (got.incoming.length ? `<h3>Shared with you</h3><ul class="sh-list">${got.incoming.map((s) => `<li data-id="${esc(s.id)}"><span class="sh-what"><b>${esc(s.name)}</b><small>${esc(about(s))}</small></span>
         <span class="sh-act"><button type="button" class="btn primary" data-answer="yes" aria-label="Accept ${esc(s.name)}">Accept</button><button type="button" class="btn" data-answer="no" aria-label="Decline ${esc(s.name)}">Decline</button></span></li>`).join('')}</ul>
         <p class="so-note">Accept adds your own copy to your collections. Close this window to decide later.</p>` : '')
       + (got.answers.length ? `<ul class="sh-list sh-answers">${got.answers.map((s) => `<li><span class="sh-what"><b>${esc(s.name)}</b><small class="sh-${esc(s.state)}">${esc(s.to)} ${s.state === 'accepted' ? 'accepted it' : 'declined it'}</small></span></li>`).join('')}</ul>` : '');

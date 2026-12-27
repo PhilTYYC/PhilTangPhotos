@@ -1136,8 +1136,11 @@ app.delete('/api/shares/:id', requireVisitor, wrap(async (c) => {
   const r = await c.env.DB.prepare("UPDATE collection_shares SET state = 'cancelled' WHERE id = ?1 AND from_email = ?2 AND state = 'pending'").bind(c.req.param('id'), favOwner(c)).run();
   return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'They have already answered.' }, 409);
 }));
+// When the name is already taken by a collection of theirs, `mode` says what to do: 'merge' adds what is missing to it,
+// 'replace' empties it first, 'new' makes a separate one with a number after its name (also when no mode is sent). 'ask'
+// changes nothing in that case and answers { choose }.
 app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
-  const db = c.env.DB, me = favOwner(c), id = c.req.param('id'), accept = (await body(c)).accept === true, now = new Date().toISOString();
+  const db = c.env.DB, me = favOwner(c), id = c.req.param('id'), b = await body(c), accept = b.accept === true, now = new Date().toISOString();
   const gone = () => c.json({ error: 'This collection is no longer being shared with you.' }, 404);
   const s = await db.prepare(`SELECT l.id, l.name, s.from_email FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.id = ?1 AND s.to_email = ?2 AND s.state = 'pending'`).bind(id, me).first();
   if (!s) return gone();
@@ -1148,29 +1151,55 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
     logShare(c, 'share_declined', `${s.name} · from ${from}`);
     return c.json({ ok: true });
   }
-  const { results: mine } = await db.prepare('SELECT name, parent FROM collections WHERE email = ?1').bind(me).all();
-  const { results: subs } = await db.prepare('SELECT id FROM collections WHERE parent = ?1').bind(s.id).all();
-  if (mine.length + 1 + subs.length > LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections. Delete some first, then accept this.` }, 400);
-  const taken = new Set(mine.filter((r) => !r.parent).map((r) => r.name.toLowerCase()));
-  let name = s.name;
-  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
-  // One transaction, and the copy is only made while the offer is still open: a second click or tab can't make another.
-  // The copy is an outer collection, also when a sub collection was shared; the ones inside it come along.
-  const copy = crypto.randomUUID();
-  const copyFiles = (to, from) => db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?1, link_id, path, name, kind, size, rev, created FROM collection_items
-        WHERE collection_id = ?2 AND EXISTS (SELECT 1 FROM collections WHERE id = ?1)`).bind(to, from);
-  const [made] = await db.batch([
-    db.prepare(`INSERT INTO collections (id, email, name, created) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM collection_shares WHERE id = ?5 AND to_email = ?2 AND state = 'pending')`).bind(copy, me, name, now, id),
-    copyFiles(copy, s.id),
-    ...subs.flatMap((x) => {
-      const to = crypto.randomUUID();
-      return [db.prepare('INSERT INTO collections (id, email, name, created, parent) SELECT ?1, ?2, name, ?3, ?4 FROM collections WHERE id = ?5 AND EXISTS (SELECT 1 FROM collections WHERE id = ?4)').bind(to, me, now, copy, x.id), copyFiles(to, x.id)];
-    }),
-    settle('accepted'),
-  ]);
-  if (!made.meta.changes) return gone();
-  logShare(c, 'share_accepted', `${s.name} · from ${from}`);
-  return c.json({ ok: true, id: copy, name });
+  const count = (list) => db.prepare(`SELECT COUNT(*) AS n FROM collection_items WHERE collection_id IN ${FAMILY}`).bind(list).first('n');
+  const [{ results: mine }, { results: subs }] = await db.batch([
+    db.prepare('SELECT id, name, parent FROM collections WHERE email = ?1').bind(me),
+    db.prepare('SELECT id, name FROM collections WHERE parent = ?1').bind(s.id)]);
+  const lower = (r) => r.name.toLowerCase();
+  const have = mine.find((r) => !r.parent && lower(r) === s.name.toLowerCase());
+  if (have && b.mode === 'ask') return c.json({ choose: { name: have.name, n: await count(have.id), subs: mine.filter((r) => r.parent === have.id).length, incoming: await count(s.id) } });
+  const mode = have && ['merge', 'replace'].includes(b.mode) ? b.mode : 'new';
+  const oldSubs = mode === 'new' ? [] : mine.filter((r) => r.parent === have.id);
+  const target = mode === 'new' ? crypto.randomUUID() : have.id;
+  let name = mode === 'new' ? s.name : have.name;
+  if (mode === 'new') {
+    const taken = new Set(mine.filter((r) => !r.parent).map(lower));
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
+  }
+  // Each sub collection goes to theirs of the same name when merging, else to a new one.
+  const pairs = subs.map((x) => { const same = mode === 'merge' && oldSubs.find((o) => lower(o) === lower(x)); return { from: x.id, to: same ? same.id : crypto.randomUUID(), made: !same }; });
+  const added = pairs.filter((x) => x.made).length + (mode === 'new' ? 1 : 0) - (mode === 'replace' ? oldSubs.length : 0);
+  if (added > 0 && mine.length + added > LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections. Delete some first, then accept this.` }, 400);
+  if (mode === 'merge') {
+    const totals = await db.batch([{ from: s.id, to: target }, ...pairs.filter((x) => !x.made)].map((x) => db.prepare('SELECT COUNT(*) AS n FROM (SELECT link_id, path FROM collection_items WHERE collection_id = ?1 UNION SELECT link_id, path FROM collection_items WHERE collection_id = ?2)').bind(x.from, x.to)));
+    if (totals.some((t) => t.results[0].n > LIST_FILES_MAX)) return c.json({ error: `Together that is more than the ${LIST_FILES_MAX.toLocaleString('en-CA')} files a collection can hold. Keep both instead.` }, 400);
+  }
+  // One transaction, and nothing in it happens unless the offer is still open and the collection it goes into is still
+  // theirs: a second click or tab can't do it twice. The copy is an outer collection, also when a sub collection was
+  // shared; the ones inside it come along.
+  const open = "EXISTS (SELECT 1 FROM collection_shares WHERE id = ?1 AND to_email = ?2 AND state = 'pending')";
+  const theirs = `${open} AND EXISTS (SELECT 1 FROM collections WHERE id = ?3 AND email = ?2)`;
+  const copyFiles = (to, from) => db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?3, link_id, path, name, kind, size, rev, created FROM collection_items
+        WHERE collection_id = ?4 AND ${theirs} ON CONFLICT DO NOTHING`).bind(id, me, to, from);
+  const inOld = '(SELECT id FROM collections WHERE parent = ?3)';
+  const steps = [], copies = []; // copies: which steps copy files
+  const copy = (to, from) => { copies.push(steps.length); steps.push(copyFiles(to, from)); };
+  if (mode === 'new') steps.push(db.prepare(`INSERT INTO collections (id, email, name, created) SELECT ?3, ?2, ?4, ?5 WHERE ${open}`).bind(id, me, target, name, now));
+  if (mode === 'replace') steps.push(
+    db.prepare(`DELETE FROM collection_items WHERE (collection_id = ?3 OR collection_id IN ${inOld}) AND ${theirs}`).bind(id, me, target),
+    db.prepare(`UPDATE collection_shares SET state = 'cancelled' WHERE collection_id IN ${inOld} AND state = 'pending' AND ${theirs}`).bind(id, me, target),
+    db.prepare(`DELETE FROM collections WHERE parent = ?3 AND ${theirs}`).bind(id, me, target));
+  copy(target, s.id);
+  for (const x of pairs) {
+    if (x.made) steps.push(db.prepare(`INSERT INTO collections (id, email, name, created, parent) SELECT ?4, ?2, name, ?5, ?3 FROM collections WHERE id = ?6 AND ${theirs}`).bind(id, me, target, x.to, now, x.from));
+    copy(x.to, x.from);
+  }
+  steps.push(db.prepare(`UPDATE collection_shares SET state = 'accepted', answered = ?4, name = ?5 WHERE id = ?1 AND to_email = ?2 AND state = 'pending' AND ${theirs}`).bind(id, me, target, now, s.name));
+  const done = await db.batch(steps);
+  if (!done.at(-1).meta.changes) return gone();
+  const files = copies.reduce((n, i) => n + (done[i].meta.changes || 0), 0);
+  logShare(c, 'share_accepted', `${s.name} · from ${from}${mode === 'merge' ? ` · added to their own (${files} new)` : mode === 'replace' ? ' · replaced their own' : ''}`);
+  return c.json({ ok: true, id: target, name, mode, files });
 }));
 
 // Saved looks: a filter, its strength and the light and colour settings.
