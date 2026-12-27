@@ -39,7 +39,14 @@
     .mk-list { border: 1px solid var(--line); border-radius: var(--radius); max-height: 55vh; overflow: auto; }
     .mk-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line);
       text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); cursor: pointer; }
-    .mk-row:last-child { border-bottom: 0; }
+    .mk-line { display: grid; grid-template-columns: 30px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+    .mk-row { border-bottom: 0; padding-left: 6px; }
+    .mk-fold { background: none; border: 0; color: var(--muted); padding: 0; cursor: pointer; font-size: 16px; }
+    span.mk-fold { cursor: default; }
+    .mk-fold[aria-expanded="true"] { transform: rotate(90deg); }
+    .mk-sub { padding-left: 28px; background: #0002; }
+    .mk-sub .mk-row { font-size: 13px; padding-top: 6px; padding-bottom: 6px; overflow-wrap: anywhere; }
+    .mk-sub .mk-state b { font-size: 12px; }
     .mk-row:hover { background: var(--panel-2); }
     .mk-row.now { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
     .mk-row b { font-weight: 500; overflow-wrap: anywhere; }
@@ -92,7 +99,7 @@
       </section>
       <section class="card">
         <h2>Make previews</h2>
-        <p class="hint" style="margin:-6px 0 14px">Saves a watermarked copy of each photo, 2000 pixels on its longest side, in a folder named <b>preview</b> inside the album's Dropbox folder.
+        <p class="hint" style="margin:-6px 0 14px">Saves a watermarked copy of each photo, 2000 pixels on its longest side, in a folder named <b>preview</b> inside each Dropbox folder that has photos.
           Only what is missing gets made. Your original photos are never changed.</p>
         <div class="mk-bar">
           <button class="btn" type="button" id="mkAll">Select all</button>
@@ -109,10 +116,10 @@
   </main>
   <dialog id="mkAsk" aria-labelledby="mkAskTitle">
     <h2 id="mkAskTitle" style="margin:0 0 10px;font-size:16px"></h2>
-    <p class="hint" style="margin:0 0 8px">These files are in <b>preview</b> folders but match no photo in the album. Dropbox keeps deleted files for a while, so they can be brought back there.</p>
+    <p class="hint" style="margin:0 0 8px">These files are in <b>preview</b> folders but match no photo next to them. Dropbox keeps deleted files for a while, so they can be brought back there.</p>
     <ul id="mkAskList"></ul>
     <div class="form-actions"><button class="btn danger" type="button" value="delete">Delete and start</button><button class="btn" type="button" value="keep">Keep them and start</button><button class="btn" type="button" value="">Cancel</button></div>
   </dialog>
-  <script src="/previews.js?v=e67190aef0" onerror="ptpRetry(this)"></script>
+  <script src="/previews.js?v=fb89f798c4" onerror="ptpRetry(this)"></script>
 </body>
 </html>

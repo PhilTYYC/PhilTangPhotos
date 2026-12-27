@@ -1475,11 +1475,13 @@ app.put('/api/admin/tagging', requireSection('tags'), async (c) => {
   catch (e) { return c.json({ error: e.message }, 400); }
 });
 
-// Ready-made previews with the watermark in them, in the album's own Dropbox folder (made on the admin's "Make previews"
+// Ready-made previews with the watermark in them, in a "preview" folder next to the photos in Dropbox (made on the admin's "Make previews"
 // page, maker.js). They need no image transformation at any size: Dropbox makes the smaller ones from them.
-const noPreviews = new Map(); // album id -> until when not to look again, for albums without a preview folder
+const noPreviews = new Map(); // folder -> until when not to look again, for folders without previews
 async function readyPreview(c, link, p, size) {
-  if (noPreviews.get(link.id) > Date.now() || !IMAGE_EXT.test(p)) return null;
+  const folder = inFolder(link, p.slice(0, p.lastIndexOf('/'))).toLowerCase();
+  if (noPreviews.get(folder) > Date.now() || !IMAGE_EXT.test(p)) return null;
+  if (noPreviews.size > 2000) noPreviews.clear();
   const path = inFolder(link, previewPath(p));
   try {
     const r = size === 'w2048h1536' ? await dbxContent(c.env, 'files/download', { path })
@@ -1488,15 +1490,15 @@ async function readyPreview(c, link, p, size) {
     return bytes.byteLength ? bytes : null;
   } catch (e) {
     if (e.upstream === 409) {
-      await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, `/${PREVIEW_DIR}`) }).catch((err) => {
-        if (err.upstream === 409) noPreviews.set(link.id, Date.now() + LIST_TTL);
+      await dbxRpc(c.env, 'files/get_metadata', { path: `${folder}/${PREVIEW_DIR}` }).catch((err) => {
+        if (err.upstream === 409) noPreviews.set(folder, Date.now() + LIST_TTL);
       });
     }
     return null; // made the usual way instead
   }
 }
 setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, normPath, dbxRpc, dbxContent, isImage: (name) => IMAGE_EXT.test(name),
-  onChange: (link) => noPreviews.delete(link.id) });
+  onChange: () => noPreviews.clear() });
 
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;

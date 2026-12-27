@@ -107,11 +107,11 @@ For visitors the settings button opens **Email subscriptions** (`public/alerts.j
 
 ## Make previews
 
-`/previews` (admins only; the button is above the Links table) saves watermarked copies of the photos, 2000 pixels on the longest side, in a folder named `preview` inside each album's Dropbox folder. The page is `public/previews.js`, the server part `src/maker.js`. The browser draws the pictures, from a 2048-pixel copy Dropbox makes, so no image transformations are used.
+`/previews` (admins only; the button is above the Links table) saves watermarked copies of the photos, 2000 pixels on the longest side, in a folder named `preview` inside each Dropbox folder that has photos. The page is `public/previews.js`, the server part `src/maker.js`. The browser draws the pictures, from a 2048-pixel copy Dropbox makes, so no image transformations are used.
 
 - It uses the app connected under **Dropbox for the photos**, which needs the `files.content.write` permission as well (tick it, then connect again with a new code). The backup app can only see its own folder.
-- One `preview` folder per album, with the album's subfolders inside. Pictures that aren't JPEG get `.jpg` added to their name.
-- An album is **Processed** when every photo has a preview, and **Incomplete** when some are missing, older than the photo, or belong to no photo (extra). Start makes only what is missing, and asks before deleting extras. Nothing outside `preview` is ever written or deleted.
+- The list has every album with its subfolders, each with its own checkbox and its own `preview` folder (`Game 1/IMG_1.JPG` → `Game 1/preview/IMG_1.JPG`). A folder inside two albums, such as a game in a club folder that is also an album, is made once and serves both. Pictures that aren't JPEG get `.jpg` added to their name.
+- A folder is **Processed** when every photo has a preview, and **Incomplete** when some are missing, older than the photo, or belong to no photo (extra). Start makes only what is missing, and asks before deleting extras. Nothing outside `preview` is ever written or deleted.
 - The page keeps the computer awake while it is visible. After stopping or closing it, Start carries on with what is missing.
 - Folders named `preview` or `thumbnails` never show on the site, at any depth, and can't be opened by address.
 - Every watermarked size except the smallest grid thumbnail comes from these previews when there is one; otherwise it is made as before. Copies already in R2 are used first. Unlimited visitors get unmarked pictures from the originals as before.

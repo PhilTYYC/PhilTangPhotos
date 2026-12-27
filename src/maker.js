@@ -1,11 +1,12 @@
-// "Make previews" (public/previews.html, admins only): fills a folder named "preview" inside each album's Dropbox folder with
+// "Make previews" (public/previews.html, admins only): fills a folder named "preview" inside each Dropbox folder with photos with
 // watermarked copies, at most 2000 px on the longest side. The browser draws them; this side lists what is missing and passes
 // the pictures between the browser and Dropbox, so the keys stay here and no image transformations are used.
 //
-//  * One "preview" folder per album, holding the same subfolders as the album: /Game 1/IMG_1.JPG → /preview/Game 1/IMG_1.JPG.
+//  * Every folder that has photos gets its own: /Game 1/IMG_1.JPG → /Game 1/preview/IMG_1.JPG. An album inside another album's
+//    folder (a game in a club folder) so shares its previews with it.
 //    Pictures that aren't JPEG get .jpg added: IMG_1.HEIC → IMG_1.HEIC.jpg.
 //  * Folders named "preview" or "thumbnails" are never part of an album on the site, at any depth (isReserved).
-//  * Everything written or deleted here is inside an album's own "preview" folder. Originals are never touched.
+//  * Everything written or deleted here is inside a "preview" folder of an album. Originals are never touched.
 //  * The Dropbox app needs the files.content.write permission for this.
 
 export const PREVIEW_DIR = 'preview';
@@ -15,36 +16,48 @@ export const isReservedName = (name) => RESERVED.has(String(name).toLowerCase())
 /** Is this path (inside an album) one of those folders, or in one? */
 export const isReserved = (p) => String(p || '').split('/').some(isReservedName);
 /** Where a photo's ready-made preview is, inside the album. */
-export const previewPath = (p) => `/${PREVIEW_DIR}${p}${/\.jpe?g$/i.test(p) ? '' : '.jpg'}`;
+export function previewPath(p) {
+  const cut = p.lastIndexOf('/');
+  return `${p.slice(0, cut)}/${PREVIEW_DIR}${p.slice(cut)}${/\.jpe?g$/i.test(p) ? '' : '.jpg'}`;
+}
 
 const UPLOAD_MAX = 12 * 1024 * 1024;
 
 /**
  * Compares an album's photos with its previews. `entries`: everything in the album's folder, as Dropbox lists it.
- * missing: photos with no preview, or changed since theirs was made; extra: files in the preview folder that belong to no photo.
+ * Gives one item per folder that has photos or a preview folder (path '' is the album itself), with
+ * missing: photos with no preview, or changed since theirs was made; extra: files in its preview folder that belong to no photo.
  */
 export function comparePreviews(entries, base, isImage) {
-  const root = base.toLowerCase(), photos = [], have = new Map();
-  let folder = false;
+  const root = base.toLowerCase(), folders = new Map(), names = new Map();
+  const photos = [], have = new Map();
+  const at = (lower) => {
+    if (!folders.has(lower)) folders.set(lower, { lower, made: false, photos: 0, missing: [], extra: [] });
+    return folders.get(lower);
+  };
   for (const e of entries) {
-    const lower = e.path_lower.slice(root.length); // '/game 1/img_1.jpg'
     if (!e.path_lower.startsWith(root + '/')) continue;
-    const inPreview = lower === `/${PREVIEW_DIR}` || lower.startsWith(`/${PREVIEW_DIR}/`);
-    if (e['.tag'] === 'folder') { if (lower === `/${PREVIEW_DIR}`) folder = true; continue; }
-    if (e['.tag'] !== 'file') continue;
-    // path_display's folders may differ in capitals, which Dropbox ignores.
-    const path = e.path_display.slice(base.length);
-    if (inPreview) have.set(lower, { path, at: e.server_modified || '' });
-    else if (!isReserved(lower) && isImage(e.name)) photos.push({ path, lower, at: e.server_modified || '' });
+    const lower = e.path_lower.slice(root.length), segs = lower.split('/'); // '/game 1/img_1.jpg' → '', 'game 1', 'img_1.jpg'
+    const cut = segs.findIndex(isReservedName), file = e['.tag'] === 'file';
+    if (e['.tag'] === 'folder') names.set(lower, e.name);
+    if (cut > 0 && segs[cut] === PREVIEW_DIR && (e['.tag'] === 'folder' || segs.length > cut + 1)) {
+      const owner = segs.slice(0, cut).join('/');
+      at(owner).made = true;
+      if (file) have.set(lower, { path: e.path_display.slice(base.length), owner, at: e.server_modified || '' });
+    } else if (file && cut < 0 && isImage(e.name)) photos.push({ path: e.path_display.slice(base.length), lower, at: e.server_modified || '' });
   }
-  const wanted = new Set(), missing = [];
+  const wanted = new Set();
   for (const p of photos) {
-    const key = previewPath(p.lower), made = have.get(key);
+    const key = previewPath(p.lower), made = have.get(key), f = at(p.lower.slice(0, p.lower.lastIndexOf('/')));
     wanted.add(key);
-    if (!made || made.at < p.at) missing.push(p.path);
+    f.photos++;
+    if (!made || made.at < p.at) f.missing.push(p.path);
   }
-  const extra = [...have].filter(([k]) => !wanted.has(k)).map(([, v]) => v.path);
-  return { folder, photos: photos.length, missing, extra };
+  for (const [k, v] of have) if (!wanted.has(k)) at(v.owner).extra.push(v.path);
+  // Each folder's own name has the right capitals (path_display may not).
+  const nameOf = (lower) => lower.split('/').slice(1).reduce((o, seg) => { const l = `${o.l}/${seg}`; return { l, out: `${o.out}/${names.get(l) || seg}` }; }, { l: '', out: '' }).out;
+  return [...folders.values()].map(({ lower, ...f }) => ({ path: nameOf(lower), ...f }))
+    .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
 }
 
 export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, normPath, dbxRpc, dbxContent, isImage, onChange }) {
@@ -90,7 +103,7 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
     return c.json({ ok: true });
   }));
 
-  app.get('/api/admin/maker/check', ...guard, wrap(async (c) => c.json(await scan(c.env, await linkById(c, c.req.query('id'))))));
+  app.get('/api/admin/maker/check', ...guard, wrap(async (c) => c.json({ folders: await scan(c.env, await linkById(c, c.req.query('id'))) })));
 
   // A large copy to draw the watermark on: Dropbox's own, at least 2048 px on the longest side when the photo is that big.
   // Dropbox makes none for files over 20 MB; the browser can open a JPEG, PNG or WebP itself, so those are sent whole.
@@ -126,19 +139,19 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
       cursor: { session_id: i.session, offset: i.size },
       commit: { path: inFolder(link, previewPath(i.path)), mode: 'overwrite', autorename: false, mute: true },
     })) });
-    onChange(link);
+    onChange();
     const failed = items.flatMap((i, n) => (r.entries?.[n]?.['.tag'] === 'success' ? [] : [{ path: i.path, why: JSON.stringify(r.entries?.[n]?.failure || {}) }]));
     if (failed.some((f) => /insufficient_space/.test(f.why))) return c.json({ error: 'Your Dropbox is full.' }, 507);
     if (failed.length) console.warn('previews not saved', failed[0].why);
     return c.json({ saved: items.length - failed.length, failed: failed.map((f) => f.path) });
   }));
 
-  // Deletes files from the album's preview folder that belong to no photo: only those the page showed (b.paths) that
+  // Deletes files from the album's preview folders that belong to no photo: only those the page showed (b.paths) that
   // are still extras right now. Dropbox keeps deleted files for a while (30 days or more).
   app.post('/api/admin/maker/clean', ...guard, wrap(async (c) => {
     const b = await body(c), link = await linkById(c, b.id);
     const asked = new Set((Array.isArray(b.paths) ? b.paths : []).map((p) => String(p).toLowerCase()));
-    const gone = (await scan(c.env, link)).extra.filter((p) => asked.has(p.toLowerCase())).slice(0, 1000);
+    const gone = (await scan(c.env, link)).flatMap((f) => f.extra).filter((p) => asked.has(p.toLowerCase())).slice(0, 1000);
     if (!gone.length) return c.json({ deleted: 0 });
     let r = await dbxRpc(c.env, 'files/delete_batch', { entries: gone.map((p) => ({ path: inFolder(link, p) })) });
     const job = r.async_job_id;
@@ -146,7 +159,7 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
       await new Promise((ok) => setTimeout(ok, 700));
       r = await dbxRpc(c.env, 'files/delete_batch/check', { async_job_id: job });
     }
-    onChange(link);
+    onChange();
     return c.json({ deleted: (r.entries || []).filter((e) => e['.tag'] === 'success').length, asked: gone.length });
   }));
 }
