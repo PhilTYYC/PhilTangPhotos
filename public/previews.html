@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Make previews · Phil Tang Photos</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <meta name="theme-color" content="#111214">
+  <meta name="robots" content="noindex, nofollow">
+  <script>
+  // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
+  // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
+  window.ptpRetry = function (el) {
+    var n = Number(el.getAttribute('data-try') || 0);
+    if (n >= 5 || !el.parentNode) return;
+    var attr = el.tagName === 'LINK' ? 'href' : 'src';
+    var url = el.getAttribute(attr).replace(/[?&]try=\d+/, '');
+    setTimeout(function () {
+      var c = document.createElement(el.tagName);
+      for (var i = 0; i < el.attributes.length; i++) c.setAttribute(el.attributes[i].name, el.attributes[i].value);
+      c.setAttribute('data-try', String(n + 1));
+      c.setAttribute(attr, url + (url.indexOf('?') < 0 ? '?' : '&') + 'try=' + (n + 1));
+      if (c.tagName === 'SCRIPT') c.async = false;
+      el.parentNode.replaceChild(c, el);
+    }, 250 * (n + 1) * (0.75 + Math.random() / 2));
+  };
+  // The same safety net for everything else, opening other pages included (public/sw.js).
+  if ('serviceWorker' in navigator) (function go(n) { // its own file can be refused too: try again
+    navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
+  })(0);
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=b26945143a" onerror="ptpRetry(this)">
+  <style>
+    html, body { height: auto; }
+    .mk-wrap { max-width: 1000px; margin: 0 auto; padding: 24px 16px 60px; }
+    .mk-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .mk-bar .sp { flex: 1; } .mk-bar .btn:disabled { opacity: .5; cursor: default; }
+    .mk-list { border: 1px solid var(--line); border-radius: var(--radius); max-height: 55vh; overflow: auto; }
+    .mk-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line);
+      text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); cursor: pointer; }
+    .mk-row:last-child { border-bottom: 0; }
+    .mk-row:hover { background: var(--panel-2); }
+    .mk-row.now { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
+    .mk-row b { font-weight: 500; overflow-wrap: anywhere; }
+    .mk-row small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .mk-row input { width: 16px; height: 16px; accent-color: var(--accent); }
+    .mk-state { text-align: right; font-size: 12px; color: var(--muted); max-width: 230px; }
+    .mk-state b { display: block; font-size: 13px; }
+    .mk-state .done { color: #7fc48a; } .mk-state .part { color: var(--accent); } .mk-state .bad { color: var(--danger); }
+    .mk-prog { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
+    .mk-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    .mk-total { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; flex-wrap: wrap; }
+    .mk-lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+    .mk-pic { height: 170px; border-radius: 6px; background: var(--panel-2); display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: 12px; }
+    .mk-pic canvas { max-width: 100%; max-height: 170px; }
+    .mk-lane p { margin: 8px 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mk-lane .mk-prog { height: 6px; }
+    .mk-lane small { color: var(--muted); }
+    .mk-log { margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--danger); max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+    .mk-note { border: 1px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 16px; line-height: 1.5; }
+    .mk-note ol { margin: 8px 0 0; padding-left: 20px; }
+    #mkAsk { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); max-width: 560px; width: calc(100% - 32px); padding: 20px; }
+    #mkAsk::backdrop { background: #000a; }
+    #mkAskList { max-height: 40vh; overflow: auto; font-size: 13px; padding-left: 18px; overflow-wrap: anywhere; }
+    @media (max-width: 640px) { .mk-lanes { grid-template-columns: 1fr; } .mk-lane + .mk-lane { display: none; } .mk-state { max-width: 120px; } }
+  </style>
+</head>
+<body class="admin-page">
+  <header class="site-header">
+    <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
+    <nav><a href="/admin">← Back to admin</a></nav>
+  </header>
+  <main class="mk-wrap">
+    <section class="card" id="mkLogin" hidden><h2>Make previews</h2><p>Only admins can use this page. <a href="/admin">Sign in on the admin page</a>, then come back here.</p></section>
+    <div id="mkMain" hidden>
+      <div class="mk-note" id="mkWrite" hidden>
+        <b>One step first: let the site save files in your Dropbox.</b>
+        <ol>
+          <li>In the <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener">Dropbox App Console</a>, open the app connected under <b>Dropbox for the photos</b>.</li>
+          <li>On its <b>Permissions</b> tab tick <b>files.content.write</b> and click <b>Submit</b>.</li>
+          <li>In <a href="/admin">admin</a>, open Settings › <b>Dropbox for the photos</b> › <b>Connect a different app</b>. Use the same app key and secret, and a new code.</li>
+        </ol>
+        <p style="margin:10px 0 0"><button class="btn" type="button" id="mkAgain">Check again</button></p>
+      </div>
+      <section class="card" id="mkRun" hidden>
+        <div class="mk-total"><b id="mkHead" aria-live="polite"></b><span class="hint" style="margin:0" id="mkTime"></span></div>
+        <div class="mk-prog" role="progressbar" aria-label="All photos" aria-valuemin="0" aria-valuemax="100" id="mkBar"><i></i></div>
+        <p class="hint" id="mkAwake"></p>
+        <div class="mk-lanes" id="mkLanes"></div>
+        <ul class="mk-log" id="mkLog" hidden></ul>
+      </section>
+      <section class="card">
+        <h2>Make previews</h2>
+        <p class="hint" style="margin:-6px 0 14px">Saves a watermarked copy of each photo, 2000 pixels on its longest side, in a folder named <b>preview</b> inside the album's Dropbox folder.
+          Only what is missing gets made. Your original photos are never changed.</p>
+        <div class="mk-bar">
+          <button class="btn" type="button" id="mkAll">Select all</button>
+          <button class="btn" type="button" id="mkNone">Clear all</button>
+          <span class="hint" style="margin:0" id="mkCount" aria-live="polite"></span>
+          <span class="sp"></span>
+          <button class="btn primary" type="button" id="mkStart" disabled>Start</button>
+          <button class="btn danger" type="button" id="mkStop" hidden>Stop</button>
+        </div>
+        <div class="mk-list" id="mkList"></div>
+        <p class="hint error" id="mkMsg" role="alert"></p>
+      </section>
+    </div>
+  </main>
+  <dialog id="mkAsk" aria-labelledby="mkAskTitle">
+    <h2 id="mkAskTitle" style="margin:0 0 10px;font-size:16px"></h2>
+    <p class="hint" style="margin:0 0 8px">These files are in <b>preview</b> folders but match no photo in the album. Dropbox keeps deleted files for a while, so they can be brought back there.</p>
+    <ul id="mkAskList"></ul>
+    <div class="form-actions"><button class="btn danger" type="button" value="delete">Delete and start</button><button class="btn" type="button" value="keep">Keep them and start</button><button class="btn" type="button" value="">Cancel</button></div>
+  </dialog>
+  <script src="/previews.js?v=e67190aef0" onerror="ptpRetry(this)"></script>
+</body>
+</html>

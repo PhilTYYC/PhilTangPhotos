@@ -100,6 +100,7 @@
         <h2 id="linksTitle" style="margin:0">Links <span id="linkCount" style="color:var(--muted);font-weight:400"></span></h2>
         <span style="flex:1"></span>
         <button class="link-btn" type="button" id="clearLinkFilters" hidden>Clear filters</button>
+        <a class="btn" href="/previews" data-admin-only hidden title="Save watermarked previews in your Dropbox, so the site doesn't have to make them">Make previews</a>
         <details class="col-menu" id="linkCols">
           <summary class="btn">Columns</summary>
           <div class="col-menu-list" id="linkColList"></div>
@@ -425,7 +426,7 @@
         <ol class="dbx-steps">
           <li>Open the <a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener">Dropbox App Console</a> and create an app:
             <b>Scoped access</b>, <b>Full Dropbox</b>, any name (e.g. <i>PhilTangPhotosViewer</i>). Use the Dropbox account that has the photo folders.</li>
-          <li>On its <b>Permissions</b> tab tick <b>files.metadata.read</b> and <b>files.content.read</b>, then click <b>Submit</b>.</li>
+          <li>On its <b>Permissions</b> tab tick <b>files.metadata.read</b> and <b>files.content.read</b>, and also <b>files.content.write</b> if you want to use <a href="/previews">Make previews</a>, then click <b>Submit</b>.</li>
           <li>On the <b>Settings</b> tab, copy the App key and App secret here:
             <div class="form-grid" style="margin-top:8px">
               <div class="row"><label for="pdbxKey">App key</label><input type="text" id="pdbxKey" maxlength="40" spellcheck="false"></div>

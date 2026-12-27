@@ -15,6 +15,7 @@ import * as previews from './previews.js';
 import { sendBackup, runScheduled, mailer } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
 import setupAlerts, { albumAdded } from './alerts.js';
+import setupMaker, { isReserved, isReservedName, previewPath, PREVIEW_DIR } from './maker.js';
 
 const app = new Hono();
 const body = (c) => c.req.json().catch(() => ({}));
@@ -232,7 +233,8 @@ const dbxConfig = (env) => (currentDbx?.appKey && currentDbx.appSecret && curren
 const dropboxApiEnabled = (env) => { const d = dbxConfig(env); return Boolean(d.staticToken || (d.appKey && d.appSecret && d.refreshToken)); };
 
 class DropboxError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  // upstream: what Dropbox itself answered (429 = slow down, for retryAfter seconds).
+  constructor(status, message, res = null) { super(message); this.status = status; this.upstream = res?.status || 0; this.retryAfter = Number(res?.headers.get('retry-after')) || 0; }
 }
 
 let cachedToken = { value: '', exp: 0, for: '' }; // per Worker instance
@@ -266,21 +268,22 @@ async function dbxRpc(env, endpoint, payload) {
     body: JSON.stringify(payload),
   });
   const text = await res.text();
-  if (!res.ok) throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`);
+  if (!res.ok) throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`, res);
   return JSON.parse(text);
 }
 
 // The Dropbox-API-Arg header must be ASCII; escape everything else as \uXXXX.
 const apiArg = (obj) => JSON.stringify(obj).replace(/[\u007f-￿]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 
-async function dbxContent(env, endpoint, arg, extraHeaders = {}) {
+async function dbxContent(env, endpoint, arg, extraHeaders = {}, bytes = undefined) {
   const res = await fetch(`https://content.dropboxapi.com/2/${endpoint}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await dropboxToken(env)}`, 'Dropbox-API-Arg': apiArg(arg), ...extraHeaders },
+    ...(bytes ? { body: bytes } : {}),
   });
   if (!res.ok && res.status !== 206) {
     const text = await res.text();
-    throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`);
+    throw new DropboxError(dbxStatus(res.status), `Dropbox ${endpoint}: ${text}`, res);
   }
   return res;
 }
@@ -331,7 +334,7 @@ async function listFolder(c, link, folderPath) {
     raw.push(...page.entries);
   }
   const entries = raw
-    .filter((e) => e['.tag'] === 'folder' || e['.tag'] === 'file')
+    .filter((e) => (e['.tag'] === 'folder' && !isReservedName(e.name)) || e['.tag'] === 'file') // no preview or thumbnails folders
     .map((e) => shapeEntry(e, folderPath))
     .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'folder' ? -1 : 1));
   const value = { root: 'folder', entries };
@@ -347,7 +350,7 @@ async function listMedia(c, link, folderPath) {
   if (listCache.size > 500) listCache.clear();
   let page = await dbxRpc(env, 'files/list_folder', { path: inFolder(link, folderPath), recursive: true, limit: 2000 });
   const raw = [...page.entries];
-  while (page.has_more && raw.length < 20000) {
+  while (page.has_more && raw.length < 40000) { // previews are in the list too
     page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
     raw.push(...page.entries);
   }
@@ -360,7 +363,7 @@ async function listMedia(c, link, folderPath) {
     for (const seg of lower.slice(base.length).split('/').filter(Boolean).slice(0, -1)) { at += '/' + seg; out += '/' + (names.get(at) || seg); }
     return out;
   };
-  const value = raw.filter((e) => e['.tag'] === 'file' && kindOf(e.name) !== 'file').map((e) => {
+  const value = raw.filter((e) => e['.tag'] === 'file' && kindOf(e.name) !== 'file' && !isReserved(e.path_lower.slice(base.length))).map((e) => {
     const { kind, name, path, size, rev, modified } = shapeEntry(e, parentOf(e.path_lower));
     return { kind, name, path, size, rev, modified };
   });
@@ -424,10 +427,11 @@ function isHidden(link, p) {
   return link.hidden.some((h) => { const lh = h.toLowerCase(); return lp === lh || lp.startsWith(lh + '/'); });
 }
 async function requireShown(c, next) {
-  if (c.get('isAdmin')) return next();
-  const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
   let p = '';
   try { p = normPath(c.req.query('path')); } catch { return next(); } // the route rejects a bad path
+  if (isReserved(p)) return c.json({ error: 'Not found.' }, 404); // the folders with ready-made previews (maker.js): for nobody
+  if (c.get('isAdmin')) return next();
+  const link = (await getLinks(c)).find((l) => l.id === c.req.query('id'));
   if (link && isHidden(link, p)) return c.json({ error: 'Not found.' }, 404);
   return next();
 }
@@ -686,7 +690,7 @@ async function subfoldersOf(env, pathLower) {
     page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
     raw.push(...page.entries);
   }
-  const value = raw.filter((e) => e['.tag'] === 'folder').map((e) => e.path_lower);
+  const value = raw.filter((e) => e['.tag'] === 'folder' && !isReservedName(e.name)).map((e) => e.path_lower);
   subfolderCache.set(pathLower, { value, exp: Date.now() + SUBFOLDER_TTL });
   return value;
 }
@@ -723,7 +727,7 @@ app.get('/api/admin/dropbox/folders', requireAnySection('links', 'photosDropbox'
     const used = new Map();
     for (const l of await getLinks(c)) if (l.folder && l.id !== self) used.set(l.folder.toLowerCase(), { id: l.id, alias: l.alias });
     const fullyUsed = fullyUsedChecker(c.env, used);
-    const folders = await Promise.all(raw.filter((e) => e['.tag'] === 'folder').map(async (e) => ({
+    const folders = await Promise.all(raw.filter((e) => e['.tag'] === 'folder' && !isReservedName(e.name)).map(async (e) => ({
       name: e.name, path: e.path_display, usedBy: used.get(e.path_lower) || null, done: await fullyUsed(e.path_lower),
     })));
     folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -1471,6 +1475,29 @@ app.put('/api/admin/tagging', requireSection('tags'), async (c) => {
   catch (e) { return c.json({ error: e.message }, 400); }
 });
 
+// Ready-made previews with the watermark in them, in the album's own Dropbox folder (made on the admin's "Make previews"
+// page, maker.js). They need no image transformation at any size: Dropbox makes the smaller ones from them.
+const noPreviews = new Map(); // album id -> until when not to look again, for albums without a preview folder
+async function readyPreview(c, link, p, size) {
+  if (noPreviews.get(link.id) > Date.now() || !IMAGE_EXT.test(p)) return null;
+  const path = inFolder(link, previewPath(p));
+  try {
+    const r = size === 'w2048h1536' ? await dbxContent(c.env, 'files/download', { path })
+      : await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', size, mode: 'fitone_bestfit' });
+    const bytes = await r.arrayBuffer();
+    return bytes.byteLength ? bytes : null;
+  } catch (e) {
+    if (e.upstream === 409) {
+      await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, `/${PREVIEW_DIR}`) }).catch((err) => {
+        if (err.upstream === 409) noPreviews.set(link.id, Date.now() + LIST_TTL);
+      });
+    }
+    return null; // made the usual way instead
+  }
+}
+setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, normPath, dbxRpc, dbxContent, isImage: (name) => IMAGE_EXT.test(name),
+  onChange: (link) => noPreviews.delete(link.id) });
+
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;
 // every bigger size has it burned in, whatever the page or a hand-edited address asks for (except for visitors with
@@ -1496,7 +1523,7 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };
 
   // Where a preview comes from, fastest first: this data centre's edge cache, then R2 (kept for good, up to the cap),
-  // then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
+  // then the album's ready-made previews, then Dropbox + watermark (which then fills R2 and the edge cache). `v` (file rev) is in the key, so a changed file
   // gets a new preview.
   // The admin popup doesn't know the rev, so it is looked up: that finds the preview the gallery already made.
   if (scan) {
@@ -1520,6 +1547,13 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   if (stored) {
     c.executionCtx.waitUntil(Promise.all([previews.noteView(c.env, key), edgeCopy(stored)]));
     return new Response(stored, { headers });
+  }
+
+  // A ready-made one stays in Dropbox for good, so it isn't copied to R2 (that room is for the ones that cost something).
+  const ready = large ? await readyPreview(c, link, p, size) : null;
+  if (ready) {
+    c.executionCtx.waitUntil(edgeCopy(ready));
+    return new Response(ready, { headers });
   }
 
   const resource = { '.tag': 'path', path: inFolder(link, p) };

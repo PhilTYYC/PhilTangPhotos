@@ -3,7 +3,7 @@
 // Run before every deploy (npm run deploy does it).
 import fs from 'fs';
 import crypto from 'crypto';
-const files = ['public/index.html', 'public/admin.html'];
+const files = ['public/index.html', 'public/admin.html', 'public/previews.html'];
 const hash = (p) => crypto.createHash('sha256').update(fs.readFileSync('public' + p)).digest('hex').slice(0, 10);
 for (const f of files) {
   const before = fs.readFileSync(f, 'utf8');

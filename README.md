@@ -105,6 +105,17 @@ For visitors the settings button opens **Email subscriptions** (`public/alerts.j
 - Every email has a link that turns the alerts off without signing in. Blocked visitors get none. Alerts turned on and off show in Activity.
 - **News**: visitors tick *Email me news and announcements*. Admins write and send it under **News** on the admin page (**Send me a test** goes only to their own inbox). It uses the same sending limits; **Stop** cancels what hasn't gone out.
 
+## Make previews
+
+`/previews` (admins only; the button is above the Links table) saves watermarked copies of the photos, 2000 pixels on the longest side, in a folder named `preview` inside each album's Dropbox folder. The page is `public/previews.js`, the server part `src/maker.js`. The browser draws the pictures, from a 2048-pixel copy Dropbox makes, so no image transformations are used.
+
+- It uses the app connected under **Dropbox for the photos**, which needs the `files.content.write` permission as well (tick it, then connect again with a new code). The backup app can only see its own folder.
+- One `preview` folder per album, with the album's subfolders inside. Pictures that aren't JPEG get `.jpg` added to their name.
+- An album is **Processed** when every photo has a preview, and **Incomplete** when some are missing, older than the photo, or belong to no photo (extra). Start makes only what is missing, and asks before deleting extras. Nothing outside `preview` is ever written or deleted.
+- The page keeps the computer awake while it is visible. After stopping or closing it, Start carries on with what is missing.
+- Folders named `preview` or `thumbnails` never show on the site, at any depth, and can't be opened by address.
+- Every watermarked size except the smallest grid thumbnail comes from these previews when there is one; otherwise it is made as before. Copies already in R2 are used first. Unlimited visitors get unmarked pictures from the originals as before.
+
 ## Premium visitors
 
 Visitors with **Premium** or **Unlimited** ticked in the Visitors table, and admins, get slide shows (any album, Favorites, or a custom mix) and **Edit and download** in the photo viewer. The page part is `public/premium.js`; the server decides who qualifies (`isPremium` in `src/credits.js`).
