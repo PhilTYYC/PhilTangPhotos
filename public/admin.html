@@ -353,7 +353,9 @@
         <h2>Email settings <span class="hint" style="font-weight:400">(for verification codes, new album emails and news)</span></h2>
         <form id="mailForm" autocomplete="off">
           <div class="form-grid">
-            <div class="row"><label for="smtpHost">SMTP server</label><input type="text" id="smtpHost" required placeholder="smtp.gmail.com"></div>
+            <div class="row"><label for="mailVia">Send with</label><select id="mailVia"><option value="cloudflare">Cloudflare, mail server as backup</option><option value="smtp">Mail server only</option></select>
+              <span class="hint" style="margin-top:4px" id="mailViaHint"></span></div>
+            <div class="row"><label for="smtpHost">Mail server (SMTP)</label><input type="text" id="smtpHost" placeholder="smtp.gmail.com"></div>
             <div class="row"><label for="smtpPort">Port</label>
               <div style="display:flex;gap:10px;align-items:center"><input type="number" id="smtpPort" min="1" max="65535" required style="max-width:110px">
               <label class="check"><input type="checkbox" id="smtpSecure"> SSL (port 465)</label></div></div>
@@ -366,11 +368,12 @@
           </div>
           <div class="form-actions">
             <button class="btn primary" type="submit" id="mailSave">Save email settings</button>
-            <button class="btn" type="button" id="mailTest">Test connection</button>
+            <button class="btn" type="button" id="mailTest" title="Sends an email to your inbox and checks the mail server">Send a test email</button>
             <button class="btn" type="button" id="backupSend" title="Emails all the site's data to your inbox">Email a backup now</button>
             <span id="mailMsg"></span>
           </div>
           <p class="hint" id="mailStatus"></p>
+          <p class="hint" id="mailStats"></p>
           <p class="hint">Every night at midnight (Alberta time) a backup of all the site's data — albums, settings, visitors, activity, downloads and allowances — is emailed to your inbox.</p>
         </form>
       </section>
@@ -1529,6 +1532,11 @@
 
     async function loadMailSettings() {
       const s = await api('GET', '/api/admin/email-settings');
+      $('mailVia').value = s.via;
+      showMailVia();
+      const t = s.stats, total = t.cloudflare + t.backup + t.server + t.failed;
+      $('mailStats').textContent = total ? `Last 7 days: ${[[t.cloudflare, `sent with Cloudflare (${t.today} today)`], [t.backup, 'sent with the backup'], [t.server, 'sent with the mail server'], [t.failed, 'not sent']]
+        .filter(([n]) => n).map(([n, what]) => `${n.toLocaleString()} ${what}`).join(', ')}.${t.reason ? ` Latest problem: ${t.reason}` : ''}` : '';
       $('smtpHost').value = s.host || '';
       $('smtpPort').value = s.port || 465;
       $('smtpSecure').checked = !!s.secure;
@@ -1539,6 +1547,12 @@
       $('mailFromName').value = s.fromName || '';
       $('mailInbox').value = s.inbox && s.inbox !== s.from ? s.inbox : '';
     }
+    const showMailVia = () => {
+      const cf = $('mailVia').value === 'cloudflare';
+      $('smtpHost').required = !cf;
+      $('mailViaHint').textContent = cf ? 'The Send from address must be at a domain with Email Sending turned on in Cloudflare. If Cloudflare refuses an email, the mail server sends it. Leave the server blank for no backup.' : '';
+    };
+    $('mailVia').addEventListener('change', showMailVia);
     // Picking the usual ports sets the matching SSL option.
     $('smtpPort').addEventListener('change', () => {
       if ($('smtpPort').value === '465') $('smtpSecure').checked = true;
@@ -1550,7 +1564,7 @@
       say('mailMsg', 'Saving and checking…', true);
       try {
         const r = await api('PUT', '/api/admin/email-settings', {
-          host: $('smtpHost').value, port: $('smtpPort').value, secure: $('smtpSecure').checked,
+          via: $('mailVia').value, host: $('smtpHost').value, port: $('smtpPort').value, secure: $('smtpSecure').checked,
           user: $('smtpUser').value, pass: $('smtpPass').value, from: $('mailFrom').value, fromName: $('mailFromName').value, inbox: $('mailInbox').value,
         });
         say('mailMsg', 'Saved.', true);
@@ -1562,7 +1576,7 @@
     $('mailTest').addEventListener('click', async () => {
       $('mailTest').disabled = true;
       say('mailMsg', 'Checking…', true);
-      try { const r = await api('POST', '/api/admin/email-settings/test'); say('mailMsg', '', true); showMailStatus(r); }
+      try { const r = await api('POST', '/api/admin/email-settings/test'); say('mailMsg', '', true); showMailStatus(r); await loadMailSettings(); }
       catch (err) { say('mailMsg', err.message, false); }
       finally { $('mailTest').disabled = false; }
     });

@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { loadSettings, POWER_SECTION_KEYS, VISITOR_COLUMNS } from './settings.js';
 import setupVisitors, { periodStart, clientIp, secureFlag, hitCount, addHit, clearHits } from './visitors.js';
-import { testMail, EMAIL_RE } from './visitors.js';
+import { EMAIL_RE } from './visitors.js';
+import { testMail, mailStats } from './mail.js';
 import setupCredits from './credits.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
@@ -633,21 +634,22 @@ app.post('/api/admin/password', async (c) => {
   return c.json({ ok: true });
 });
 
-app.get('/api/admin/email-settings', requireSection('email'), (c) => c.json(c.get('settings').getSmtpPublic()));
+app.get('/api/admin/email-settings', requireSection('email'), async (c) => c.json({ ...c.get('settings').getSmtpPublic(), stats: await mailStats(c.env) }));
 
 app.put('/api/admin/email-settings', requireSection('email'), async (c) => {
   const b = await body(c);
   const errors = [];
-  if (!String(b.host || '').trim()) errors.push('SMTP server is required.');
-  const port = Number(b.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('Port must be a number from 1 to 65535.');
+  const port = Number(b.port), hasServer = Boolean(String(b.host || '').trim());
+  if (!hasServer && b.via === 'smtp') errors.push('SMTP server is required.');
+  if (!hasServer) { /* Cloudflare without a backup */ }
+  else if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('Port must be a number from 1 to 65535.');
   else if (port === 25) errors.push('Port 25 is blocked on Cloudflare. Use 465 (secure) or 587.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.from || '').trim())) errors.push('"Send from" must be an email address.');
   if (String(b.inbox || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.inbox).trim())) errors.push('"Your inbox" must be an email address.');
   if (errors.length) return c.json({ error: errors.join(' ') }, 400);
   const settings = c.get('settings');
   await settings.setSmtp(b);
-  const check = await testMail(settings);
+  const check = await testMail(c.env, settings);
   return c.json({ ok: true, settings: settings.getSmtpPublic(), check });
 });
 
@@ -826,7 +828,7 @@ app.delete('/api/admin/backup/dropbox', requireSection('backup'), async (c) => {
 // How many watermarked previews are kept in R2, and how much space they use.
 app.get('/api/admin/previews', requireSection('photosDropbox'), async (c) => c.json(await previews.stats(c.env)));
 
-app.post('/api/admin/email-settings/test', requireSection('email'), async (c) => c.json(await testMail(c.get('settings'))));
+app.post('/api/admin/email-settings/test', requireSection('email'), async (c) => c.json(await testMail(c.env, c.get('settings'), { send: true })));
 
 // What's in the admin form's password box is the album's password; blank means no password.
 function setLinkPassword(c, record, pw) {

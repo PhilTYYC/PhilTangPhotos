@@ -156,7 +156,13 @@ export async function runAlerts(env, send, now = Date.now()) {
     }
     if (mail) {
       try { await send({ to: email, ...mail, headers: { 'List-Unsubscribe': `<${off}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }); }
-      catch (e) { console.error('album alert not sent', e.message); continue; }
+      catch (e) {
+        console.error('album alert not sent', e.message);
+        if (!e.limit) continue;
+        // The day's limit is reached: this doesn't count as a try, and the rest waits too.
+        await db.prepare('UPDATE alert_mail SET tries = tries - 1, next_at = ?2 WHERE email = ?1 AND sent_at IS NULL AND link_id IN (SELECT value FROM json_each(?3))').bind(email, now + 60 * MIN, JSON.stringify(mine)).run();
+        break;
+      }
       sent++;
     }
     await db.prepare('UPDATE alert_mail SET sent_at = ?2 WHERE email = ?1 AND link_id IN (SELECT value FROM json_each(?3))').bind(email, now, JSON.stringify(mine)).run();
@@ -244,7 +250,7 @@ export default function setupAlerts(app, { requireVisitor, requireAdmin, track, 
   app.post('/api/admin/news', requireAdmin, async (c) => {
     const db = c.env.DB, n = await readNews(c), now = Date.now();
     if (!n) return c.json({ error: FILL }, 400);
-    if (!mailer(c.get('settings'))) return c.json({ error: NO_MAIL }, 503);
+    if (!mailer(c.env, c.get('settings'))) return c.json({ error: NO_MAIL }, 503);
     if (await db.prepare('SELECT 1 AS x FROM news WHERE subject = ?1 AND message = ?2 AND created > ?3').bind(n.subject, n.message, new Date(now - 60 * MIN).toISOString()).first()) return c.json({ error: 'You already sent this in the last hour.' }, 400);
     const { results } = await db.prepare('SELECT s.email FROM news_subs s LEFT JOIN visitors v ON v.email = s.email WHERE COALESCE(v.blocked, 0) = 0').all();
     if (!results.length) return c.json({ error: 'No one has subscribed to news yet.' }, 400);
@@ -257,7 +263,7 @@ export default function setupAlerts(app, { requireVisitor, requireAdmin, track, 
   });
   // Only to the admin's own inbox, right away.
   app.post('/api/admin/news/test', requireAdmin, async (c) => {
-    const n = await readNews(c), s = c.get('settings').getSmtp(), send = mailer(c.get('settings'));
+    const n = await readNews(c), s = c.get('settings').getSmtp(), send = mailer(c.env, c.get('settings'));
     if (!n) return c.json({ error: FILL }, 400);
     if (!send) return c.json({ error: NO_MAIL }, 503);
     try { await send({ to: s.inbox, ...newsEmail({ ...n, subject: `[Test] ${n.subject}` }, offUrl(c.env, s.inbox)) }); }

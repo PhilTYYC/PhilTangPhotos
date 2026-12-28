@@ -8,8 +8,7 @@
 import { loadSettings } from './settings.js';
 import { checkPayments, watchPayments } from './stripe.js';
 import { purgeOrphans } from './previews.js';
-import { sendMail } from './smtp.js';
-import { mailConfigured } from './visitors.js';
+import { sendMail, mailReady } from './mail.js';
 import { runDropboxBackup, isConnected } from './dropbox-backup.js';
 import { runAlerts } from './alerts.js';
 
@@ -78,7 +77,7 @@ export async function buildBackup(env) {
 export async function sendBackup(env, settings) {
   settings ||= await loadSettings(env);
   const s = settings.getSmtp();
-  if (!mailConfigured(s)) {
+  if (!mailReady(env, settings)) {
     const e = new Error('Email isn\'t set up, so the backup can\'t be sent. Fill in Email settings first.');
     e.status = 503;
     throw e;
@@ -86,8 +85,8 @@ export async function sendBackup(env, settings) {
   const { stamp, files, counts } = await buildBackup(env);
   const total = files.reduce((n, f) => n + f.data.length, 0);
   const lines = counts.map(([name, rows, size]) => `${name}: ${rows} rows (${human(size)})`);
-  await sendMail(s, {
-    fromName: s.fromName || 'Phil Tang Photos', from: s.from, to: s.inbox,
+  await sendMail(env, settings, {
+    to: s.inbox,
     subject: `Phil Tang Photos backup ${stamp}`,
     text: `Backup of the Phil Tang Photos data, ${stamp}.\n\n${lines.join('\n')}\n\nSaved passwords and Stripe keys in the settings file are encrypted with the Worker's SESSION_SECRET.\nKeep this email: it is everything needed to rebuild the site's database.`,
     html: `<div style="font-family:Segoe UI,Arial,sans-serif;color:#222"><p>Backup of the Phil Tang Photos data, <b>${stamp}</b>.</p>
@@ -100,14 +99,14 @@ export async function sendBackup(env, settings) {
   return { to: s.inbox, files: files.length, size: human(total) };
 }
 
-/** Sends one email from the site's address, or null while email isn't set up. */
-export function mailer(settings) {
+/** Sends one email about albums or news from the site's address, or null while email isn't set up. */
+export function mailer(env, settings) {
   const s = settings.getSmtp();
-  return mailConfigured(s) ? (m) => sendMail(s, { fromName: s.fromName, from: s.from, ...(s.inbox !== s.from ? { replyTo: s.inbox } : {}), ...m }) : null;
+  return mailReady(env, settings) ? (m) => sendMail(env, settings, { ...(s.inbox !== s.from ? { replyTo: s.inbox } : {}), ...m }, { bulk: true }) : null;
 }
 /** Emails about new albums, and news (src/alerts.js). Nothing is marked as sent while email isn't set up. */
 async function sendAlerts(env) {
-  const send = mailer(await loadSettings(env));
+  const send = mailer(env, await loadSettings(env));
   if (send) await runAlerts(env, send);
 }
 

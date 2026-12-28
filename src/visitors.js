@@ -7,7 +7,7 @@
 //  Admin: GET /api/admin/visitors, /api/admin/activity, /api/admin/activity.csv
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { sendMail, verify as smtpVerify } from './smtp.js';
+import { sendMail, mailReady } from './mail.js';
 
 const VISITOR_COOKIE = 'ptp_visitor';
 const VISITOR_DAYS = 180;
@@ -46,32 +46,13 @@ const normEmail = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 const body = (c) => c.req.json().catch(() => ({}));
 
 // ------------------------------------------------------------ email
-export const mailConfigured = (s) => Boolean(s.host && s.from && (!s.user || s.pass));
-const NOT_SET_UP = 'Email is not fully set up (server, send-from address and password are needed).';
-const smtpError = (e) => (/auth|535|534|credentials|username|password/i.test(e.message)
-  ? 'Login was rejected. For Gmail, use an App Password (not your normal password).'
-  : `Could not connect: ${e.message}`);
-
-export async function testMail(settings) {
-  const s = settings.getSmtp();
-  if (!mailConfigured(s)) return { ok: false, error: NOT_SET_UP };
-  try {
-    await smtpVerify(s);
-    return { ok: true, message: `Signed in to ${s.host} as ${s.user || s.from}.` };
-  } catch (e) {
-    console.warn(`SMTP login failed (${e.message}).`);
-    return { ok: false, error: smtpError(e) };
-  }
-}
-
-async function sendCode(settings, email, code) {
-  const s = settings.getSmtp();
-  if (!mailConfigured(s)) {
+async function sendCode(env, settings, email, code) {
+  if (!mailReady(env, settings)) {
     console.log(`[dev] Verification code for ${email}: ${code}`);
     return;
   }
-  await sendMail(s, {
-    fromName: s.fromName, from: s.from, to: email,
+  await sendMail(env, settings, {
+    to: email,
     subject: `${code} is your Phil Tang Photos code`,
     text: `Your verification code is ${code}\n\nEnter it on the Phil Tang Photos site to view the photos. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`,
     html: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:420px;margin:auto;padding:24px;color:#222">
@@ -186,7 +167,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
 
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
     try {
-      await sendCode(c.get('settings'), email, code);
+      await sendCode(c.env, c.get('settings'), email, code);
     } catch (e) {
       console.error('Sending verification email failed:', e.message);
       return c.json({ error: "We couldn't send an email to that address. Please check it and try again." }, 502);
@@ -259,11 +240,11 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
     const db = c.env.DB;
     const bucket = `help:${email}`;
     if (await hitCount(db, bucket, 3600e3) >= HELP_PER_HOUR) return c.json({ error: 'You have sent several messages already. Please try again later.' }, 429);
-    const s = c.get('settings').getSmtp();
-    if (!mailConfigured(s)) return c.json({ error: "Messages can't be sent right now. Please try again later." }, 503);
+    const settings = c.get('settings');
+    if (!mailReady(c.env, settings)) return c.json({ error: "Messages can't be sent right now. Please try again later." }, 503);
     try {
-      await sendMail(s, {
-        fromName: `${email} via Phil Tang Photos`, from: s.from, to: s.inbox, replyTo: email,
+      await sendMail(c.env, settings, {
+        fromName: `${email} via Phil Tang Photos`, to: settings.getSmtp().inbox, replyTo: email,
         subject: `[Help] ${subject}`,
         text: `From: ${email}\n\n${message}\n\n--\nSent with the help form on Phil Tang Photos. Reply to this email to answer ${email}.`,
         html: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px;color:#222">

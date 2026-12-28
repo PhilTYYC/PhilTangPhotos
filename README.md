@@ -48,7 +48,7 @@ The site is a Cloudflare Worker (`wrangler.jsonc`, code in `src/`):
 - **Pages and files** in `public/` are served as static assets. `/admin` serves `admin.html`.
 - **`/api/*`** runs `src/index.js`.
 - **Data** is in the D1 database `phil-tang-photos`: albums, settings, visitors, activity, download credits, pending codes. The tables are in `migrations/`.
-- **Email** goes out through Gmail SMTP over Cloudflare's TCP sockets (`src/smtp.js`). Port 25 is blocked on Cloudflare; use 465.
+- **Email** (`src/mail.js`) goes out through Cloudflare Email Sending (the `EMAIL` binding; turned on for the domain in the Cloudflare dashboard), with a mail server over TCP sockets (`src/smtp.js`) as the backup when Cloudflare refuses an email. Port 25 is blocked on Cloudflare; use 465. Album alerts and news wait at Cloudflare's daily limit instead of using the backup, which is kept for sign-in codes. `mail_stats` counts how emails went out.
 - **Watermark** previews are drawn with the Cloudflare Images binding, using the MV Boli PNGs in `public/wm/`. The free plan includes 5,000 new previews a month; each is cached at the edge. If drawing fails, small grid thumbnails go out plain, but the large viewer image is refused rather than shown without the mark. To change the text, run `npm run watermarks` on Windows and bump `WM_VERSION` in `src/watermark.js`.
 - **Secrets** (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `DROPBOX_*`, `SMTP_*`, `MAIL_FROM*`) are Worker secrets: `npx wrangler secret put NAME`. `SESSION_SECRET` must stay the same as before, or saved passwords can't be decrypted and everyone is signed out.
 
@@ -92,7 +92,7 @@ links that are in your list.
 Sign in to `/admin` and open **Settings** at the bottom. It is closed every time the page is opened, so nothing in it is changed by accident.
 
 - **Change admin password**: needs the current password. The new one is stored only as a salted hash in `data/settings.json` and replaces `ADMIN_PASSWORD` from `.env`. Changing it signs the admin page out everywhere else.
-- **Email settings**: the SMTP server, port, username, App Password and "send from" details used for visitor codes. Saving checks the sign-in right away; **Test connection** checks it again without saving. The password is stored encrypted (with a key derived from `SESSION_SECRET`) and is never shown in the page. Leave the password box blank to keep the current one.
+- **Email settings**: how to send (Cloudflare with a mail server as backup, or the mail server only), the SMTP server, port, username, App Password and "send from" details used for visitor codes. Saving checks the sign-in right away; **Send a test email** sends one to your inbox, without using the backup, and checks the mail server's sign-in. The password is stored encrypted (with a key derived from `SESSION_SECRET`) and is never shown in the page. Leave the password box blank to keep the current one.
 
 Saved settings override `.env`. To go back to the `.env` values, stop the server, delete `data/settings.json` and start it again. If you change `SESSION_SECRET`, re-enter the email password on the Settings page.
 

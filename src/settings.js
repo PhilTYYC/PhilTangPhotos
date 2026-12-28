@@ -97,6 +97,7 @@ export function createSettings(env, data) {
     const s = { ...envSmtp(), ...(data.smtp || {}) };
     if (data.smtp?.passEncrypted) s.pass = decrypt(data.smtp.passEncrypted);
     delete s.passEncrypted;
+    if (s.via !== 'smtp') s.via = 'cloudflare'; // see src/mail.js
     s.inbox ||= s.from; // where backups and Help messages go (blank = the Send from address)
     return s;
   }
@@ -108,6 +109,7 @@ export function createSettings(env, data) {
   async function setSmtp(input) {
     const cur = data.smtp || {};
     const next = {
+      via: input.via === 'smtp' ? 'smtp' : 'cloudflare',
       host: String(input.host || '').trim(),
       port: Number(input.port) || 465,
       secure: Boolean(input.secure),
