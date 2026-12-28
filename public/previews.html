@@ -58,9 +58,10 @@
     .mk-prog { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
     .mk-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
     .mk-total { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; flex-wrap: wrap; }
-    .mk-lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
-    .mk-pic { height: 170px; border-radius: 6px; background: var(--panel-2); display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: 12px; }
-    .mk-pic canvas { max-width: 100%; max-height: 170px; }
+    .mk-lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; margin-top: 18px; }
+    .mk-lane { min-width: 0; } .mk-lane[hidden] { display: none; }
+    .mk-pic { height: 96px; border-radius: 6px; background: var(--panel-2); display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: 12px; }
+    .mk-pic canvas { max-width: 100%; max-height: 96px; }
     .mk-lane p { margin: 8px 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .mk-lane .mk-prog { height: 6px; }
     .mk-lane small { color: var(--muted); }
@@ -70,7 +71,13 @@
     #mkAsk { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); max-width: 560px; width: calc(100% - 32px); padding: 20px; }
     #mkAsk::backdrop { background: #000a; }
     #mkAskList { max-height: 40vh; overflow: auto; font-size: 13px; padding-left: 18px; overflow-wrap: anywhere; }
-    @media (max-width: 640px) { .mk-lanes { grid-template-columns: 1fr; } .mk-lane + .mk-lane { display: none; } .mk-state { max-width: 120px; } }
+    .mk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0 0 6px; }
+    .mk-stats div { background: var(--panel-2); border-radius: 6px; padding: 10px 12px; }
+    .mk-stats dt { color: var(--muted); font-size: 12px; } .mk-stats dd { margin: 2px 0 0; font-size: 16px; }
+    #mkSoFar { min-height: 1.4em; margin: 0 0 10px; }
+    #mkAlbum { margin-top: 14px; }
+    .mk-pick { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: 13px; margin: 0; } .mk-pick select { width: auto; }
+    @media (max-width: 640px) { .mk-lanes { grid-template-columns: 1fr 1fr; } .mk-lane:nth-child(n+5) { display: none; } .mk-state { max-width: 120px; } }
   </style>
 </head>
 <body class="admin-page">
@@ -93,7 +100,12 @@
       <section class="card" id="mkRun" hidden>
         <div class="mk-total"><b id="mkHead" aria-live="polite"></b><span class="hint" style="margin:0" id="mkTime"></span></div>
         <div class="mk-prog" role="progressbar" aria-label="All photos" aria-valuemin="0" aria-valuemax="100" id="mkBar"><i></i></div>
+        <div id="mkAlbum" hidden>
+          <div class="mk-total"><span id="mkAlbumName"></span><span class="hint" style="margin:0" id="mkAlbumTime"></span></div>
+          <div class="mk-prog" role="progressbar" aria-label="This album" aria-valuemin="0" aria-valuemax="100" id="mkAlbumBar"><i></i></div>
+        </div>
         <p class="hint" id="mkAwake"></p>
+        <p class="hint" id="mkSlow"></p>
         <div class="mk-lanes" id="mkLanes"></div>
         <ul class="mk-log" id="mkLog" hidden></ul>
       </section>
@@ -101,12 +113,20 @@
         <h2>Make previews</h2>
         <p class="hint" style="margin:-6px 0 14px">Saves a watermarked copy of each photo, 2000 pixels on its longest side, in a folder named <b>preview</b> inside each Dropbox folder that has photos.
           Only what is missing gets made. Your original photos are never changed.</p>
+        <dl class="mk-stats">
+          <div><dt>Original photos</dt><dd id="mkPhotos">–</dd></div>
+          <div><dt>Previews</dt><dd id="mkPreviews">–</dd></div>
+          <div><dt>Total</dt><dd id="mkBoth">–</dd></div>
+        </dl>
+        <p class="hint" id="mkSoFar"></p>
         <div class="mk-bar">
           <button class="btn" type="button" id="mkAll">Select all</button>
           <button class="btn" type="button" id="mkNew" title="Every folder where some or all photos have no preview yet">Select all unprocessed</button>
           <button class="btn" type="button" id="mkNone">Clear all</button>
+          <button class="btn" type="button" id="mkRecheck" title="Looks at every album in Dropbox again, processed ones too">Re-check all albums</button>
           <span class="hint" style="margin:0" id="mkCount" aria-live="polite"></span>
           <span class="sp"></span>
+          <label class="mk-pick">At the same time <select id="mkLanesN"><option>3</option><option>6</option><option selected>10</option><option>15</option><option>20</option><option>30</option></select></label>
           <button class="btn primary" type="button" id="mkStart" disabled>Start</button>
           <button class="btn danger" type="button" id="mkStop" hidden>Stop</button>
         </div>
@@ -121,6 +141,6 @@
     <ul id="mkAskList"></ul>
     <div class="form-actions"><button class="btn danger" type="button" value="delete">Delete and start</button><button class="btn" type="button" value="keep">Keep them and start</button><button class="btn" type="button" value="">Cancel</button></div>
   </dialog>
-  <script src="/previews.js?v=d3afd67f20" onerror="ptpRetry(this)"></script>
+  <script src="/previews.js?v=5443b6a7cd" onerror="ptpRetry(this)"></script>
 </body>
 </html>

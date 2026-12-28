@@ -891,7 +891,8 @@ app.put('/api/admin/links/:id', requireSection('links'), async (c) => {
 
 app.delete('/api/admin/links/:id', requireSection('links'), async (c) => {
   const db = c.env.DB;
-  const [r] = await db.batch([db.prepare('DELETE FROM links WHERE id = ?1').bind(c.req.param('id')), bumpLinksVersion(db)]);
+  const [r] = await db.batch([db.prepare('DELETE FROM links WHERE id = ?1').bind(c.req.param('id')), bumpLinksVersion(db),
+    db.prepare('DELETE FROM preview_done WHERE link_id = ?1').bind(c.req.param('id'))]);
   linksMem.links = null;
   if (!r.meta.changes) return c.json({ error: 'Not found.' }, 404);
   return c.json({ ok: true });

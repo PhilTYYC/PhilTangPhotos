@@ -26,13 +26,14 @@ const UPLOAD_MAX = 12 * 1024 * 1024;
 /**
  * Compares an album's photos with its previews. `entries`: everything in the album's folder, as Dropbox lists it.
  * Gives one item per folder that has photos or a preview folder (path '' is the album itself), with
- * missing: photos with no preview, or changed since theirs was made; extra: files in its preview folder that belong to no photo.
+ * missing: photos with no preview, or changed since theirs was made; extra: files in its preview folder that belong to no photo;
+ * photos and bytes: its originals; previews and previewBytes: the files in its preview folder.
  */
 export function comparePreviews(entries, base, isImage) {
   const root = base.toLowerCase(), folders = new Map(), names = new Map();
   const photos = [], have = new Map();
   const at = (lower) => {
-    if (!folders.has(lower)) folders.set(lower, { lower, made: false, photos: 0, missing: [], extra: [] });
+    if (!folders.has(lower)) folders.set(lower, { lower, made: false, photos: 0, bytes: 0, previews: 0, previewBytes: 0, missing: [], extra: [] });
     return folders.get(lower);
   };
   for (const e of entries) {
@@ -43,14 +44,15 @@ export function comparePreviews(entries, base, isImage) {
     if (cut > 0 && segs[cut] === PREVIEW_DIR && (e['.tag'] === 'folder' || segs.length > cut + 1)) {
       const owner = segs.slice(0, cut).join('/');
       at(owner).made = true;
+      if (file) { at(owner).previews++; at(owner).previewBytes += e.size || 0; }
       if (file) have.set(lower, { path: e.path_display.slice(base.length), owner, at: e.server_modified || '' });
-    } else if (file && cut < 0 && isImage(e.name)) photos.push({ path: e.path_display.slice(base.length), lower, at: e.server_modified || '' });
+    } else if (file && cut < 0 && isImage(e.name)) photos.push({ path: e.path_display.slice(base.length), lower, at: e.server_modified || '', size: e.size || 0 });
   }
   const wanted = new Set();
   for (const p of photos) {
     const key = previewPath(p.lower), made = have.get(key), f = at(p.lower.slice(0, p.lower.lastIndexOf('/')));
     wanted.add(key);
-    f.photos++;
+    f.photos++; f.bytes += p.size;
     if (!made || made.at < p.at) f.missing.push(p.path);
   }
   for (const [k, v] of have) if (!wanted.has(k)) at(v.owner).extra.push(v.path);
@@ -94,8 +96,15 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
     return comparePreviews(all, link.folder, isImage);
   }
 
-  app.get('/api/admin/maker/albums', requireAdmin, async (c) => c.json((await getLinks(c)).filter((l) => l.folder)
-    .map((l) => ({ id: l.id, alias: l.alias, date: l.date || '', folder: l.folder }))));
+  // done: the album was finished at its last check (`checked`), so the page needn't look at it again.
+  app.get('/api/admin/maker/albums', requireAdmin, async (c) => {
+    const [links, { results }] = await Promise.all([getLinks(c), c.env.DB.prepare('SELECT * FROM preview_done').all()]);
+    const done = new Map(results.map((r) => [r.link_id, r]));
+    return c.json(links.filter((l) => l.folder).map((l) => {
+      const d = done.get(l.id), a = { id: l.id, alias: l.alias, date: l.date || '', folder: l.folder };
+      return d && d.folder === l.folder ? { ...a, done: JSON.parse(d.folders), checked: d.checked } : a;
+    }));
+  });
 
   // May the Dropbox app save files? Opens and closes an upload that is never saved anywhere.
   app.get('/api/admin/maker/access', ...guard, wrap(async (c) => {
@@ -103,7 +112,14 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
     return c.json({ ok: true });
   }));
 
-  app.get('/api/admin/maker/check', ...guard, wrap(async (c) => c.json({ folders: await scan(c.env, await linkById(c, c.req.query('id'))) })));
+  // Looks at an album, and remembers it when nothing is left to do there (an empty one is looked at every time).
+  app.get('/api/admin/maker/check', ...guard, wrap(async (c) => {
+    const link = await linkById(c, c.req.query('id')), folders = await scan(c.env, link), checked = new Date().toISOString();
+    const done = folders.length > 0 && folders.every((f) => !f.missing.length && !f.extra.length), db = c.env.DB;
+    await (done ? db.prepare('INSERT OR REPLACE INTO preview_done (link_id, folder, folders, checked) VALUES (?1, ?2, ?3, ?4)').bind(link.id, link.folder, JSON.stringify(folders), checked)
+      : db.prepare('DELETE FROM preview_done WHERE link_id = ?1').bind(link.id)).run();
+    return c.json({ folders, checked });
+  }));
 
   // A large copy to draw the watermark on: Dropbox's own, at least 2048 px on the longest side when the photo is that big.
   // Dropbox makes none for files over 20 MB; the browser can open a JPEG, PNG or WebP itself, so those are sent whole.
