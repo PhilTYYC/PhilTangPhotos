@@ -44,11 +44,11 @@
     faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
     howto: { title: 'How to use the site', short: 'How to', icon: '💡', placeholder: 'Write how to use the site…' },
     market: { title: 'Marketplace', icon: '🛒', paint: () => paintMarket() }, // drawn from the prices in the settings, not written by hand
-    sponsors: { title: 'Sponsors', icon: '🤝', paint: () => paintSponsors() }, // in the list once an admin has added one
+    partners: { title: 'Partners', icon: '🤝', paint: () => paintSponsors() }, // in the list once an admin has added one
     terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
   let termsState = { on: false, needed: false };
-  const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
+  const pageFromHash = () => { const k = location.hash.slice(1).replace(/^sponsors$/, 'partners'); return PAGES[k] ? k : ''; };
   let isAdmin = false;
   let premium = false;    // Premium or Unlimited ticked (or an admin): slide shows and the photo editor
   let clean = false;      // Unlimited ticked (or an admin): no watermarks. Premium alone keeps them.
@@ -217,7 +217,7 @@
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
     // The About me and FAQ pages: always the last nodes of the tree.
-    const aboutNode = Object.entries(PAGES).filter(([k]) => (k !== 'terms' || termsState.on || isAdmin) && (k !== 'sponsors' || config.sponsors?.length)).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
+    const aboutNode = Object.entries(PAGES).filter(([k]) => (k !== 'terms' || termsState.on || isAdmin) && (k !== 'partners' || config.sponsors?.length)).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
     // Visitors without Premium: what it is. (With it, its own entries are there instead.)
     const premNode = premium ? '' : '<li class="page-node"><button type="button" class="album" data-premium-info><div class="alias"><span aria-hidden="true">💎</span> Premium</div></button></li>';
@@ -3037,11 +3037,11 @@
     catch (err) { $('supportError').textContent = err.message; $('supportGo').disabled = false; }
   });
   addEventListener('pageshow', (e) => { if (e.persisted) paintSupport(); }); // back from Stripe with the browser's Back button
-  // ---- The Sponsors page: the organizations an admin listed; the whole card opens their website
+  // ---- The Partners page (called sponsors in the code and the database): the organizations an admin listed; the whole card opens their website
   function paintSponsors() {
     const list = config.sponsors || [];
     $('viewer').innerHTML = `<div class="about-page">${list.length ? `<p>Thank you to the organizations that support Phil Tang Photos.</p><div class="sponsors">${list.map((o) => `<a class="sponsor" href="${esc(o.url)}" target="_blank" rel="noopener">
-      ${o.logo ? `<span class="org-logo"><img src="${esc(o.logo)}" alt="" loading="lazy"></span>` : ''}<b>${esc(o.name)}</b><span class="sponsor-url">${esc(siteName(o.url))}</span></a>`).join('')}</div>` : '<p>There are no sponsors yet.</p>'}</div>`;
+      ${o.logo ? `<span class="org-logo"><img src="${esc(o.logo)}" alt="" loading="lazy"></span>` : ''}<b>${esc(o.name)}</b><span class="sponsor-url">${esc(siteName(o.url))}</span></a>`).join('')}</div>` : '<p>There are no partners yet.</p>'}</div>`;
   }
   // ---- The Marketplace page: everything for sale now, and what this visitor already has
   function paintMarket() {

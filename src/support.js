@@ -1,5 +1,5 @@
 // Organizations an admin lists: "Help me support these organizations" on the Marketplace page, with donations through
-// Stripe, and the Sponsors page (logo, name and website only). They share one table, told apart by `kind`.
+// Stripe, and the Partners page (logo, name and website only). They share one table, told apart by `kind`.
 //
 //  * The money goes to the site owner's own Stripe account, like every other payment here. Passing it on is up to the
 //    owner; the admin page shows what was given to each organization.
@@ -27,7 +27,7 @@ export async function recordDonation(db, session) {
 export const noteRefund = (db, ref, refunded) => db.prepare('UPDATE donations SET refunded = ?2 WHERE ref = ?1 AND refunded != ?2').bind(ref, refunded).run();
 
 const orgs = async (db, kind = 'support') => (await db.prepare('SELECT id, name, url, description, logo FROM support_orgs WHERE kind = ?1 ORDER BY sort, name').bind(kind).all()).results;
-/** What the Sponsors page shows. */
+/** What the Partners page shows. */
 export const sponsorList = async (db) => (await orgs(db, 'sponsor')).map(({ name, url, logo }) => ({ name, url, logo }));
 async function amounts(db) {
   try { const a = JSON.parse(await db.prepare("SELECT value FROM docs WHERE name = 'support'").first('value'))?.amounts; if (a?.length === 4) return a; } catch { /* not set */ }
@@ -109,7 +109,7 @@ export default function setupSupport(app, { requireVisitor, requireAdmin, track,
       url = u.href;
     }
     const kind = b.kind === 'sponsor' ? 'sponsor' : 'support';
-    if (kind === 'sponsor' && !url) throw new PayError(400, 'Enter the sponsor\'s website, so the logo and name can link to it.');
+    if (kind === 'sponsor' && !url) throw new PayError(400, 'Enter the partner\'s website, so the logo and name can link to it.');
     if (logo && !LOGO.test(logo)) throw new PayError(400, 'Upload the logo again.');
     if (b.id) {
       const r = await db.prepare('UPDATE support_orgs SET name = ?2, url = ?3, description = ?4, logo = ?5 WHERE id = ?1 AND kind = ?6').bind(String(b.id), name, url, description, logo, kind).run();

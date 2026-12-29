@@ -554,11 +554,11 @@
     </section>
 
     <section class="card" style="margin-top:20px" id="sponsorCard" data-admin-only>
-      <h2>Sponsors</h2>
-      <p class="hint" style="margin:0 0 14px">Organizations that support you, shown on their own <a href="/#sponsors" target="_blank">Sponsors page</a> below Marketplace in the album list. The logo, name and web address all open their website. With none listed, the page isn't in the list.</p>
+      <h2>Partners</h2>
+      <p class="hint" style="margin:0 0 14px">Organizations that support you, shown on their own <a href="/#partners" target="_blank">Partners page</a> below Marketplace in the album list. The logo, name and web address all open their website. With none listed, the page isn't in the list.</p>
       <ul class="sup-list" id="spoList"></ul>
       <form id="spoForm" class="sup-form" autocomplete="off">
-        <h3 id="spoFormTitle">Add a sponsor</h3>
+        <h3 id="spoFormTitle">Add a partner</h3>
         <div class="sup-grid">
           <div class="sup-logo-box"><button type="button" class="sup-logo" id="spoLogoPick" title="Choose a logo"><span id="spoLogoShow">Add logo</span></button>
             <input type="file" id="spoLogoFile" accept="image/*" hidden><button type="button" class="link-btn" id="spoLogoClear" hidden>Remove logo</button></div>
@@ -567,7 +567,7 @@
             <div class="row"><label for="spoUrl">Website</label><input type="text" id="spoUrl" maxlength="500" placeholder="example.com" required spellcheck="false"></div>
           </div>
         </div>
-        <div class="form-actions"><button class="btn primary" type="submit" id="spoSave">Add sponsor</button><button class="btn" type="button" id="spoCancel" hidden>Cancel</button><span id="spoMsg"></span></div>
+        <div class="form-actions"><button class="btn primary" type="submit" id="spoSave">Add partner</button><button class="btn" type="button" id="spoCancel" hidden>Cancel</button><span id="spoMsg"></span></div>
       </form>
     </section>
     </div>
@@ -1759,8 +1759,8 @@
         editing = o?.id || '';
         $(P + 'Name').value = o?.name || ''; $(P + 'Url').value = o?.url || ''; if (!sponsor) $(P + 'Desc').value = o?.description || '';
         drawSupLogo(o?.logo || '');
-        $(P + 'FormTitle').textContent = o ? `Edit ${o.name}` : `Add ${sponsor ? 'a sponsor' : 'an organization'}`;
-        $(P + 'Save').textContent = o ? 'Save changes' : `Add ${sponsor ? 'sponsor' : 'organization'}`;
+        $(P + 'FormTitle').textContent = o ? `Edit ${o.name}` : `Add ${sponsor ? 'a partner' : 'an organization'}`;
+        $(P + 'Save').textContent = o ? 'Save changes' : `Add ${sponsor ? 'partner' : 'organization'}`;
         $(P + 'Cancel').hidden = !o;
       }
       $(P + 'LogoPick').addEventListener('click', () => $(P + 'LogoFile').click());
@@ -1795,7 +1795,7 @@
         if (act === 'edit') { supFill(o); $(P + 'Form').scrollIntoView({ block: 'center' }); $(P + 'Name').focus({ preventScroll: true }); return; }
         try {
           if (act === 'remove') {
-            if (!confirm(sponsor ? `Remove ${o.name} from the Sponsors page?` : `Remove ${o.name} from the Marketplace? What was given to it stays on record.`)) return;
+            if (!confirm(sponsor ? `Remove ${o.name} from the Partners page?` : `Remove ${o.name} from the Marketplace? What was given to it stays on record.`)) return;
             showSupport(await api('DELETE', `/api/admin/support/orgs/${encodeURIComponent(o.id)}`));
             if (editing === o.id) supFill(null);
           } else {
