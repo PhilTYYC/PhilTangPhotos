@@ -930,6 +930,19 @@ app.get('/api/dropbox/list', requireVisitor, requireUnlocked, requireShown, requ
   return c.json({ ...result, entries, admin: true, insideHidden: isHidden(link, p) });
 }));
 
+// The picture for an album on the welcome screen: its first photo that isn't hidden, looking in the first few folders
+// when there is none at the top. Not in Activity: nobody opened the album.
+app.get('/api/dropbox/cover', requireVisitor, requireUnlocked, requireDropbox, wrap(async (c) => {
+  const link = await linkById(c, c.req.query('id')), queue = [''];
+  for (let looked = 0; queue.length && looked < 5; looked++) {
+    const entries = (await listFolder(c, link, queue.shift())).entries.filter((e) => !isHidden(link, e.path));
+    const photo = entries.find((e) => e.type === 'file' && e.kind === 'image');
+    if (photo) return c.json({ path: photo.path, rev: photo.rev || '' });
+    queue.push(...entries.filter((e) => e.type === 'folder').map((e) => e.path));
+  }
+  return c.json({ path: '' });
+}));
+
 // ---------------------------------------------------------------- premium visitors: slide shows and edited downloads
 app.get('/api/premium/media', requireVisitor, requirePremiumOrStaff, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
   const link = await linkById(c, c.req.query('id'));

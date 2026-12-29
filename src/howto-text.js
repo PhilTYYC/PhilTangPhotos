@@ -17,7 +17,9 @@ export const DEFAULT_HOWTO = `
 <h2>Finding photos</h2>
 <h3>Browse the albums</h3>
 <p>Albums are listed by year. Press a year or group to open it, then press an album. Folders inside an album open the same way, and the path above the photos takes you back.</p>
-<p>On a phone, the list folds away when you open an album. Tap the thin bar at the top to bring it back.</p>
+<p>On a phone, the list is folded away so you can see the page. Tap the thin bar at the top, <b>Browse albums</b> on the first screen, to open it. It folds away again when you open an album.</p>
+<h3>See the latest albums</h3>
+<p>The first screen shows the three newest albums, by event date. Press one to open it. Press the site name at the top to come back to that screen.</p>
 <h3>Filter the list</h3>
 <p>Open <b>Filters</b> above the list. You can search by name, place or event, choose a date range, and pick an event type, category, league, team, location or city. Category, team, location and file type let you tick more than one. <b>Clear all</b> shows every album again.</p>
 <p><b>File type</b> shows only photos, videos or other kinds of file inside the album you open.</p>

@@ -353,12 +353,12 @@
 
   function updatePaneBar() {
     const l = current?.link;
-    $('paneBarText').textContent = l ? `${l.alias}${l.date ? ' · ' + fmtDate(l.date) : ''}` : aboutOpen ? PAGES[pageKey].title : '';
-    $('hidePane').hidden = !l && !aboutOpen; // the pane can only be hidden once something is selected
-    if (!l && !aboutOpen) setPaneCollapsed(false);
+    $('paneBarText').textContent = l ? `${l.alias}${l.date ? ' · ' + fmtDate(l.date) : ''}` : aboutOpen ? PAGES[pageKey].title : 'Browse albums';
+    $('hidePane').hidden = !links.length; // nothing to come back to while the albums load, or without any
+    if (!l && !aboutOpen) setPaneCollapsed(isPhone.matches && links.length > 0); // phones: the welcome screen shows first, with the list one tap away
   }
   function setPaneCollapsed(on) {
-    if (on && !current && !aboutOpen) return;
+    if (on && !current && !aboutOpen && !links.length) return;
     leftPane.classList.toggle('collapsed', on);
     $('paneBar').setAttribute('aria-expanded', String(!on));
     $('hidePane').setAttribute('aria-expanded', String(!on));
@@ -408,7 +408,7 @@
       pull = null;
       if (!isPhone.matches || e.touches.length !== 1 || lbIndex >= 0) return;
       const collapsed = leftPane.classList.contains('collapsed');
-      if (!collapsed && (fromBar || !current && !aboutOpen)) return; // nothing picked yet: the pane can't be hidden
+      if (!collapsed && (fromBar || !links.length)) return; // no albums yet: the pane can't be hidden
       if (collapsed && !fromBar && !atTop()) return; // pulling down further into the album just scrolls back up
       pull = { x: e.touches[0].clientX, y: e.touches[0].clientY, opening: collapsed, active: false };
     };
@@ -1916,6 +1916,11 @@
   })();
 
   // ------------------------------------------------------------ events
+  $('viewer').addEventListener('click', (e) => {
+    const link = links.find((l) => l.id === e.target.closest('button[data-latest]')?.dataset.latest);
+    if (link) openLink(link, '', '', true);
+    else if (e.target.closest('button[data-browse]')) { setPaneCollapsed(false); scrollTo({ top: 0, behavior: 'smooth' }); } // phones only: elsewhere the list is always there
+  });
   $('linkList').addEventListener('click', (e) => {
     if (e.target.closest('button[data-custom-show]')) { premiumUi?.openCustom(); return; }
     if (e.target.closest('button[data-recap]')) { premiumUi?.openRecap?.(); return; }
@@ -2497,6 +2502,7 @@
     fillMonths();
     refresh();
     if (!alertsFromHash()) openFromHash();
+    if (!current && !aboutOpen) { paintLatest(); updatePaneBar(); }
     checkShares();
     finishPayReturn();
   }
@@ -2542,9 +2548,32 @@
   }
   // Back to the start: no album picked.
   const homeHtml = $('viewer').innerHTML;
+  // Welcome screen, below the introduction: the newest albums by event date, with a photo from each (not for locked ones).
+  const LATEST = 3, covers = new Map(); // album id -> promise of { path, rev }
+  function paintLatest() {
+    const intro = $('viewer').querySelector('.site-intro');
+    $('viewer').querySelector('.latest')?.remove();
+    const newest = links.filter((l) => l.date).sort((a, b) => b.date.localeCompare(a.date) || a.alias.localeCompare(b.alias)).slice(0, LATEST);
+    if (!intro || !newest.length) return;
+    intro.insertAdjacentHTML('afterend', `<section class="latest" aria-labelledby="latestTitle"><h2 id="latestTitle">Latest albums</h2><div class="latest-row">${newest.map((l) => `
+      <button type="button" class="latest-card" data-latest="${esc(l.id)}"><span class="latest-pic" aria-hidden="true">${l.locked && !l.unlocked ? '🔒' : '🖼'}</span>
+        <span class="latest-text"><span class="latest-name">${lockIcon(l)}${esc(l.alias)}</span><span class="latest-meta">${esc([fmtDate(l.date), l.location].filter(Boolean).join(' · '))}</span></span></button>`).join('')}</div><button type="button" class="btn latest-all" data-browse>Browse all albums</button></section>`);
+    if (!config.dropboxApi) return;
+    for (const l of newest) if (!l.locked || l.unlocked) paintCover(l.id, $('viewer').querySelector(`[data-latest="${CSS.escape(l.id)}"] .latest-pic`));
+  }
+  async function paintCover(id, box) {
+    if (!covers.has(id)) covers.set(id, fetch('/api/dropbox/cover?' + new URLSearchParams({ id })).then((r) => (r.ok ? r.json() : Promise.reject(new Error()))));
+    let cover;
+    try { cover = await covers.get(id); } catch { covers.delete(id); return; } // the picture symbol stays
+    if (!cover.path || !box.isConnected) return;
+    const img = new Image();
+    img.alt = ''; img.draggable = false;
+    img.onload = () => { box.textContent = ''; box.append(img); box.classList.toggle('wm', !clean); };
+    img.src = '/api/dropbox/thumb?' + new URLSearchParams({ id, path: cover.path, size: 'w256h256', v: cover.rev, p: '1' }); // the grid's smallest size, so no image transformation
+  }
   function showHome() {
     if (lbIndex >= 0) closeLightbox();
-    if (aboutOpen) { leaveAbout(); $('viewerBar').hidden = true; $('viewer').innerHTML = homeHtml; renderList(); updatePaneBar(); return; }
+    if (aboutOpen) { leaveAbout(); $('viewerBar').hidden = true; $('viewer').innerHTML = homeHtml; paintLatest(); renderList(); updatePaneBar(); return; }
     if (!current) return;
     current = null;
     loadToken++; // ignore a folder still loading
@@ -2553,6 +2582,7 @@
     renderList();
     $('viewerBar').hidden = true;
     $('viewer').innerHTML = homeHtml;
+    paintLatest();
     updatePaneBar();
   }
   window.addEventListener('popstate', () => { if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
