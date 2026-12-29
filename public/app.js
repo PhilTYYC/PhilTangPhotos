@@ -217,8 +217,10 @@
     // The About me and FAQ pages: always the last nodes of the tree.
     const aboutNode = Object.entries(PAGES).filter(([k]) => k !== 'terms' || termsState.on || isAdmin).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
+    // Visitors without Premium: what it is. (With it, its own entries are there instead.)
+    const premNode = premium ? '' : '<li class="page-node"><button type="button" class="album" data-premium-info><div class="alias"><span aria-hidden="true">💎</span> Premium</div></button></li>';
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
-    const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
+    const socialNode = premNode + (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
     const showNode = lists.map((l) => `<li class="fav-node list-node${['', ' list-sub', ' list-sub deep'][levelOf(l)]}"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
         <div class="alias"><span class="list-ico" aria-hidden="true">☰</span> ${esc(l.name)} <span class="node-count">${withSubs(l)}</span></div></button></li>`).join('')
@@ -1795,6 +1797,7 @@
     $('lbName').title = item.name;
     $('lbPos').textContent = `${i + 1} / ${mediaItems.length}`;
     $('lbSize').textContent = item.size != null ? `  ·  ${fmtSize(item.size)}` : '';
+    $('lbPrem').hidden = premium || !['image', 'video'].includes(item.kind);
     $('lbEdit').hidden = !premiumUi || (item.kind === 'video' && !premiumUi.openVideo);
     $('lbEdit').title = item.kind === 'video' ? 'Trim, slow down or save a frame' : 'Edit and download';
     $('lbEdit').setAttribute('aria-label', $('lbEdit').title);
@@ -1923,6 +1926,7 @@
   });
   $('linkList').addEventListener('click', (e) => {
     if (e.target.closest('button[data-custom-show]')) { premiumUi?.openCustom(); return; }
+    if (e.target.closest('button[data-premium-info]')) { openPremium(); return; }
     if (e.target.closest('button[data-recap]')) { premiumUi?.openRecap?.(); return; }
     if (e.target.closest('button[data-list-new]')) { newList().then((l) => { if (l) openList(l.id, true); }); return; }
     const lo = e.target.closest('button[data-list-open]');
@@ -2939,7 +2943,7 @@
     : s.renews ? `Unlimited, renews ${subDate(s.ends)}` : `Unlimited until ${subDate(s.ends)}`);
   function openSub() {
     const s = credits.subscription, paid = s.source === 'stripe';
-    $('buyError').textContent = ''; $('buyTitle').textContent = 'Your subscription'; $('buyIntro').textContent = subText(s) + (s.status === 'past_due' ? '' : '.');
+    $('buyPrem').hidden = true; $('buyError').textContent = ''; $('buyTitle').textContent = 'Your subscription'; $('buyIntro').textContent = subText(s) + (s.status === 'past_due' ? '' : '.');
     $('buyPlan').hidden = !paid; $('buyPacks').innerHTML = '';
     $('buyPlan').innerHTML = paid ? '<button class="btn primary" type="button" data-manage>Manage subscription</button>' : '';
     $('buyNote').textContent = 'Includes unlimited downloads, premium features and photos without the watermark.' + (paid ? ' Cancel, change your card or see receipts on Stripe\'s secure page. If you cancel, you keep everything until the end date.' : '');
@@ -2954,7 +2958,7 @@
     catch (err) { $('buyError').textContent = err.message; b.disabled = false; }
   });
   function openBuy(reason) {
-    $('buyError').textContent = ''; $('buyTitle').textContent = 'Buy downloads';
+    $('buyError').textContent = ''; $('buyTitle').textContent = 'Buy downloads'; $('buyPrem').hidden = premium;
     const plan = credits.plan; // only sent when the subscription is for sale
     $('buyPlan').hidden = !plan;
     $('buyPlan').innerHTML = plan ? `<button class="buy-pack buy-plan" type="button" data-subscribe><span><b>Unlimited</b> for a year<small>Unlimited downloads, premium features and no watermarks. Renews every year at ${esc(plan.price)} ${esc(plan.currency)} until you cancel; cancel any time and keep it until the year ends.</small></span><span>${esc(plan.price)}</span></button>` : '';
@@ -2969,6 +2973,32 @@
     $('buyModal').hidden = false;
   }
   const closeBuy = () => { $('buyModal').hidden = true; };
+  // ---- What Premium includes, for visitors without it: from the list, an open photo and the window to buy downloads
+  function openPremium() {
+    closeBuy();
+    $('premAsk').textContent = credits.plan ? 'Get Unlimited for a year' : 'Ask about Premium';
+    $('premModal').hidden = false;
+    $('premAsk').focus();
+  }
+  const closePremium = () => { $('premModal').hidden = true; };
+  $('buyPremMore').addEventListener('click', openPremium);
+  $('lbPrem').addEventListener('click', openPremium);
+  $('premClose').addEventListener('click', closePremium);
+  $('premModal').addEventListener('click', (e) => { if (e.target === $('premModal')) closePremium(); });
+  addEventListener('keydown', (e) => { // before the photo underneath gets the key
+    if ($('premModal').hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closePremium(); }
+    if (/^(Escape|Arrow)/.test(e.key)) e.stopImmediatePropagation();
+  }, true);
+  $('premAsk').addEventListener('click', () => {
+    closePremium();
+    if (credits.plan) return openBuy('');
+    if (lbIndex >= 0) closeLightbox();
+    if (!$('helpSubject').value) $('helpSubject').value = 'Premium';
+    openHelp();
+    $('helpMessage').focus();
+  });
+  $('premHow').addEventListener('click', () => { closePremium(); if (lbIndex >= 0) closeLightbox(); openAbout(true, 'howto'); });
   $('buyClose').addEventListener('click', closeBuy);
   $('buyModal').addEventListener('click', (e) => { if (e.target === $('buyModal')) closeBuy(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buyModal').hidden) closeBuy(); });

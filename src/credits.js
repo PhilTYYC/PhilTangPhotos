@@ -87,8 +87,8 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
   /** Photos without the watermark: admins, and visitors with their own Unlimited (ticked or subscribed). Premium alone keeps the
    *  watermark, and a domain rule set to Unlimited covers downloads only. */
   const isUnmarked = async (c) => Boolean(c.get('isAdmin') || (c.get('visitor') && await isUnlimited(c.env.DB, c.get('visitor'))));
-  /** Premium features (slide shows and the photo editor): admins, visitors with Premium ticked, and visitors with their
-   *  own Unlimited allowance. Neither this nor isUnmarked depends on "Charge for downloads". */
+  /** Premium (its features, and unlimited downloads: see access): admins, visitors with Premium ticked, and visitors with
+   *  their own Unlimited allowance. Neither this nor isUnmarked depends on "Charge for downloads". */
   async function isPremium(c) {
     if (c.get('isAdmin')) return true;
     const email = c.get('visitor');
@@ -102,7 +102,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
     if (c.get('isAdmin')) return { mode: 'admin' };
     const email = c.get('visitor');
     if (!email) return { mode: 'credits', balance: 0 };
-    if (await isUnlimited(c.env.DB, email)) return { mode: 'unlimited' };
+    if (await isPremium(c)) return { mode: 'unlimited' }; // Premium or their own Unlimited
     const rule = domainRuleFor(email, p.domainRules);
     if (rule?.unlimited) return { mode: 'domain', domain: rule.domain };
     return { mode: 'credits', balance: await balanceOf(c.env.DB, email) };

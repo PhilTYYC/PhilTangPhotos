@@ -44,7 +44,7 @@ export const DEFAULT_HOWTO = `
 <p>The number at the top shows how many downloads you have left. Each photo or video uses one. Downloading the same file again is free.</p>
 <h3>Buy more downloads</h3>
 <p>Press the number of downloads at the top, then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
-<p>If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
+<p>Premium members have unlimited downloads. If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
 
 <h2>Favorites and collections</h2>
 <p>A collection is your own named set of photos and videos, such as "Grad video". It can hold files from many albums. The photos also stay in their albums.</p>
@@ -87,11 +87,10 @@ export const DEFAULT_HOWTO = `
 <p>Open the same window and press <b>Change</b> or <b>Remove</b>. Every email also has a link that turns them off.</p>
 
 <h2>Premium features</h2>
-<p>Every topic in this section needs Premium. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, use the Help button.</p>
+<p>Premium gives you unlimited downloads and everything in this section. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, press <b>Premium</b> below the albums, then <b>Ask about Premium</b>.</p>
 <ul>
 <li>Premium alone keeps the watermark on the photos shown on the site, and in slide shows. With your own Unlimited account the watermark is gone there too.</li>
 <li>Unlimited downloads that come with a school or organization email cover downloads only, not Premium features.</li>
-<li>Anything you save from an original photo or video counts as one download of that file, unless you already downloaded it.</li>
 </ul>
 <h3>Play a slide show (Premium)</h3>
 <ol>
@@ -133,7 +132,7 @@ export const DEFAULT_HOWTO = `
 <li>Choose a whole year or one month, the paper and a title. The arrows change which photo goes with which month.</li>
 <li>Press <b>Print or save as PDF</b>.</li>
 </ol>
-<p>Full-size photos look best in print, and each counts as one download. Preview quality doesn't use any downloads.</p>
+<p>Full-size photos look best in print.</p>
 <h3>Find a person by their face (Premium)</h3>
 <ol>
 <li>Open a photo where the person's face is sharp and turned to the camera, and press the magnifying glass button.</li>
@@ -152,7 +151,8 @@ export const DEFAULT_HOWTO = `
 <li>Press one or more players on the team. Press a player twice to mark the other team in red, which helps tell them apart.</li>
 <li>Press <b>Search</b>.</li>
 </ol>
-<p>This compares jersey colours. It doesn't read names or numbers, so teams in similar colours, referees and fans can appear too. You can save uniforms for a team and use them again from <b>Find person</b>.</p>
+<p>This compares jersey colours. It doesn't read names or numbers, so teams in similar colours, referees and fans can appear too.</p>
+<p>To use a uniform again, mark the players, pick the team and the event type, and press <b>Save uniform</b>. The event type starts as the one for the open album, and a team can have a different uniform saved for each, such as football and rugby. Saved uniforms appear under <b>Find person</b> in any album. They stay on that device.</p>
 
 <h2>Getting help</h2>
 <h3>Send a message</h3>

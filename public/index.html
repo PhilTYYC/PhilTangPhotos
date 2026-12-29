@@ -47,7 +47,7 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <link rel="stylesheet" href="/styles.css?v=3861fb31c4" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=3e4714391d" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -185,6 +185,7 @@
       <button class="btn icon-btn" id="lbShare" type="button" aria-label="Share link" title="Share link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg></button>
       <button class="btn icon-btn" id="lbFace" type="button" aria-label="Find a person or team" title="Find this person or team in other photos" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5"/><circle cx="10.5" cy="8.3" r="2"/><path d="M6.8 14a3.8 3.8 0 0 1 7.4 0"/></svg></button>
       <button class="btn icon-btn" id="lbMake" type="button" aria-label="Make a phone wallpaper" title="Make a phone wallpaper" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></button>
+      <button class="btn lb-prem" id="lbPrem" type="button" aria-label="Edit, slide shows and more with Premium" title="Edit, slide shows and more with Premium" hidden><span aria-hidden="true">💎</span><span class="lb-prem-text">Edit with Premium</span></button>
       <button class="btn icon-btn" id="lbEdit" type="button" aria-label="Edit and download" title="Edit and download" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
       <a class="btn icon-btn" id="lbDownload" aria-label="Download" title="Download"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></a>
       <button class="btn icon-btn" id="lbClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
@@ -268,8 +269,28 @@
       <p id="buyIntro">Each download is the full-resolution original. Downloading a file you've already got again is free.</p>
       <div id="buyPlan" hidden></div>
       <div class="buy-packs" id="buyPacks"></div>
+      <p class="buy-prem" id="buyPrem" hidden>Premium members have unlimited downloads. <button class="link-btn" type="button" id="buyPremMore">See what Premium includes</button></p>
       <p class="hint" id="buyNote"></p>
       <div class="error" id="buyError" role="alert"></div>
+    </div>
+  </div>
+  <!-- what Premium is, for visitors without it -->
+  <div class="gate buy" id="premModal" role="dialog" aria-modal="true" aria-labelledby="premTitle" hidden>
+    <div class="gate-card">
+      <button class="buy-close" id="premClose" type="button" aria-label="Close" title="Close">×</button>
+      <div class="gate-brand">Phil Tang <span>Photos</span></div>
+      <h2 id="premTitle">What Premium includes</h2>
+      <ul class="prem-list">
+        <li><b>Unlimited downloads</b>, with no packs to buy</li>
+        <li><b>Photo editor:</b> crop, filters, light and colour, background blur</li>
+        <li><b>Slide shows</b> from any mix of albums, and season recaps</li>
+        <li><b>Find a person or team</b> across an album, by face or uniform</li>
+        <li><b>Phone wallpapers</b> and <b>printable calendars</b></li>
+        <li><b>Video clips</b> in slow motion, and photos from a video</li>
+      </ul>
+      <p class="hint">Photos you view on the site still show the watermark. The original files you download don't.</p>
+      <button class="btn primary" type="button" id="premAsk">Ask about Premium</button>
+      <button class="link-btn" type="button" id="premHow">How each one works</button>
     </div>
   </div>
   <!-- terms of use: asked once before downloading -->
@@ -307,10 +328,10 @@
 
   <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
   <script src="/studio.js?v=33e8c47cad" onerror="ptpRetry(this)"></script>
-  <script src="/faces.js?v=040c8d64b3" onerror="ptpRetry(this)"></script>
+  <script src="/faces.js?v=5694c87587" onerror="ptpRetry(this)"></script>
   <script src="/share.js?v=e7c704e281" onerror="ptpRetry(this)"></script>
   <script src="/alerts.js?v=50d92f5ace" onerror="ptpRetry(this)"></script>
   <script src="/premium.js?v=1f8b078a14" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=9e11fcb108" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=5e8f844daa" onerror="ptpRetry(this)"></script>
 </body>
 </html>

@@ -217,8 +217,9 @@
     q('[data-agree]').addEventListener('change', () => { paintScope(); drawSaved(); });
 
     // ---- saved faces and uniforms: { name, pic (a small picture), d: [several views] }, in this browser, per visitor.
-    // A uniform's name is its team; its views (home, away, front, back) are packed as text to take less room.
-    const KEY = () => `ptp_${mode === 'face' ? 'faces' : 'uniforms'}_${app.who()}`, MOST = 30, VIEWS = { face: 8, uniform: 12 };
+    // A uniform's name is its team, and sport the event type (a school wears something else in each sport; ones saved before
+    // that was asked have none). Its views (home, away, front, back) are packed as text to take less room.
+    const KEY = () => `ptp_${mode === 'face' ? 'faces' : 'uniforms'}_${app.who()}`, MOST = { face: 30, uniform: 50 }, VIEWS = { face: 8, uniform: 12 };
     const readSaved = () => { try { return JSON.parse(localStorage.getItem(KEY())) || []; } catch { return []; } };
     const packed = (d) => d.map((part) => btoa(String.fromCharCode(...part))), unpacked = (d) => d.map((part) => Uint8Array.from(atob(part), (x) => x.charCodeAt(0)));
     // The teams a uniform can be saved for: the album's own, or every team when the album has all of them (or none listed).
@@ -226,7 +227,12 @@
       const l = app.links().find((x) => x.id === item.linkId), own = app.albumRealTeams(l), every = (l?.teams || []).length > own.length;
       return own.length && !every ? [...own].sort((a, b) => a.localeCompare(b)) : app.teams();
     }
-    const savedFor = (name) => saved.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+    const savedFor = (name, sport) => saved.find((x) => same(x.name, name) && same(x.sport, sport));
+    const label = (x) => (x.sport ? `${x.name} · ${x.sport}` : x.name);
+    const albumSport = () => (app.links().find((x) => x.id === item.linkId)?.eventType || '').trim();
+    // Every event type on the site, once each, however it was typed.
+    const sports = () => [...new Map([...app.links().map((l) => (l.eventType || '').trim()), albumSport()].filter(Boolean).map((t) => [t.toLowerCase(), t])).values()].sort((a, b) => a.localeCompare(b));
     function writeSaved() { try { localStorage.setItem(KEY(), JSON.stringify(saved)); return true; } catch { err('This browser would not store it (private browsing, or its storage is full).'); return false; } }
     function drawSaved() {
       if (d.hidden) return;
@@ -239,46 +245,49 @@
     }
     // The teams of the open album come first. Clicking one: look for it, then the other team (red), then neither.
     function drawUniforms() {
-      const box = q('.fc-saved'), teams = albumTeams(), was = q('[data-for]')?.value || '', any = [...marks.values()].includes(true), here = (x) => teams.some((n) => n.toLowerCase() === x.name.toLowerCase());
+      const box = q('.fc-saved'), teams = albumTeams(), was = q('[data-for]')?.value || '', any = [...marks.values()].includes(true);
+      // The album's own event type, unless another was picked in this album.
+      const old = q('[data-sport]'), sport = old && old.dataset.sport === item.linkId ? old.value : albumSport();
+      const here = (x) => (teams.some((n) => same(n, x.name)) ? (same(x.sport, albumSport()) ? 2 : 1) : 0);
       const to = teams.includes(was) ? was : teams.length === 1 ? teams[0] : '';
       box.hidden = !(saved.length || any);
-      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved uniforms</span>${saved.map((x, i) => [x, i]).sort((a, b) => here(b[0]) - here(a[0]) || a[0].name.localeCompare(b[0].name)).map(([x, i]) => { const v = using.get(i);
-        return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${esc(x.name)}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${esc(x.name)}`}"><img alt="" src="${esc(x.pic)}">${esc(x.name)} <small title="Uniforms saved for ${esc(x.name)}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${esc(x.name)}" title="Forget these uniforms">×</button></span>`; }).join('')}` : '')
-        + (any ? `<form class="fc-new"><select data-for aria-label="Team this uniform belongs to"><option value="">Pick the team…</option>${teams.map((x) => { const n = savedFor(x)?.d.length; return `<option value="${esc(x)}"${x === to ? ' selected' : ''}>${esc(x)}${n ? ` (${n} saved)` : ''}</option>`; }).join('')}</select><button type="submit" class="btn"${to ? '' : ' disabled'}>Save uniform${[...marks.values()].filter(Boolean).length > 1 ? 's' : ''}</button></form>` : '');
+      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved uniforms</span>${saved.map((x, i) => [x, i]).sort((a, b) => here(b[0]) - here(a[0]) || label(a[0]).localeCompare(label(b[0]))).map(([x, i]) => { const v = using.get(i), name = esc(label(x));
+        return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${name}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${name}`}"><img alt="" src="${esc(x.pic)}">${name} <small title="Uniforms saved for ${name}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${name}" title="Forget these uniforms">×</button></span>`; }).join('')}` : '')
+        + (any ? `<form class="fc-new"><select data-for aria-label="Team this uniform belongs to"><option value="">Pick the team…</option>${teams.map((x) => { const n = savedFor(x, sport)?.d.length; return `<option value="${esc(x)}"${x === to ? ' selected' : ''}>${esc(x)}${n ? ` (${n} saved)` : ''}</option>`; }).join('')}</select><select data-sport="${esc(item.linkId)}" aria-label="Event type this uniform is for"><option value="">Pick the event type…</option>${sports().map((x) => `<option value="${esc(x)}"${same(x, sport) ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select><button type="submit" class="btn"${to && sport ? '' : ' disabled'}>Save uniform${[...marks.values()].filter(Boolean).length > 1 ? 's' : ''}</button></form>` : '');
       for (const x of box.querySelectorAll('button, select')) if (busy) x.disabled = true;
     }
     async function saveUniforms() {
-      const team = q('[data-for]').value, picks = [...marks].filter(([, yes]) => yes).map(([i]) => faces[i]), alive = () => !d.hidden && mode === 'uniform', it = item;
-      if (busy || !team || !picks.length || !picture) return;
-      let x = savedFor(team);
-      if (!x && saved.length >= MOST) return err(`You can save uniforms for up to ${MOST} teams. Forget one first.`);
+      const team = q('[data-for]').value, sport = q('[data-sport]').value, picks = [...marks].filter(([, yes]) => yes).map(([i]) => faces[i]), alive = () => !d.hidden && mode === 'uniform', it = item;
+      if (busy || !team || !sport || !picks.length || !picture) return;
+      let x = savedFor(team, sport);
+      if (!x && saved.length >= MOST.uniform) return err(`You can save up to ${MOST.uniform} teams, counting each event type. Forget one first.`);
       err('');
       const pic = await picture.catch(() => null);
       if (!pic || !alive() || it !== item) return;
       if (!x) {
         const f = picks[0], c = document.createElement('canvas'), W = pic.width, H = pic.height, side = Math.min(f.w * W * 1.1, f.h * H, W, H); c.width = c.height = 72;
         c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, f.y * H)), side, side, 0, 0, 72, 72);
-        saved.push(x = { name: team, pic: c.toDataURL('image/jpeg', 0.8), d: [] });
+        saved.push(x = { name: team, sport, pic: c.toDataURL('image/jpeg', 0.8), d: [] });
       }
       const all = [...x.d.map((v) => JSON.stringify(v))]; let n = 0;
       for (const f of picks) { const v = JSON.stringify(packed(f.d)); if (!all.includes(v)) { all.push(v); n++; } } // the same player saved twice counts once
       x.d = all.slice(-VIEWS.uniform).map((v) => JSON.parse(v));
       if (!writeSaved()) { saved = readSaved(); using.clear(); return drawBoxes(); }
       drawSaved();
-      app.notice(n ? `${team}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the away jersey, and the back of each, from other photos.` : `Already saved for ${team}.`);
+      app.notice(n ? `${label(x)}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the away jersey, and the back of each, from other photos.` : `Already saved for ${label(x)}.`);
     }
     q('.fc-saved').addEventListener('click', (e) => {
       const use = e.target.closest('[data-use]'), forget = e.target.closest('[data-forget]');
       if (busy || !(use || forget)) return;
       if (forget) {
         const i = Number(forget.dataset.forget);
-        if (!confirm(mode === 'uniform' ? `Forget every uniform saved for ${saved[i].name} on this device?` : `Forget ${saved[i].name} and every face saved for them on this device?`)) return;
+        if (!confirm(mode === 'uniform' ? `Forget every uniform saved for ${label(saved[i])} on this device?` : `Forget ${saved[i].name} and every face saved for them on this device?`)) return;
         saved.splice(i, 1); using.clear(); writeSaved();
       } else if (mode === 'uniform') { const i = Number(use.dataset.use); if (!using.has(i)) using.set(i, true); else if (using.get(i)) using.set(i, false); else using.delete(i);
       } else { const i = Number(use.dataset.use); if (using.has(i)) using.delete(i); else using.set(i, true); marks.clear(); ask(); }
       drawBoxes(); if (use) q(`[data-use="${use.dataset.use}"]`)?.focus();
     });
-    q('.fc-saved').addEventListener('change', (e) => { if (e.target.matches('[data-for]')) { drawSaved(); q('[data-for]')?.focus(); } else if (e.target.matches('[data-person]')) { drawSaved(); q(e.target.value ? '[data-person]' : '[data-name]')?.focus(); } });
+    q('.fc-saved').addEventListener('change', (e) => { if (e.target.matches('[data-for], [data-sport]')) { const which = e.target.matches('[data-for]') ? '[data-for]' : '[data-sport]'; drawSaved(); q(which)?.focus(); } else if (e.target.matches('[data-person]')) { drawSaved(); q(e.target.value ? '[data-person]' : '[data-name]')?.focus(); } });
     q('.fc-saved').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (mode === 'uniform') return saveUniforms();
@@ -289,7 +298,7 @@
       if (must && !q('[data-agree]').checked) return;
       if (f.clear === false && !confirm("This face is blurry or turned away. Saving it would make searches for this person find more wrong people. Save it anyway?")) return;
       if (old && Math.min(...old.d.map((x) => faceDistance(x, f.d))) > 0.6 && !confirm(`This face doesn't look much like the ones saved for ${old.name}. Add it anyway?`)) return;
-      if (!old && saved.length >= MOST) return err(`You can save up to ${MOST} people. Forget one first.`);
+      if (!old && saved.length >= MOST.face) return err(`You can save up to ${MOST.face} people. Forget one first.`);
       err('');
       try { await app.sendJson('/api/premium/log', 'POST', { kind: 'face_saved', id: item.linkId, path: item.path, ...(must ? { confirmed: true } : {}) }); } catch (x) { if (must) return err(x.message); }
       const pic = await picture.catch(() => null);
@@ -314,7 +323,7 @@
     const UNCLEAR = "This face is blurry or turned away, so the search may find the wrong people. A photo where it's sharper and facing the camera works better.";
     const pickedUnclear = () => mode === 'face' && [...marks.keys()].some((i) => faces[i]?.clear === false);
     function drawBoxes() {
-      const any = [...marks.values()].includes(true), names = [...using].filter(([, yes]) => yes).map(([i]) => saved[i].name);
+      const any = [...marks.values()].includes(true), names = [...using].filter(([, yes]) => yes).map(([i]) => label(saved[i]));
       q('[data-hint]').textContent = mode === 'uniform' ? (any ? `Looking for ${names.length ? `${names.join(' or ')}, and ` : ''}the uniforms marked. Click more players on the team to improve it, or click one twice to mark the other team (red).` : names.length ? `Looking for ${names.join(' or ')}. Click a saved uniform twice to mark it as the other team (red).` : item.path ? 'Click one or more players on the team to look for.' : 'Pick one or more saved uniforms to look for.')
         : names.length ? `Looking for ${names.join(' or ')}.` : !item.path ? 'Pick one or more saved faces to look for.' : !any ? 'Click the person to look for.' : faces.length > 1 ? 'Looking for the person marked. Click another to change.' : 'Looking for this person.';
       q('.fc-boxes').innerHTML = [...faces.keys()].sort((a, b) => faces[b].w * faces[b].h - faces[a].w * faces[a].h).map((i) => [faces[i], i]) // the smallest on top, so each can be clicked
