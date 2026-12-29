@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prepare faces · Phil Tang Photos</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <meta name="theme-color" content="#111214">
+  <meta name="robots" content="noindex, nofollow">
+  <script>
+  // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
+  // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
+  window.ptpRetry = function (el) {
+    var n = Number(el.getAttribute('data-try') || 0);
+    if (n >= 5 || !el.parentNode) return;
+    var attr = el.tagName === 'LINK' ? 'href' : 'src';
+    var url = el.getAttribute(attr).replace(/[?&]try=\d+/, '');
+    setTimeout(function () {
+      var c = document.createElement(el.tagName);
+      for (var i = 0; i < el.attributes.length; i++) c.setAttribute(el.attributes[i].name, el.attributes[i].value);
+      c.setAttribute('data-try', String(n + 1));
+      c.setAttribute(attr, url + (url.indexOf('?') < 0 ? '?' : '&') + 'try=' + (n + 1));
+      if (c.tagName === 'SCRIPT') c.async = false;
+      el.parentNode.replaceChild(c, el);
+    }, 250 * (n + 1) * (0.75 + Math.random() / 2));
+  };
+  // The same safety net for everything else, opening other pages included (public/sw.js).
+  if ('serviceWorker' in navigator) (function go(n) { // its own file can be refused too: try again
+    navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
+  })(0);
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=ac1a20086d" onerror="ptpRetry(this)">
+  <style>
+    html, body { height: auto; }
+    .mk-wrap { max-width: 1000px; margin: 0 auto; padding: 24px 16px 60px; }
+    .mk-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .mk-bar .sp { flex: 1; } .mk-bar .btn:disabled { opacity: .5; cursor: default; }
+    .mk-list { border: 1px solid var(--line); border-radius: var(--radius); max-height: 55vh; overflow: auto; }
+    .mk-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+    .mk-row.now { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
+    .mk-row label { display: contents; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); cursor: pointer; }
+    .mk-row b { font-weight: 500; overflow-wrap: anywhere; }
+    .mk-row small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .mk-row input { width: 16px; height: 16px; accent-color: var(--accent); }
+    .mk-state { text-align: right; font-size: 12px; color: var(--muted); max-width: 230px; }
+    .mk-state b { display: block; font-size: 13px; }
+    .mk-state .done { color: #7fc48a; } .mk-state .part { color: var(--accent); } .mk-state .bad { color: var(--danger); }
+    .mk-prog { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
+    .mk-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    .mk-total { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; flex-wrap: wrap; }
+    #pfAlbum { margin-top: 14px; }
+    .mk-log { margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--danger); max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+    .mk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0 0 12px; }
+    .mk-stats div { background: var(--panel-2); border-radius: 6px; padding: 10px 12px; }
+    .mk-stats dt { color: var(--muted); font-size: 12px; } .mk-stats dd { margin: 2px 0 0; font-size: 16px; }
+    @media (max-width: 640px) { .mk-state { max-width: 120px; } }
+  </style>
+</head>
+<body class="admin-page">
+  <header class="site-header">
+    <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
+    <nav><a href="/admin">← Back to admin</a></nav>
+  </header>
+  <main class="mk-wrap">
+    <section class="card" id="pfLogin" hidden><h2>Prepare faces</h2><p>Only admins can use this page. <a href="/admin">Sign in on the admin page</a>, then come back here.</p></section>
+    <div id="pfMain" hidden>
+      <section class="card" id="pfRun" hidden>
+        <div class="mk-total"><b id="pfHead" aria-live="polite"></b><span class="hint" style="margin:0" id="pfTime"></span></div>
+        <div class="mk-prog" role="progressbar" aria-label="All photos" aria-valuemin="0" aria-valuemax="100" id="pfBar"><i></i></div>
+        <div id="pfAlbum" hidden>
+          <div class="mk-total"><span id="pfAlbumName"></span><span class="hint" style="margin:0" id="pfAlbumTime"></span></div>
+          <div class="mk-prog" role="progressbar" aria-label="This album" aria-valuemin="0" aria-valuemax="100" id="pfAlbumBar"><i></i></div>
+        </div>
+        <p class="hint" id="pfAwake"></p>
+        <ul class="mk-log" id="pfLog" hidden></ul>
+      </section>
+      <section class="card">
+        <h2>Prepare faces</h2>
+        <p class="hint" style="margin:-6px 0 14px">Finds the faces in your photos ahead of time, so <b>Find a person</b> is quick, on phones above all. Run it on a computer, and again when you add photos to an album.
+          It keeps a small picture of each clear face with the site. Only people who may search can load those, and comparing them still happens on the visitor's own device. Your photos are never changed.</p>
+        <dl class="mk-stats">
+          <div><dt>Photos prepared</dt><dd id="pfPhotos">–</dd></div>
+          <div><dt>Faces found</dt><dd id="pfFaces">–</dd></div>
+          <div><dt>Storage used</dt><dd id="pfBytes">–</dd></div>
+        </dl>
+        <div class="mk-bar">
+          <button class="btn" type="button" id="pfAll">Select all</button>
+          <button class="btn" type="button" id="pfNew" title="Every album that isn't fully prepared yet">Select all unprepared</button>
+          <button class="btn" type="button" id="pfNone">Clear all</button>
+          <button class="btn" type="button" id="pfRecheck" title="Looks at every album in Dropbox again, to find photos added since">Re-check all albums</button>
+          <span class="hint" style="margin:0" id="pfCount" aria-live="polite"></span>
+          <span class="sp"></span>
+          <button class="btn primary" type="button" id="pfStart" disabled>Start</button>
+          <button class="btn danger" type="button" id="pfStop" hidden>Stop</button>
+        </div>
+        <label class="check" style="margin:0 0 12px"><input type="checkbox" id="pfFull"> Look in the full-size originals (finds smaller faces, but takes several times longer)</label>
+        <div class="mk-list" id="pfList"></div>
+        <p class="hint error" id="pfMsg" role="alert"></p>
+      </section>
+    </div>
+  </main>
+  <script src="/prepare.js?v=fc4a133860" onerror="ptpRetry(this)"></script>
+</body>
+</html>

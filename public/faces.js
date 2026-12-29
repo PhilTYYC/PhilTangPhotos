@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const PARTS = '?v=59ffbd307b'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
+  const PARTS = '?v=daf1deebb5'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
   // A computer has the memory and the connection for full-size photos and many at once; phones and tablets go easier.
   const roomy = matchMedia('(any-pointer: fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) && (navigator.deviceMemory || 8) >= 8;
   const AT_ONCE = roomy ? 25 : 6; // photos on their way or being looked at
@@ -25,6 +25,23 @@
     }
   }
 
+  // ---- faces found ahead of time by the site's owner (src/faceprep.js), in packs: small pictures, only to be compared.
+  async function getPack(q, alive, signal) {
+    for (let n = 0; ; n++) {
+      try {
+        const r = await fetch('/api/premium/faces/pack?' + new URLSearchParams(q), { signal });
+        if (r.ok) {
+          const buf = await r.arrayBuffer(), len = new DataView(buf).getUint32(0), { photos } = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
+          let at = 4 + len;
+          return photos.map((p) => ({ name: p.n, rev: p.v, pics: p.f.map((size) => buf.slice(at, at += size)) }));
+        }
+        if (r.status < 500) return [];
+      } catch { /* cut off: once more */ }
+      if (n >= 4 || !alive()) return []; // those photos are searched the slow way
+      await wait(800 * (n + 1));
+    }
+  }
+
   // ---- looking: done by a few background workers (find-worker.js), so the page stays quick. Faces are found by the graphics
   // chip, which two keep busy (a third makes it no faster); uniforms by the processor.
   const TOOLS = { face: 'PtpFaces', uniform: 'PtpUniforms' };
@@ -32,7 +49,9 @@
   const pools = {}, jobs = new Map(); let lastId = 0;
   function newWorker(p) {
     const w = { on: new Worker('/find-worker.js' + PARTS), busy: new Set() };
-    w.on.onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; settle(w, j); if (data.error) j.no(new Error(data.error)); else j.ok(data); next(p); };
+    w.on.onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; settle(w, j); if (data.error) j.no(new Error(data.error)); else j.ok(data);
+      if (/graphics memory/.test(data.error || '')) return w.fail(); // the device took its graphics chip away: a new worker gets it back
+      next(p); };
     // It broke, or gave no answer for very long: another takes its place.
     w.fail = () => { w.on.terminate(); p.workers = p.workers.filter((x) => x !== w); for (const j of [...w.busy]) { settle(w, j); j.no(new Error('This photo could not be looked at.')); } if (p.closed) return;
       if (++p.broken <= 5) { p.workers.push(newWorker(p)); return next(p); }
@@ -66,13 +85,15 @@
         w.on.onerror = () => w.fail();
         if (mode === 'face' && got !== 'webgl') throw new Error('no graphics in workers');
         for (let n = !roomy ? 1 : mode === 'face' ? 2 : Math.max(2, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2))); p.workers.length < n;) p.workers.push(newWorker(p));
-        return { how: got, drop, clear: () => { for (const j of p.line.splice(0)) j.no(new Error(STOPPED)); }, look: (blob, close) => ask(p, { blob, close }) };
+        return { how: got, drop, clear: () => { for (const j of p.line.splice(0)) j.no(new Error(STOPPED)); }, look: (blob, close) => { p.used = true; return ask(p, { blob, close }); }, describe: (faces) => ask(p, { faces }),
+          // Phones: what looking for faces left in the graphics memory would slow the comparing down, so a new worker does that.
+          fresh() { if (roomy || !p.used || p.closed || p.workers.some((x) => x.busy.size)) return; p.used = false; for (const x of p.workers) x.on.terminate(); p.workers = p.workers.map(() => newWorker(p)); } };
       } catch { drop(); }
       // Older browsers: one photo after the other, in the page itself.
       if (!window.PtpFaces?.find) await script('/face-core.js' + PARTS);
       if (mode === 'uniform' && !window.PtpUniforms) await script('/uniforms.js' + PARTS);
       const core = window.PtpFaces, tool = window[TOOLS[mode]], f = await tool.load(roomy); let line = Promise.resolve();
-      return { how: mode === 'face' ? core.graphics() : '', drop() {}, clear() {}, look: (blob, close) => (line = line.catch(() => {}).then(async () => {
+      return { how: mode === 'face' ? core.graphics() : '', drop() {}, clear() {}, fresh() {}, describe: (x) => (line = line.catch(() => {}).then(async () => ({ got: await core.describe(f, x) }))), look: (blob, close) => (line = line.catch(() => {}).then(async () => {
         const pic = await createImageBitmap(blob).catch(() => null);
         if (!pic) return { unreadable: true };
         try { return { got: await tool.find(f, pic, core.parts(pic, close)) }; } finally { pic.close(); await wait(0); }
@@ -127,7 +148,7 @@
     // marks: which of the people in the photo were clicked: true = look for them, false = the other team (uniforms only).
     // looked: people already found per photo, so that changing the examples doesn't mean going through the photos again.
     // Until the page is closed.
-    let mode = 'face', folder = '', listing = null, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
+    let mode = 'face', folder = '', listing = null, packs = [], left = 1, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
     const originals = () => app.staff() || app.clean(); // Premium alone: always the copies (the server sees to it too)
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
@@ -157,7 +178,7 @@
       q('[data-list]').hidden = !app.canList();
       const img = q('.fc-photo img'), stage = document.querySelector('#lbStage img');
       img.src = stage?.src || '';
-      listing = null; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
+      listing = null; packs = []; left = 1; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
       listPhotos().catch(() => {}); // a search tries again
       await setMode(mode);
     }
@@ -166,11 +187,15 @@
     function listPhotos() {
       const l = app.links().find((x) => x.id === item.linkId), it = item, at = folder.toLowerCase();
       return (listing ||= (async () => {
-        const r = await fetch('/api/premium/media?' + new URLSearchParams({ id: it.linkId, path: folder }));
+        const query = new URLSearchParams({ id: it.linkId, path: folder });
+        const [r, ready] = await Promise.all([fetch('/api/premium/media?' + query), fetch('/api/premium/faces?' + query).then((x) => (x.ok ? x.json() : []), () => [])]);
         if (!r.ok) throw new Error('Could not list the photos.');
         const all = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: it.linkId, album: l?.alias || '', albumDate: l?.date || '',
           inside: x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))).toLowerCase() !== at }));
+        const done = new Map(ready.flatMap((p) => p.photos.map(([name, rev]) => [`${p.path}/${name}`, rev])));
+        for (const x of all) x.ready = Boolean(x.rev) && done.get(x.path.toLowerCase()) === x.rev;
         if (item === it) {
+          packs = ready; left = all.filter((x) => !x.ready).length; paintClose();
           const n = all.filter((x) => x.inside).length, own = all.length - n, box = q('[data-deep]');
           box.closest('label').hidden = !n; box.checked = n > 0 && (deep || !own);
           q('[data-inside]').textContent = `Include all the folders inside it (${n.toLocaleString()} more photo${n === 1 ? '' : 's'})`;
@@ -178,6 +203,8 @@
         return all;
       })().catch((e) => { if (item === it) listing = null; throw e; }));
     }
+    // No use where every photo's faces were found ahead of time (left: photos where they weren't).
+    const paintClose = () => { q('[data-close]').closest('label').hidden = mode === 'face' && !left && !(roomy && originals()); };
     q('[data-deep]').addEventListener('change', (e) => { deep = e.target.checked; });
     async function setMode(to) {
       mode = to;
@@ -187,7 +214,7 @@
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       [near.min, near.max] = m.near; near.value = m.near[0] + m.near[1] - m.near[2];
-      q('[data-small]').textContent = `Look closer${roomy && originals() ? ', in the full-size originals' : ''} (slower${roomy && originals() ? ' and downloads much more' : ''}, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
+      q('[data-small]').textContent = `Look closer${roomy && originals() ? ', in the full-size originals' : ''} (slower${roomy && originals() ? ' and downloads much more' : ''}, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note; paintClose();
       q('.fc-res').hidden = true; q('.fc-unclear').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); q('.fc-saved').replaceChildren(); drawSaved();
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
       if (!item.path) {
@@ -361,6 +388,56 @@
         const files = (await listPhotos()).filter((x) => !x.inside || q('[data-deep]').checked);
         if (!alive()) return;
         let i = 0, done = 0, fresh = 0;
+        // How close the closest one in a photo is, leaving out those that look more like the other team.
+        const judge = (x, got) => {
+          seen++;
+          let far = 9;
+          for (const o of got) {
+            if (o.clear === false) continue; // too unclear to compare
+            const to = (yes) => Math.min(9, ...want.filter((w) => w.yes === yes).map((w) => m.distance(w.d, o.d))), v = to(true);
+            if (v < far && v < to(false)) far = v;
+          }
+          if (far <= m.near[1] / 100) { found.push({ ...x, far, key: `${x.linkId}|${x.path}` }); return true; }
+          return false;
+        };
+        const remember = (x, got) => { if (looked.size >= 4000) looked.delete(looked.keys().next().value); looked.set(memo(x), got); };
+        // Photos whose faces were found ahead of time go first: only the comparing is left. (Not when a computer is asked to
+        // look closer in the originals: that finds more.)
+        let slow = files;
+        if (mode === 'face' && !(look && roomy && originals())) {
+          const by = new Map(files.filter((x) => x.ready && !known(x)).map((x) => [x.path.toLowerCase(), x])), line = packs.filter((p) => p.photos.some(([n]) => by.has(`${p.path}/${n}`)));
+          const after = new Set(), total = by.size;
+          const compare = async (group) => {
+            const pics = group.flatMap((g) => g.pics);
+            let d;
+            for (let n = 0; !d; n++) try { d = pics.length ? (await f.describe(pics)).got : []; } catch { if (n >= 2 || !alive()) return; } // searched the slow way
+            if (!alive()) return;
+            let n = 0, any = false;
+            for (const { x, pics: own } of group) { const got = own.map(() => ({ d: d[n++], clear: true })); remember(x, got); after.add(x); any = judge(x, got) || any; done++; }
+            if (any) drawResults();
+            say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched`);
+          };
+          if (total) f.fresh();
+          if (total) say(`0 of ${files.length.toLocaleString()} photos searched`);
+          const jobs = [];
+          await Promise.all(Array.from({ length: 3 }, async () => {
+            while (line.length && alive()) {
+              const p = line.shift(), got = await getPack({ id: item.linkId, path: p.path, pack: p.id }, alive, signal);
+              let group = [], n = 0;
+              for (const g of got) {
+                const x = by.get(`${p.path}/${g.name}`);
+                if (!x || x.rev !== g.rev) continue;
+                group.push({ x, pics: g.pics }); n += g.pics.length;
+                if (n >= 24) { jobs.push(compare(group)); group = []; n = 0; }
+              }
+              if (group.length) jobs.push(compare(group));
+              if (jobs.length > 8) await Promise.all(jobs.splice(0, 4)); // not every pack in memory at once
+            }
+          }));
+          await Promise.all(jobs);
+          if (!alive()) return;
+          slow = files.filter((x) => !after.has(x));
+        }
         const t0 = Date.now(), tell = () => {
           const secs = (Date.now() - t0) / 1000 / Math.max(1, fresh) * (files.length - done);
           say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched${fresh > 9 && done < files.length ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left)` : ''}`);
@@ -368,8 +445,8 @@
         tell();
         // Many photos are on their way at once; the workers take each as it arrives.
         const lane = async () => {
-          while (i < files.length && alive()) {
-            const x = files[i++];
+          while (i < slow.length && alive()) {
+            const x = slow[i++];
             try {
               let got = known(x);
               if (!got) {
@@ -379,19 +456,10 @@
                 if (!alive()) return;
                 if (!r.got) throw new Error('unreadable');
                 got = r.got.map((o) => ({ d: o.d, clear: o.clear }));
-                if (looked.size >= 4000) looked.delete(looked.keys().next().value);
-                looked.set(memo(x), got); fresh++;
+                remember(x, got); fresh++;
               } else if (done % 20 === 0) await wait(0); // lets the page breathe
               if (!alive()) return;
-              seen++;
-              // How close the closest one is, leaving out those that look more like the other team.
-              let far = 9;
-              for (const o of got) {
-                if (o.clear === false) continue; // too unclear to compare
-                const to = (yes) => Math.min(9, ...want.filter((w) => w.yes === yes).map((w) => m.distance(w.d, o.d))), v = to(true);
-                if (v < far && v < to(false)) far = v;
-              }
-              if (far <= m.near[1] / 100) { found.push({ ...x, far, key: `${x.linkId}|${x.path}` }); drawResults(); }
+              if (judge(x, got)) drawResults();
             } catch { if (!alive()) return; failed++; }
             done++; tell();
           }

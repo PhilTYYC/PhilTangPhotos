@@ -20,6 +20,7 @@ import { sendBackup, runScheduled, mailer } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
 import setupAlerts, { albumAdded } from './alerts.js';
 import setupMaker, { isReserved, isReservedName, previewPath, PREVIEW_DIR } from './maker.js';
+import setupFaces, { purgeFaces } from './faceprep.js';
 
 const app = new Hono();
 const body = (c) => c.req.json().catch(() => ({}));
@@ -898,9 +899,10 @@ app.put('/api/admin/links/:id', requireSection('links'), async (c) => {
 app.delete('/api/admin/links/:id', requireSection('links'), async (c) => {
   const db = c.env.DB;
   const [r] = await db.batch([db.prepare('DELETE FROM links WHERE id = ?1').bind(c.req.param('id')), bumpLinksVersion(db),
-    db.prepare('DELETE FROM preview_done WHERE link_id = ?1').bind(c.req.param('id'))]);
+    db.prepare('DELETE FROM preview_done WHERE link_id = ?1').bind(c.req.param('id')), db.prepare('DELETE FROM face_checks WHERE link_id = ?1').bind(c.req.param('id'))]);
   linksMem.links = null;
   if (!r.meta.changes) return c.json({ error: 'Not found.' }, 404);
+  c.executionCtx.waitUntil(purgeFaces(c.env).catch((e) => console.warn('clearing prepared faces failed', e.message)));
   return c.json({ ok: true });
 });
 
@@ -1576,6 +1578,8 @@ async function readyPreview(c, link, p, size) {
 }
 setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, normPath, dbxRpc, dbxContent, isImage: (name) => IMAGE_EXT.test(name),
   onChange: () => noPreviews.clear() });
+setupFaces(app, { requireAdmin, requireDropbox, requireSearch: [requireVisitor, requirePremiumOrStaff, requireUnlocked, requireShown], getLinks, linkById, inFolder, normPath, dbxRpc,
+  isImage: (name) => IMAGE_EXT.test(name), isHidden });
 
 const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
 // Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;

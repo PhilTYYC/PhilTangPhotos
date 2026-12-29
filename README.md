@@ -105,6 +105,17 @@ For visitors the settings button opens **Email subscriptions** (`public/alerts.j
 - Every email has a link that turns the alerts off without signing in. Blocked visitors get none. Alerts turned on and off show in Activity.
 - **News**: visitors tick *Email me news and announcements*. Admins write and send it under **News** on the admin page (**Send me a test** goes only to their own inbox). It uses the same sending limits; **Stop** cancels what hasn't gone out.
 
+## Prepare faces
+
+`/prepare` (admins only; the button is next to **Make previews**) finds the faces in the albums' photos ahead of time, so a search by face is quick, on phones above all. The page is `public/prepare.js`, the server part `src/faceprep.js`.
+
+- The admin's browser does the looking, in the same way and with the same workers as a search with **Look closer**, in 2048-pixel copies or, when ticked, the originals. It saves a JPEG of each clear face, up to 150 pixels, in R2 under `faces/`, in packs of up to 40 photos of one folder. `face_packs` and `face_photos` in D1 say which photos they cover.
+- A search downloads the packs and works out what the faces are compared by on the visitor's own device. No such numbers are ever sent or stored. Photos that aren't prepared are searched the old way.
+- Packs go only to visitors who may search, with the album's password, and without the faces of hidden photos.
+- A photo that changes has to be prepared again. **Re-check all albums**, or Start, notices new, changed and deleted photos, and takes out the faces of the last two. Removing an album takes out its faces, unless another album has the folder; so does **Remove** in the list.
+- A folder inside two albums is only done once. It needs the graphics chip, so an up-to-date Chrome or Edge on a computer.
+- Comparing works best in a worker that hasn't looked for faces (less graphics memory), so phones start a new one for it (`fresh` in `faces.js`).
+
 ## Make previews
 
 `/previews` (admins only; the button is above the Links table) saves watermarked copies of the photos, 2000 pixels on the longest side, in a folder named `preview` inside each Dropbox folder that has photos. The page is `public/previews.js`, the server part `src/maker.js`. The browser draws the pictures, from a 2048-pixel copy Dropbox makes, so no image transformations are used.

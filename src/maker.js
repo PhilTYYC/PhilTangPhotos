@@ -123,11 +123,12 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
 
   // A large copy to draw the watermark on: Dropbox's own, at least 2048 px on the longest side when the photo is that big.
   // Dropbox makes none for files over 20 MB; the browser can open a JPEG, PNG or WebP itself, so those are sent whole.
+  // full=1: the original ("Prepare faces" can look in those).
   app.get('/api/admin/maker/source', ...guard, wrap(async (c) => {
     const path = inFolder(await linkById(c, c.req.query('id')), photoPath(c.req.query('path')));
     let r;
     try {
-      r = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', size: 'w2048h1536', mode: 'fitone_bestfit' });
+      r = c.req.query('full') && /\.(jpe?g|png|webp)$/i.test(path) ? await dbxContent(c.env, 'files/download', { path }) : await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', size: 'w2048h1536', mode: 'fitone_bestfit' });
     } catch (e) {
       if (e.upstream !== 409 || /not_found/.test(e.message)) throw e;
       if (!/\.(jpe?g|png|webp)$/i.test(path)) return c.json({ error: 'Dropbox can\'t open this picture.' }, 422);

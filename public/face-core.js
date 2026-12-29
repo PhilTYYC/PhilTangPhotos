@@ -68,13 +68,14 @@
     }
     return areas;
   }
-  async function findFaces(f, pic, areas) {
+  const findFaces = (f, pic, areas, keep) => careful(f, () => facesIn(f, pic, areas, keep));
+  async function careful(f, work) {
     for (let n = 0; ; n++) {
       if (lost()) await restart(f);
       let out = null, bad = null, done = false;
       // Taken away halfway, the answer never comes: stop waiting for it.
       const untilLost = async () => { while (!done && !lost()) await wait(250); };
-      try { out = await Promise.race([facesIn(f, pic, areas), untilLost()]); } catch (e) { bad = e; }
+      try { out = await Promise.race([work(), untilLost()]); } catch (e) { bad = e; }
       done = true;
       if (!lost()) { if (bad) throw bad; return out; }
       if (n >= 2) throw new Error('This device ran out of graphics memory. Close other apps or tabs, reload the page and try again.');
@@ -113,7 +114,8 @@
   }
   // Faces are looked for in a copy of the size the finder works at, then each is cut out of the picture itself: a full-size
   // photo costs little more than a small one, and its faces keep all their detail.
-  async function facesIn(f, pic, areas) {
+  // keep ("Prepare faces"): gives small pictures of the clear ones (jpg) instead of what they are compared by.
+  async function facesIn(f, pic, areas, keep = false) {
     const W = pic.width, H = pic.height;
     const out = [], opts = new f.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 60 });
     for (const [x, y, w, h] of areas) {
@@ -133,13 +135,56 @@
         fresh.push([face, cut(pic, ux, uy, Math.max(1, Math.min(W, u.right) - ux), Math.max(1, Math.min(H, u.bottom) - uy), 150)]);
         out.push(face);
       }
-      // Four faces at once, always four: quicker than one by one, and a new number would have to be prepared for each time.
-      for (let i = 0; i < fresh.length; i += 4) {
-        const some = fresh.slice(i, i + 4), d = await f.nets.faceRecognitionNet.computeFaceDescriptor([0, 1, 2, 3].map((j) => (some[j] || some[0])[1]));
-        some.forEach(([face], j) => { face.d = d[j]; });
-      }
+      if (keep) { for (const [face, c] of fresh) if (face.clear) face.jpg = await (await jpeg(c)).arrayBuffer(); continue; }
+      const d = await describe(f, fresh.map((x) => x[1]));
+      fresh.forEach(([face], i) => { face.d = d[i]; });
     }
     return out;
   }
-  self.PtpFaces = { load: loadEngine, find: findFaces, parts, graphics: () => self.faceapi?.tf.getBackend() || '' };
+  const jpeg = (c) => (c.convertToBlob ? c.convertToBlob({ type: 'image/jpeg', quality: 0.92 }) : new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92)));
+  // What faces are compared by. Four at once, always four: quicker than one by one, and a new number would have to be
+  // prepared for each time.
+  async function describe(f, pics) {
+    const out = [];
+    for (let i = 0; i < pics.length; i += 4) {
+      const some = pics.slice(i, i + 4), d = await f.nets.faceRecognitionNet.computeFaceDescriptor([0, 1, 2, 3].map((j) => some[j] || some[0]));
+      some.forEach((_, j) => out.push(d[j]));
+    }
+    return out;
+  }
+  // The same for faces prepared ahead of time (src/faceprep.js): small JPEGs, up to 150 pixels. There are thousands of these,
+  // so the pixels go straight in, past the library's own canvases, and two lots of four are on their way at a time: about
+  // four times quicker, with the same answers.
+  const SIDE = 150, small = newCanvas(SIDE, SIDE), sg = small.getContext('2d', { willReadFrequently: true });
+  async function known(f, jpegs) {
+    const { tf } = f, net = f.nets.faceRecognitionNet, one = SIDE * SIDE * 3;
+    const pics = await Promise.all(jpegs.map((x) => createImageBitmap(new Blob([x], { type: 'image/jpeg' }))));
+    const lot = async (at) => {
+      const some = pics.slice(at, at + 4), px = new Float32Array(4 * one);
+      some.forEach((b, i) => {
+        const k = SIDE / Math.max(b.width, b.height), w = b.width * k, h = b.height * k; // in the middle, black around it, as the library does
+        sg.fillStyle = '#000'; sg.fillRect(0, 0, SIDE, SIDE); sg.drawImage(b, (SIDE - w) / 2, (SIDE - h) / 2, w, h);
+        const { data } = sg.getImageData(0, 0, SIDE, SIDE);
+        for (let p = 0, o = i * one; p < data.length; p += 4) { px[o++] = data[p]; px[o++] = data[p + 1]; px[o++] = data[p + 2]; }
+      });
+      const input = tf.tensor4d(px, [4, SIDE, SIDE, 3]), result = net.forwardInput({ toBatchTensor: () => input.clone() });
+      try { const d = await result.data(); return some.map((_, i) => d.slice(i * 128, i * 128 + 128)); } finally { input.dispose(); result.dispose(); }
+    };
+    // The limit for phones is just too low for this: the memory would be given back and asked for again all the time, four
+    // times slower. It needs about 140 MB, or 195 after looking for faces (so faces.js starts a new worker), and doesn't grow.
+    const KEY = 'WEBGL_DELETE_TEXTURE_THRESHOLD', env = tf.env(), was = env.get(KEY);
+    env.set(KEY, Math.max(was, 220 * 1024 * 1024));
+    try {
+      return await careful(f, async () => {
+        const out = [], going = [];
+        for (let at = 0; at < pics.length; at += 4) {
+          const p = lot(at); p.catch(() => {}); going.push(p);
+          if (going.length >= 2) out.push(...await going.shift());
+        }
+        for (const p of going) out.push(...await p);
+        return out;
+      });
+    } finally { env.set(KEY, was); for (const b of pics) b.close(); }
+  }
+  self.PtpFaces = { load: loadEngine, find: findFaces, describe: known, parts, graphics: () => self.faceapi?.tf.getBackend() || '' };
 })();
