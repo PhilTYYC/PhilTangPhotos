@@ -43,7 +43,7 @@ export const DEFAULT_HOWTO = `
 <h3>How downloads are counted</h3>
 <p>The number at the top shows how many downloads you have left. Each photo or video uses one. Downloading the same file again is free.</p>
 <h3>Buy more downloads</h3>
-<p>Press the number of downloads at the top, then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
+<p>Press <b>Marketplace</b> below the albums to see everything you can buy, or press the number of downloads at the top. Then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
 <p>Premium members have unlimited downloads. If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
 
 <h2>Favorites and collections</h2>

@@ -515,6 +515,9 @@ tr.blocked td { color: var(--muted); }
 .credits-chip.free { color: #7fc48a; border-color: rgba(127,196,138,.5); cursor: default; background: transparent; }
 .gate.buy { z-index: 120; }
 .gate.buy .gate-card { position: relative; }
+.market-have { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.market .buy-packs { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); max-width: 560px; } .market .market-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; max-width: 560px; margin: 14px 0 8px; }
+.market .prem-list { font-size: 15px; } .market button:disabled { opacity: .6; cursor: default; }
 .buy-prem { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.5; }
 .prem-list { margin: 0 0 14px; padding: 0 0 0 18px; text-align: left; font-size: 14px; line-height: 1.5; } .prem-list li { margin: 0 0 6px; }
 #premHow { display: block; margin: 12px auto 0; }

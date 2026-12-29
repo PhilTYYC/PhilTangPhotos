@@ -175,7 +175,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
       contact: settings.getSmtp().from || '',
       subscription: publicSubscription(sub),
       // Offered to visitors who don't have Unlimited already (or whose date, set by hand, is nearly here).
-      plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && email && !(await cannotSubscribe(c.env.DB, email))
+      plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && !(email && await cannotSubscribe(c.env.DB, email)) // the admin sees them too, but can't buy
         ? Object.keys(PLANS).filter((k) => p.plans[k].on).map((k) => ({ id: k, price: money(p.plans[k].priceCents, p.currency), currency: p.currency.toUpperCase() })) : [],
     });
   });

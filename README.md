@@ -147,6 +147,8 @@ Up to 25 photos are searched at the same time on a computer, 6 on a phone or tab
 
 ## How to page
 
+**Marketplace**, above the terms of use in the list, shows what is for sale now: it is drawn from the packs and subscriptions in Settings › Paid downloads (`paintMarket` in `public/app.js`), so there is nothing to write by hand.
+
 **How to**, under FAQ in the site's list, explains every visitor feature; headings that end in `(Premium)` get a Premium badge, and the list of topics is made from the headings. The words come from `src/howto-text.js` until an admin saves the page on the site, and after that from the saved page. Keep it up to date when a visitor feature changes.
 
 ## Terms of use

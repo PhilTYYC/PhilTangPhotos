@@ -43,6 +43,7 @@
     about: { title: 'About me', icon: '👤', placeholder: 'Write about yourself…' },
     faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
     howto: { title: 'How to use the site', short: 'How to', icon: '💡', placeholder: 'Write how to use the site…' },
+    market: { title: 'Marketplace', icon: '🛒', paint: () => paintMarket() }, // drawn from the prices in the settings, not written by hand
     terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
   let termsState = { on: false, needed: false };
@@ -2223,6 +2224,7 @@
     updatePaneBar();
     setFiltersOpen(false, false);
     if (isPhone.matches) { setPaneCollapsed(true); scrollToViewer(); }
+    if (PAGES[key].paint) return PAGES[key].paint();
     try {
       const res = await fetch('/api/page/' + key);
       if (!res.ok) throw new Error();
@@ -2858,6 +2860,7 @@
     const sub = credits.subscription;
     chip.title = m === 'credits' ? 'Buy more downloads' : sub ? subText(sub) : m === 'domain' ? `Unlimited for @${credits.domain} emails` : '';
     if (lbIndex >= 0) updateDownloadHint(mediaItems[lbIndex].path);
+    if (aboutOpen && pageKey === 'market') paintMarket();
   }
   // Ask the server whether this file would use a credit; if none left, offer to buy.
   // Always asked (not only when the page thinks downloads cost something): charging may have been
@@ -2949,28 +2952,74 @@
     $('buyNote').textContent = 'Includes unlimited downloads, premium features and photos without the watermark.' + (paid ? ' Cancel, change your card or see receipts on Stripe\'s secure page. If you cancel, you keep everything until the end date.' : '');
     $('buyModal').hidden = false;
   }
-  $('buyPlan').addEventListener('click', async (e) => {
+  // Pressing a subscription (or Manage) or a pack, in the window or on the Marketplace page; say shows what went wrong.
+  async function planClick(e, say) {
     const b = e.target.closest('[data-manage], [data-subscribe]');
     if (!b) return;
     if (b.matches('[data-subscribe]') && !(await mayDownload())) return;
-    b.disabled = true; $('buyError').textContent = '';
+    b.disabled = true; say('');
     try { location.href = (await sendJson(b.matches('[data-manage]') ? '/api/subscription/manage' : '/api/subscription/checkout', 'POST', { returnTo: location.hash, ...(b.dataset.subscribe ? { plan: b.dataset.subscribe } : {}) })).url; }
-    catch (err) { $('buyError').textContent = err.message; b.disabled = false; }
+    catch (err) { say(err.message); b.disabled = false; }
+  }
+  async function packClick(e, say) {
+    const b = e.target.closest('[data-pack]');
+    if (!b || !(await mayDownload())) return;
+    const all = b.parentElement.querySelectorAll('button');
+    all.forEach((x) => { x.disabled = true; });
+    b.classList.add('busy'); say('');
+    try { location.href = (await sendJson('/api/credits/checkout', 'POST', { packId: b.dataset.pack, returnTo: location.hash })).url; } // Stripe's payment page
+    catch (err) {
+      say(err.message);
+      all.forEach((x) => { x.disabled = false; });
+      b.classList.remove('busy');
+    }
+  }
+  const buyError = (m) => { $('buyError').textContent = m; };
+  $('buyPlan').addEventListener('click', (e) => planClick(e, buyError));
+  $('buyPacks').addEventListener('click', (e) => packClick(e, buyError));
+  const planCards = (plans) => plans.map((p) => `<button class="buy-pack buy-plan" type="button" data-subscribe="${esc(p.id)}"><span><b>Unlimited</b> ${p.id === 'month' ? 'monthly' : 'yearly'}<small>Renews every ${esc(p.id)} at ${esc(p.price)} ${esc(p.currency)} until you cancel.</small></span><span>${esc(p.price)}</span></button>`).join('');
+  const packCards = (packs) => packs.map((p) => `<button class="buy-pack" type="button" data-pack="${esc(p.id)}"><b>${p.credits}</b> downloads<span>${esc(p.price)}</span></button>`).join('');
+  const untilEnd = (plans) => `Cancel any time and keep it until the end of the ${plans.length > 1 ? 'month or year' : esc(plans[0].id)} you paid for.`;
+  const byEmail = () => `Buying downloads online isn't available yet.${credits.contact ? ` Email <a href="mailto:${esc(credits.contact)}?subject=${encodeURIComponent('Downloads – Phil Tang Photos')}">${esc(credits.contact)}</a> to arrange some.` : ''}`;
+  // ---- The Marketplace page: everything for sale now, and what this visitor already has
+  function paintMarket() {
+    const m = credits.mode, plans = credits.plans || [], packs = credits.packs || [], sub = credits.subscription, n = credits.balance || 0;
+    if (!credits.packs) { $('viewer').innerHTML = '<div class="notice"><p>Could not load the prices. Please reload the page.</p></div>'; return; }
+    const have = m === 'admin' ? 'This is what visitors see. Admins have everything already, so the buttons are off.'
+      : sub ? `${esc(subText(sub))}${sub.status === 'past_due' ? '' : '.'}`
+      : m === 'unlimited' || m === 'domain' ? 'You have unlimited downloads, so you don\'t need to buy any.'
+      : m === 'credits' ? `You have <b>${n}</b> download${n === 1 ? '' : 's'} left.` : 'Downloads are free right now.';
+    const features = document.querySelector('#premModal .prem-list').outerHTML;
+    const sections = [];
+    if (['credits', 'admin'].includes(m)) sections.push(`<h2>Download packs</h2><p>Each download is one full-resolution original, without the watermark. Downloading a file you already have again is free.</p>`
+      + (credits.canBuy && packs.length ? `<div class="buy-packs" data-packs>${packCards(packs)}</div>` : `<p>${byEmail()}</p>`));
+    if (plans.length) sections.push(`<h2>Unlimited subscription</h2><p>Everything in Premium, and no watermark on the photos you view on the site:</p>${features}<div class="market-plans">${planCards(plans)}</div><p class="hint">${untilEnd(plans)}</p>`);
+    else if (!premium || m === 'admin') sections.push(`<h2>Premium</h2>${features}<p>Premium isn't sold on the site yet. Send a message to ask about it.</p><p><button class="btn primary" type="button" data-ask-premium>Ask about Premium</button></p>`);
+    const online = credits.canBuy && (plans.length || (packs.length && ['credits', 'admin'].includes(m)));
+    $('viewer').innerHTML = `<div class="about-page market"><p class="market-have"><span>${have}</span>${sub?.source === 'stripe' ? ' <button class="btn" type="button" data-manage>Manage subscription</button>' : ''}</p>
+      <div class="error" data-market-error role="alert"></div>${sections.join('')}
+      <p class="hint">${online ? 'Secure payment by card, Apple Pay or Google Pay through Stripe. ' : ''}You pay for the download, not for the photo or video itself.${termsState.on ? ' <button class="link-btn" type="button" data-go-terms>Read the terms of use</button>' : ''}</p></div>`;
+    if (m === 'admin') $('viewer').querySelectorAll('[data-pack], [data-subscribe], [data-ask-premium]').forEach((b) => { b.disabled = true; });
+  }
+  $('viewer').addEventListener('click', (e) => {
+    if (!aboutOpen || pageKey !== 'market') return;
+    const say = (msg) => { const x = $('viewer').querySelector('[data-market-error]'); if (x) { x.textContent = msg; if (msg) x.scrollIntoView({ block: 'nearest' }); } };
+    if (e.target.closest('[data-ask-premium]')) askPremium();
+    else if (e.target.closest('[data-go-terms]')) openAbout(true, 'terms');
+    else { planClick(e, say); packClick(e, say); }
   });
   function openBuy(reason) {
     $('buyError').textContent = ''; $('buyTitle').textContent = 'Buy downloads'; $('buyPrem').hidden = premium;
     const plans = credits.plans || []; // the subscriptions for sale: monthly, yearly, both or none
     $('buyPlan').hidden = !plans.length;
-    $('buyPlan').innerHTML = plans.map((p) => `<button class="buy-pack buy-plan" type="button" data-subscribe="${esc(p.id)}"><span><b>Unlimited</b> ${p.id === 'month' ? 'monthly' : 'yearly'}<small>Renews every ${esc(p.id)} at ${esc(p.price)} ${esc(p.currency)} until you cancel.</small></span><span>${esc(p.price)}</span></button>`).join('')
-      + (plans.length ? `<p class="hint">Unlimited downloads, premium features and no watermarks. Cancel any time and keep it until the end of the ${plans.length > 1 ? 'month or year' : esc(plans[0].id)} you paid for.</p>` : '');
+    $('buyPlan').innerHTML = planCards(plans) + (plans.length ? `<p class="hint">Unlimited downloads, premium features and no watermarks. ${untilEnd(plans)}</p>` : '');
     $('buyIntro').textContent = (reason ? reason + ' ' : '') + 'Each download is the full-resolution original. Downloading a file you already have again is free.';
     const packs = credits.packs || [];
     $('buyPacks').innerHTML = credits.canBuy && packs.length
-      ? packs.map((p) => `<button class="buy-pack" type="button" data-pack="${esc(p.id)}"><b>${p.credits}</b> downloads<span>${esc(p.price)}</span></button>`).join('')
-      : '';
+      ? packCards(packs) : '';
     $('buyNote').innerHTML = credits.canBuy && packs.length
       ? 'Secure payment by card, Apple Pay or Google Pay through Stripe.'
-      : `Buying downloads online isn't available yet.${credits.contact ? ` Email <a href="mailto:${esc(credits.contact)}?subject=${encodeURIComponent('Downloads – Phil Tang Photos')}">${esc(credits.contact)}</a> to arrange some.` : ''}`;
+      : byEmail();
     $('buyModal').hidden = false;
   }
   const closeBuy = () => { $('buyModal').hidden = true; };
@@ -2995,33 +3044,19 @@
   $('premAsk').addEventListener('click', () => {
     closePremium();
     if (credits.plans?.length) return openBuy('');
+    askPremium();
+  });
+  function askPremium() {
     if (lbIndex >= 0) closeLightbox();
     if (!$('helpSubject').value) $('helpSubject').value = 'Premium';
     openHelp();
     $('helpMessage').focus();
-  });
+  }
   $('premHow').addEventListener('click', () => { closePremium(); if (lbIndex >= 0) closeLightbox(); openAbout(true, 'howto'); });
   $('buyClose').addEventListener('click', closeBuy);
   $('buyModal').addEventListener('click', (e) => { if (e.target === $('buyModal')) closeBuy(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buyModal').hidden) closeBuy(); });
   $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plans?.length) openBuy(''); });
-  $('buyPacks').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-pack]');
-    if (!b || !(await mayDownload())) return;
-    $('buyPacks').querySelectorAll('button').forEach((x) => { x.disabled = true; });
-    b.classList.add('busy');
-    try {
-      const r = await fetch('/api/credits/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ packId: b.dataset.pack, returnTo: location.hash }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.url) throw new Error(d.error || 'Could not start the payment.');
-      location.href = d.url; // Stripe's payment page
-    } catch (err) {
-      $('buyError').textContent = err.message;
-      $('buyPacks').querySelectorAll('button').forEach((x) => { x.disabled = false; });
-      b.classList.remove('busy');
-    }
-  });
 
   // Back from Stripe: /?paid=<session id>&r=<where they were>
   const payReturn = (() => {
