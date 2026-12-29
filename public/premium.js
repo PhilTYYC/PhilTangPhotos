@@ -68,6 +68,49 @@
     });
     return { m, curves };
   }
+  // Auto adjust: the light and colour settings a photo seems to need, worked out from its pixels (RGBA, w wide; only the
+  // part inside crop counts). Careful on purpose: it goes part of the way, and leaves a photo that is fine alone.
+  function autoAdjust(px, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
+    const x0 = Math.floor(crop.x * w), y0 = Math.floor(crop.y * h), x1 = Math.min(w, Math.ceil((crop.x + crop.w) * w)), y1 = Math.min(h, Math.ceil((crop.y + crop.h) * h));
+    const step = Math.max(1, Math.round(Math.sqrt((x1 - x0) * (y1 - y0) / 60000))), hist = new Float64Array(256);
+    let n = 0, chroma = 0, gn = 0, gr = 0, gg = 0, gb = 0, cx = 0, cy = 0, cl = 0;
+    for (let y = y0; y < y1; y += step) for (let x = x0; x < x1; x += step) {
+      const p = (y * w + x) * 4, r = px[p], g = px[p + 1], b = px[p + 2], hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      hist[Math.round(l)]++; n++; chroma += (hi - lo) / 255;
+      const c = (hi - lo) / hi, k = 1 - c / 0.45;
+      if (hi < 245 && l > 45 && k > 0) { // greyish parts show the colour of the light, the greyer the better
+        gn += k; gr += k * r / l; gg += k * g / l; gb += k * b / l;
+        const u = (r - b) / l, v = (2 * g - r - b) / l; cx += k * u; cy += k * v; cl += k * Math.hypot(u, v);
+      }
+    }
+    if (!n) return {};
+    const adj = {}, set = (k, v, lo, hi) => { v = Math.round(clamp(v, lo, hi)); if (Math.abs(v) >= 2) adj[k] = v; };
+    const at = (lut, part) => { let sum = 0; for (let i = 0; i < 256; i++) { sum += hist[i]; if (sum >= part * n) return (lut ? lut[i] : i) / 255; } return 1; };
+    const share = (lut, from, to) => { let sum = 0; for (let i = 0; i < 256; i++) { const v = (lut ? lut[i] : i) / 255; if (v >= from && v <= to) sum += hist[i]; } return sum / n; };
+    const curve = () => recipe(adj, 'none', 100)?.curves[1];
+    const grey = chroma / n < 0.025; // black and white already: only the light
+    const burnt = share(null, 0.98, 1);
+    if (!grey && gn / n > 0.03) {
+      const r = gr / gn, g = gg / gn, b = gb / gn;
+      const warm = (b - r) / (0.22 * r + 0.28 * b), a = (r * (1 + 0.22 * warm) + b * (1 - 0.28 * warm)) / 2, tint = (g - a) / (0.06 * a + 0.14 * g);
+      // Surer when all of them lean the same way (a yellow gym), less so when they differ (a scene with its own colours).
+      const agree = cl ? Math.hypot(cx, cy) / cl : 0, sure = Math.min(1, gn / n / 0.15) * clamp((agree - 0.45) / 0.45, 0, 1) * Math.max(0, 1 - burnt * 3) * 75;
+      set('warm', warm * sure, -45, 45); set('tint', tint * sure, -20, 20);
+    }
+    // Middle brightness towards the middle. Bright skies and dark gyms are partly meant to be that way.
+    const mid = clamp(at(null, 0.5), 0.02, 0.98), lit = at(null, 0.93) > 0.75; // lit: a bright subject on a dark background
+    const goal = mid + (0.45 - mid) * (mid > 0.45 ? 0.35 : lit ? 0.3 : 0.6);
+    if (mid < 0.36 || mid > 0.7) set('bright', -Math.log2(Math.log(goal) / Math.log(mid)) * 100, -25, burnt > 0.03 || lit ? 25 : 55);
+    let lut = curve();
+    set('shadows', (share(lut, 0, 0.12) - 0.1) * 100, 0, 30);
+    set('highlights', -(share(lut, 0.93, 1) - 0.02) * 200, -35, 0);
+    // Flat photos get more contrast, until the darkest and brightest parts nearly fill the range.
+    lut = curve();
+    const lo = at(lut, 0.005), hi = at(lut, 0.995);
+    if (hi - lo > 0.1) set('contrast', Math.min(0.94 / (hi - lo) - 1, (0.5 / Math.max(0.05, 0.5 - lo)) - 1 + 0.1, (0.5 / Math.max(0.05, hi - 0.5)) - 1 + 0.1) * 85, 0, 85);
+    if (!grey) set('sat', (0.24 - chroma / n) * 80, 0, 14);
+    return adj;
+  }
   function applyRecipe(src, dst, r) {
     if (!r) { if (src !== dst) dst.set(src); return; }
     const [a, b, c, d, e, f, g, h, i] = r.m, [R, G, B] = r.curves;
@@ -635,7 +678,8 @@
     // Works on the preview (quick); the full-size original is only fetched, changed and saved when Download is pressed.
     const OWN = ['strength', 'tilt', 'blur']; // sliders kept in E itself; the rest are in E.adj
     const RATIOS = [['free', 'Free'], ['orig', 'Original shape'], ['1', 'Square'], ['1.25', '4 × 5 / 8 × 10'], ['1.4', '5 × 7'], ['1.5', '4 × 6'], ['1.29412', '8.5 × 11'], ['1.77778', '16 × 9']];
-    const slider = (k, label, min = -100) => `<label class="ed-slider"><span>${label}</span><output data-out="${k}">0</output><input type="range" min="${min}" max="100" step="1" value="0" data-adj="${k}" aria-label="${label}"></label>`;
+    // A slider and its number, which can be typed as well.
+    const slider = (k, label, min = -100, max = 100, step = 1) => `<div class="ed-slider"><span>${label}</span><span class="ed-num"><input type="number" min="${min}" max="${max}" step="${step}" value="0" data-num="${k}" aria-label="${label}, number">${k === 'tilt' ? '°' : ''}</span><input type="range" min="${min}" max="${max}" step="${step}" value="0" data-adj="${k}" aria-label="${label}"></div>`;
     const ed = el(`<div class="ed" role="dialog" aria-modal="true" aria-label="Edit photo" hidden>
       <div class="ed-bar"><span class="ed-name"></span>
         <button class="btn" type="button" data-e="compare" title="Hold to see the photo without the changes">Hold to compare</button>
@@ -648,10 +692,10 @@
           <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
           <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
           <p class="hint ed-size"></p>
-          <label class="ed-slider"><span>Straighten</span><output data-out="tilt">0</output><input type="range" min="-15" max="15" step="0.1" value="0" data-adj="tilt" aria-label="Straighten"></label></section>
+          ${slider('tilt', 'Straighten', -15, 15, 0.1)}</section>
         <section><h3>My looks</h3><div class="ed-looks"></div><button class="btn" type="button" data-e="savelook">Save this look…</button></section>
         <section><h3>Filters</h3><div class="ed-filters"></div>${slider('strength', 'Filter strength', 0)}</section>
-        <section><h3>Light and colour</h3>${ADJUST.map(([k, t]) => slider(k, t)).join('')}</section>
+        <section><h3>Light and colour</h3><button class="btn ed-auto" type="button" data-e="auto" aria-pressed="false" title="Sets the sliders below to suit this photo">✨ Auto adjust</button>${ADJUST.map(([k, t]) => slider(k, t)).join('')}</section>
         <section><h3>Background blur</h3>${slider('blur', 'Blur', 0)}
           <div class="ed-brush" hidden><p class="hint">Not quite right? Paint on the photo to fix it.</p><div class="ed-croprow">
             <button class="btn" type="button" data-brush="keep" aria-pressed="false">Paint sharp</button><button class="btn" type="button" data-brush="blur" aria-pressed="false">Paint blurred</button></div>${slider('brush', 'Brush size', 5)}</div></section>
@@ -668,13 +712,13 @@
 
     async function openEditor(it) {
       const mine = ++edToken;
-      item = it; src = null; E = fresh(); busy = false; edDirty = false; mask = null; finding = false; setBrush('');
+      item = it; src = null; E = fresh(); auto = null; busy = false; edDirty = false; mask = null; finding = false; setBrush('');
       loadLooks().then((l) => { looks = l; drawLooks(); });
       eq('.ed-name').textContent = it.name;
       eq('.ed-stage .spinner').hidden = false; frame.hidden = true;
       status(''); ed.hidden = false; ed.classList.add('loading');
       eq('[data-e=save]').title = app.paysPerDownload() ? 'Uses 1 download, unless you already downloaded this photo' : '';
-      openLayer(() => { edToken++; ed.hidden = true; src = base = work = null; canvas.width = canvas.height = 1; }, (e) => { if (e.key === 'Escape') leaveEditor(); });
+      openLayer(() => { edToken++; ed.hidden = true; src = base = work = null; canvas.width = canvas.height = 1; }, (e) => { const t = document.activeElement; if (t?.dataset.num) { if (e.key === 'Enter' || e.key === 'Escape') t.blur(); } else if (e.key === 'Escape') leaveEditor(); });
       paintControls();
       try {
         const img = await loadImage(previewUrl(it), 3, () => mine === edToken);
@@ -734,9 +778,12 @@
     function paintControls() {
       ed.querySelectorAll('[data-adj]').forEach((r) => {
         const k = r.dataset.adj, v = OWN.includes(k) ? E[k] : k === 'brush' ? brushSize : E.adj[k] || 0;
-        r.value = v; eq(`[data-out="${k}"]`).textContent = k === 'tilt' ? `${v}°` : !OWN.includes(k) && k !== 'brush' && v > 0 ? `+${v}` : v;
+        r.value = v;
+        const num = eq(`[data-num="${k}"]`);
+        if (num !== document.activeElement) num.value = v; // not while it is being typed
       });
-      eq('[data-adj="strength"]').closest('label').hidden = E.filter === 'none';
+      eq('[data-e="auto"]').setAttribute('aria-pressed', String(autoOn()));
+      eq('[data-adj="strength"]').closest('.ed-slider').hidden = E.filter === 'none';
       eq('[data-e="ratio"]').value = E.ratio;
       eq('[data-e="flip"]').disabled = E.ratio === 'free' || E.ratio === 'orig' || E.ratio === '1';
       ed.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === E.filter)));
@@ -861,10 +908,29 @@
     });
     for (const t of ['pointerup', 'pointercancel']) cropBox.addEventListener(t, () => { drag = null; });
 
+    // Pressing Auto again puts the sliders back as they were.
+    let auto = null; // { was, now } the light and colour settings before and after
+    const sameAdj = (a, b) => ADJUST.every(([k]) => (a[k] || 0) === (b[k] || 0));
+    const autoOn = () => Boolean(auto && E && sameAdj(E.adj, auto.now));
+    function autoPress() {
+      if (autoOn()) { E.adj = auto.was; auto = null; status(''); }
+      else {
+        const now = autoAdjust(base.data, canvas.width, canvas.height, E.crop);
+        if (!Object.keys(now).length) return status('This photo already looks balanced, so Auto changed nothing.');
+        auto = { was: { ...E.adj }, now }; E.adj = { ...now };
+        status('');
+      }
+      edDirty = true; paintControls(); render();
+    }
     ed.addEventListener('input', (e) => {
-      const k = e.target.dataset.adj;
+      const typed = e.target.dataset.num, k = e.target.dataset.adj || typed;
       if (!k || !src) return;
-      const v = Number(e.target.value);
+      let v = Number(e.target.value);
+      if (typed) { // half-typed ("-") waits; too much counts as the most there is
+        if (e.target.value === '' || !Number.isFinite(v)) return;
+        const step = Number(e.target.step);
+        v = clamp(Number((Math.round(v / step) * step).toFixed(1)), Number(e.target.min), Number(e.target.max));
+      }
       if (k === 'brush') { brushSize = v; return paintControls(); }
       if (OWN.includes(k)) E[k] = v; else E.adj[k] = v;
       edDirty = true; paintControls();
@@ -873,6 +939,8 @@
       if (k === 'tilt' || k === 'blur') rebaseSoon(); else render();
     });
     let levelTimer = null;
+    ed.addEventListener('focusin', (e) => { if (e.target.dataset.num) e.target.select(); });
+    ed.addEventListener('focusout', (e) => { if (e.target.dataset.num && E) setTimeout(() => { if (E) paintControls(); }); }); // shows what is used
     // Double-click a slider to put it back.
     ed.addEventListener('dblclick', (e) => { const k = e.target.dataset.adj; if (!k || !src || k === 'brush') return; if (OWN.includes(k)) E[k] = k === 'strength' ? 100 : 0; else E.adj[k] = 0; paintControls(); rebaseSoon(); });
     ed.addEventListener('change', (e) => {
@@ -894,13 +962,14 @@
       if (un) return void dropLook(un);
       if (look) { E.filter = FILTERS.some(([n]) => n === look.filter) ? look.filter : 'none'; E.strength = look.strength; E.adj = { ...look.adj }; edDirty = true; paintControls(); return render(); }
       if (a === 'savelook') return void saveLook();
+      if (a === 'auto') return autoPress();
       if (f) { E.filter = f; E.strength = 100; edDirty = true; paintControls(); render(); }
       else if (a === 'flip') { E.tall = !E.tall; edDirty = true; fitCrop(); }
       else if (a === 'rotate') {
         const { x, y, w, h } = E.crop;
         E.rot = (E.rot + 1) % 4; E.crop = { x: 1 - y - h, y: x, w: h, h: w }; E.tall = !E.tall; edDirty = true;
         rebase();
-      } else if (a === 'reset') { E = fresh(); edDirty = false; mask = null; setBrush(''); paintControls(); rebase(); }
+      } else if (a === 'reset') { E = fresh(); auto = null; edDirty = false; mask = null; setBrush(''); paintControls(); rebase(); }
       else if (a === 'save') save();
     });
 
@@ -988,5 +1057,5 @@
     return api;
   }
 
-  window.PtpPremium = { create, recipe, applyRecipe };
+  window.PtpPremium = { create, recipe, applyRecipe, autoAdjust };
 })();

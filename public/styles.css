@@ -1007,7 +1007,11 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .ed-chip canvas { display: block; width: 100%; border-radius: 6px; border: 2px solid transparent; margin-bottom: 3px; box-sizing: border-box; }
 .ed-chip:focus-visible canvas { border-color: var(--text); }
 .ed-chip[aria-pressed="true"] { color: var(--text); } .ed-chip[aria-pressed="true"] canvas { border-color: var(--accent); }
-.ed-slider { display: grid; grid-template-columns: 1fr auto; font-size: 13px; margin-top: 10px; }
+.ed-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; font-size: 13px; margin-top: 10px; }
+.ed-num { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
+.ed-slider .ed-num input { grid-column: auto; width: 58px; box-sizing: border-box; margin: 0; padding: 3px 6px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; -moz-appearance: textfield; appearance: textfield; }
+.ed-num input::-webkit-inner-spin-button, .ed-num input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } .ed-slider .ed-num input:focus { outline: none; border-color: var(--accent); }
+@media (pointer: coarse) { .ed-slider .ed-num input { font-size: 16px; width: 64px; } } /* smaller text makes iPhones zoom in */
 .ed-slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ed-slider input { grid-column: 1 / -1; width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
 .ed-status { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 8px; background: rgba(20,20,22,.95); border: 1px solid var(--line); font-size: 14px; text-align: center; z-index: 3; }
