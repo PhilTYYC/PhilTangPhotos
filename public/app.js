@@ -53,6 +53,7 @@
   let canTagUser = false; // power users and admins tag teams; visitors see the teams only
   let mediaItems = [];    // image/video entries in current folder, for the lightbox
   // Favorites: starred files from any album, shown together under the Favorites node. Keys are "albumId|path".
+  const FAV_ID = 'favorites'; // stands for Favorites among the collections' ids: the built-in one, which can't be renamed or deleted
   const FAV_LINK = { id: '', alias: 'Favorites', fav: true };
   const inFav = () => Boolean(current?.link?.fav);
   let favList = [];        // [{ linkId, album, albumDate, path, name, kind, size, rev, added, locked? }]
@@ -64,7 +65,7 @@
   let teamList = [];
   let fileTags = null;     // { key, item, implied, tags, albumTeams, maxTeams, canAddTeams } | { key, loading } | { key, error }
   const inTeamView = () => Boolean(current?.link?.team);
-  // Collections, named lists shown like Favorites ({ id, name, n, parent, full }). parent: the collection it is inside (one level), or ''.
+  // Collections, named lists shown like Favorites ({ id, name, n, parent, full }). parent: the collection it is inside (two levels at most), or ''.
   let lists = [], listNow = [], listsReady = Promise.resolve();
   const inList = () => Boolean(current?.link?.list);
   const plainFav = () => inFav() && !inTeamView() && !inList();
@@ -219,7 +220,7 @@
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
         <div class="alias"><span class="social-ico ${x.kind === 'instagram' ? 'ig' : 'fb'}">${SOCIAL_ICONS[x.kind] || ''}</span> ${esc(x.name)}</div></a></li>`).join('');
-    const showNode = lists.map((l) => `<li class="fav-node list-node${l.parent ? ' list-sub' : ''}"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
+    const showNode = lists.map((l) => `<li class="fav-node list-node${['', ' list-sub', ' list-sub deep'][levelOf(l)]}"><button type="button" class="album fav-link" data-list-open="${esc(l.id)}" aria-current="${inList() && current.link.list === l.id && !aboutOpen}">
         <div class="alias"><span class="list-ico" aria-hidden="true">☰</span> ${esc(l.name)} <span class="node-count">${withSubs(l)}</span></div></button></li>`).join('')
       + `<li class="fav-node list-node"><button type="button" class="album list-new" data-list-new><div class="alias"><span class="list-ico" aria-hidden="true">＋</span> New collection</div></button></li>` + (premiumUi ? `
       <li class="page-node custom-show"><button type="button" class="album" data-custom-show>
@@ -229,7 +230,7 @@
     // Favorites: right under the album tree.
     const favNode = filters.team.map((team) => `<li class="fav-node team-node"><button type="button" class="album fav-link" data-team-open="${esc(team)}" aria-current="${inTeamView() && current.link.team === team && !aboutOpen}">
         <div class="alias"><span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(team)} <span class="node-count">${taggedCount(team)}</span></div></button></li>`).join('')
-      + `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open aria-current="${plainFav() && !aboutOpen}">
+      + `<li class="fav-node"><button type="button" class="album fav-link" data-fav-open title="Your built-in collection" aria-current="${plainFav() && !aboutOpen}">
         <div class="alias"><span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites <span class="node-count">${favList.length}</span></div></button></li>` + showNode;
     if (!shown.length) {
       list.innerHTML = `<li class="empty">${links.length ? 'No albums match these filters.' : 'No albums yet.'}</li>` + favNode + aboutNode + socialNode;
@@ -709,7 +710,7 @@
     $('bulkTeams').hidden = !tag;
     $('bulkColl').hidden = false;
     for (const id of ['bulkLook', 'bulkCal']) $(id).hidden = !premiumUi;
-    $('bulkRemove').hidden = !inList();
+    $('bulkRemove').hidden = !inList() && !plainFav(); $('bulkRemove').textContent = plainFav() ? 'Remove from Favorites' : 'Remove from collection';
     $('listShare').hidden = $('listRename').hidden = $('listDelete').hidden = !inList() || aboutOpen;
     if (!ok && selecting) setSelecting(false);
     applyHideTagged();
@@ -909,11 +910,14 @@
   };
   async function loadLists() {
     try { const r = await fetch('/api/collections'); if (r.ok) lists = await r.json(); } catch { /* keep what we have */ }
-    for (const t of $('viewer').querySelectorAll('[data-list-tile]')) { const l = lists.find((x) => x.id === t.dataset.listTile); if (l) t.querySelector('.name').textContent = `${l.name} · ${l.n}`; }
+    for (const t of $('viewer').querySelectorAll('[data-list-tile]')) { const l = lists.find((x) => x.id === t.dataset.listTile); if (l) t.querySelector('.name').textContent = `${l.name} · ${withSubs(l)}`; }
     if (links.length) renderList();
   }
   const subsOf = (id) => lists.filter((l) => l.parent === id);
-  const withSubs = (l) => l.n + subsOf(l.id).reduce((n, x) => n + x.n, 0); // files, with those in its sub collections
+  const DEEPEST = 2; // levels of sub collections (the server checks it too)
+  const levelOf = (l) => { let n = 0; for (let p = l?.parent; p && n < DEEPEST; p = lists.find((x) => x.id === p)?.parent) n++; return n; }; // 0: an outer one
+  const allSubs = (id) => subsOf(id).flatMap((l) => [l, ...allSubs(l.id)]);
+  const withSubs = (l) => l.n + allSubs(l.id).reduce((n, x) => n + x.n, 0); // files, with those in its sub collections
   async function listFiles(id) {
     const r = await fetch(`/api/collections/${encodeURIComponent(id)}`);
     if (!r.ok) throw new Error('Could not load the collection.');
@@ -974,7 +978,7 @@
   }, true);
   async function newList(items = [], parent = '') { // parent: the id of the collection to make it in
     const outer = parent && lists.find((l) => l.id === parent);
-    const l = await askName({ title: outer ? 'New sub collection' : 'New collection', label: outer ? `Name (it goes in “${outer.name}”)` : 'Name, for example “Grad video”', ok: 'Create',
+    const l = await askName({ title: outer ? 'New sub collection' : 'New collection', label: outer ? `Name (it goes in “${outer.full}”)` : 'Name, for example “Grad video”', ok: 'Create',
       save: (name) => sendJson('/api/collections', 'POST', { name, parent }) });
     if (!l) return null;
     try {
@@ -986,17 +990,18 @@
   // The list of collections to tick. Ticking adds the files, unticking takes them out.
   // anchor: the button, or a function giving it (tiles are drawn again now and then).
   function pickLists(anchor, items, has) {
-    if (!lists.length) return newList(items); // nothing to pick from yet: name the first one
+    // Favorites comes first: the built-in collection, whose files are the starred ones.
+    if (items.length && items.every((x) => favs.has(`${x.linkId}|${x.path}`))) has = [FAV_ID, ...has];
     let now = new Set(has), work = Promise.resolve();
     openMulti({
-      anchor: typeof anchor === 'function' ? anchor : () => anchor, title: 'Collections', values: [...now], options: lists.map((l) => ({ value: l.id, label: l.full, note: l.n })),
+      anchor: typeof anchor === 'function' ? anchor : () => anchor, title: 'Collections', values: [...now], options: [{ value: FAV_ID, label: '★ Favorites', note: favList.length }, ...lists.map((l) => ({ value: l.id, label: l.full, note: l.n }))],
       extra: { label: 'New collection…', run: () => newList(items) },
       onChange: (ids) => {
-        const next = new Set(ids), changed = lists.filter((l) => next.has(l.id) !== now.has(l.id)).map((l) => [l, next.has(l.id)]);
+        const next = new Set(ids), changed = [{ id: FAV_ID, full: 'Favorites' }, ...lists].filter((l) => next.has(l.id) !== now.has(l.id)).map((l) => [l, next.has(l.id)]);
         now = next;
         work = work.then(async () => {
           for (const [l, on] of changed) {
-            await changeList(l.id, items, on);
+            if (l.id === FAV_ID) await (on ? addFavs(items) : removeFavs(items)); else await changeList(l.id, items, on);
             if (!on && inList() && current.link.list === l.id) { if (lbIndex >= 0) favDirty = true; else reloadList(); }
             const text = on ? `Added to “${l.full}”` : `Removed from “${l.full}”`;
             if (lbIndex >= 0) toast(text); else notice(`${text}: ${items.length} file${items.length === 1 ? '' : 's'}.`);
@@ -1035,6 +1040,10 @@
   $('bulkColl').addEventListener('click', (e) => { const items = selectedItems(); if (items.length) pickLists(e.currentTarget, items, []); });
   $('bulkRemove').addEventListener('click', async () => {
     const items = selectedItems(), id = current?.link?.list;
+    if (items.length && plainFav()) {
+      try { await removeFavs(items); setSelecting(false); notice(`Removed ${items.length} file${items.length === 1 ? '' : 's'} from Favorites.`); } catch (err) { alert(err.message); }
+      return;
+    }
     if (!items.length || !id) return;
     try { await changeList(id, items, false); setSelecting(false); await reloadList(); } catch (err) { alert(err.message); }
   });
@@ -1048,7 +1057,7 @@
     sharesAsked = true;
     listsReady.then(() => sharing()?.check());
   }
-  $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias, subs: subsOf(link.list).length }); });
+  $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias, subs: allSubs(link.list).length }); });
   $('listRename').addEventListener('click', async () => {
     const link = current?.link;
     if (!link?.list) return;
@@ -1061,7 +1070,7 @@
   });
   $('listDelete').addEventListener('click', async () => {
     const link = current?.link;
-    const subs = link?.list ? subsOf(link.list).length : 0;
+    const subs = link?.list ? allSubs(link.list).length : 0;
     if (!link?.list || !confirm(`Delete the ${link.parent ? 'sub ' : ''}collection “${link.alias}”${subs ? ` and the ${subs === 1 ? 'sub collection' : `${subs} sub collections`} in it` : ''}? The photos themselves stay in their albums.`)) return;
     try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); if (link.parent) openList(link.parent, true); else openFavorites(true); } catch (err) { alert(err.message); }
   });
@@ -1142,6 +1151,19 @@
     // In the Favorites album an unstarred file leaves it (once the viewer closes, if it's open).
     if (plainFav()) { if (lbIndex >= 0) favDirty = true; else if (!on) renderFavorites(true); }
   }
+  // After many files were starred or unstarred at once.
+  async function favsChanged() {
+    await loadFavorites();
+    document.querySelectorAll('[data-fav]').forEach((b) => showStar(b, favs.has(b.dataset.fav)));
+    renderList();
+    if (plainFav()) { if (lbIndex >= 0) favDirty = true; else renderFavorites(true); }
+  }
+  async function removeFavs(items) {
+    const by = new Map();
+    for (const x of items) by.set(x.linkId, [...(by.get(x.linkId) || []), { path: x.path }]);
+    try { for (const [id, files] of by) for (let i = 0; i < files.length; i += 500) await sendJson('/api/favorites/bulk', 'POST', { id, on: false, files: files.slice(i, i + 500) }); }
+    finally { await favsChanged(); }
+  }
   // Star many files at once ({ linkId, path, … }); the ones already starred are left alone. Gives how many were added.
   async function addFavs(items) {
     const by = new Map();
@@ -1152,12 +1174,7 @@
         n += (await sendJson('/api/favorites/bulk', 'POST', { id, files: files.slice(i, i + 500).map((x) => ({ path: x.path, size: x.size, rev: x.rev })) })).changed || 0;
       }
     } finally {
-      if (by.size) {
-        await loadFavorites();
-        document.querySelectorAll('[data-fav]').forEach((b) => showStar(b, favs.has(b.dataset.fav)));
-        renderList();
-        if (plainFav()) favDirty = true;
-      }
+      if (by.size) await favsChanged();
     }
     return n;
   }
@@ -1202,16 +1219,17 @@
   function paintFavTitle(link) {
     $('viewerTitle').innerHTML = link.list ? `<span class="list-ico" aria-hidden="true">☰</span> ${esc(link.alias)}` : link.team ? `<span class="team-ico" aria-hidden="true">${TAG_ICON}</span> Tagged photos · ${esc(link.team)}`
       : `<span class="fav-star" aria-hidden="true">${STAR_ON}</span> Favorites`;
-    const outer = link.parent && lists.find((l) => l.id === link.parent); // in a sub collection: the way back up
-    $('crumbs').hidden = !outer;
-    if (outer) $('crumbs').innerHTML = `<button type="button" data-list-up="${esc(outer.id)}">${esc(outer.name)}</button><span class="sep">/</span><span>${esc(link.alias)}</span>`;
+    const up = []; // in a sub collection: the way back up
+    for (let o = lists.find((l) => l.id === link.parent); o && up.length < DEEPEST; o = lists.find((l) => l.id === o.parent)) up.unshift(o);
+    $('crumbs').hidden = !up.length;
+    if (up.length) $('crumbs').innerHTML = up.map((o) => `<button type="button" data-list-up="${esc(o.id)}">${esc(o.name)}</button><span class="sep">/</span>`).join('') + `<span>${esc(link.alias)}</span>`;
   }
-  // The top of an outer collection: the collections inside it, and a button to make one.
+  // The top of a collection: the collections inside it, and a button to make one unless it is at the deepest level.
   function subsHtml() {
-    if (!inList() || current.link.parent) return '';
+    if (!inList() || levelOf(current.link) >= DEEPEST) return '';
     const subs = subsOf(current.link.list);
     return `<div class="section-title grp">${subs.length ? `<span>Sub collections · ${subs.length}</span>` : ''}<button type="button" class="link-btn sub-new" data-sub-new>＋ New sub collection</button></div>`
-      + (subs.length ? `<div class="grid">${subs.map((l) => `<div role="button" tabindex="0" class="tile folder" data-list-tile="${esc(l.id)}"><div class="thumb"><span class="icon list-ico" aria-hidden="true">☰</span></div><div class="name">${esc(l.name)} · ${l.n}</div></div>`).join('')}</div>` : '');
+      + (subs.length ? `<div class="grid">${subs.map((l) => `<div role="button" tabindex="0" class="tile folder" data-list-tile="${esc(l.id)}"><div class="thumb"><span class="icon list-ico" aria-hidden="true">☰</span></div><div class="name">${esc(l.name)} · ${withSubs(l)}</div></div>`).join('')}</div>` : '');
   }
   // Grouped by album, newest album first; files in name order.
   function renderFavorites(keepScroll = false) {
@@ -1230,7 +1248,7 @@
       afterGridDrawn();
       viewer.innerHTML = subsHtml() + (inList() ? subsOf(current.link.list).length ? '' : '<div class="notice"><p>This collection is empty. Use the <b>Add to a collection</b> button beside the star on any photo, or press <b>Select</b> in an album to add several at once.</p></div>' : inTeamView()
         ? `<div class="notice"><p>No photos are tagged with ${esc(current.link.team)} yet. Open a photo and use <b>+ Tag team</b> under it to add one.${albumsWith(current.link.team) ? ` ${albumsWith(current.link.team)} album${albumsWith(current.link.team) === 1 ? ' lists' : 's list'} this team: see them in the album list.` : ''}</p></div>`
-        : '<div class="notice"><p>No favorites yet. Click the star on any photo or video to add it here.</p></div>');
+        : '<div class="notice"><p>Favorites is your built-in collection. It is empty for now. Click the star on any photo or video to add it here.</p></div>');
       return;
     }
     const thumbSize = gridThumbSize();
@@ -1238,7 +1256,7 @@
     let html = subsHtml();
     for (const g of order) {
       const name = esc(g[0].album), id = esc(g[0].linkId), n = source.filter((f) => f.linkId === g[0].linkId).length; // n: also those the file type filter leaves out
-      const drop = inList() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from this collection" title="Take all of this album's files out of the collection">${TRASH_SVG}</button>` : '';
+      const what = inList() ? 'this collection' : 'Favorites', drop = inList() || plainFav() ? `<button type="button" class="link-btn drop-album" data-drop-album="${id}" data-n="${n}" aria-label="Remove ${name} from ${what}" title="Take all of this album's files out of ${what}">${TRASH_SVG}</button>` : '';
       if (g[0].locked) { // the album's name only; pressing it asks for the password
         html += `<div class="section-title grp"><button type="button" class="link-btn fav-album" data-unlock-album="${id}" aria-expanded="false" title="Password protected: press to enter the password">${lockIcon({ locked: true })}${name}</button> · ${g.length}${drop}</div>`;
         continue;
@@ -1276,13 +1294,14 @@
   // Take every file of one album out of the open collection, whether or not the album is unlocked here.
   async function dropAlbum(btn) {
     const list = current?.link?.list, album = links.find((l) => l.id === btn.dataset.dropAlbum)?.alias || 'this album', n = Number(btn.dataset.n);
-    if (!list || !confirm(`Remove “${album}” (${n} file${n === 1 ? '' : 's'}) from this collection? The photos themselves stay in the album.`)) return;
+    const fav = plainFav(), what = fav ? 'Favorites' : 'this collection';
+    if ((!list && !fav) || !confirm(`Remove “${album}” (${n} file${n === 1 ? '' : 's'}) from ${what}? The photos themselves stay in the album.`)) return;
     btn.disabled = true;
     try {
-      await sendJson(`/api/collections/${encodeURIComponent(list)}/albums/${encodeURIComponent(btn.dataset.dropAlbum)}`, 'DELETE');
+      await sendJson(`${fav ? '/api/favorites' : `/api/collections/${encodeURIComponent(list)}`}/albums/${encodeURIComponent(btn.dataset.dropAlbum)}`, 'DELETE');
       if (selecting) setSelecting(false);
-      await loadLists(); await reloadList();
-      notice(`Removed “${album}” from the collection.`);
+      if (fav) await favsChanged(); else { await loadLists(); await reloadList(); }
+      notice(`Removed “${album}” from ${fav ? 'Favorites' : 'the collection'}.`);
     } catch (err) { btn.disabled = false; alert(err.message); }
   }
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });

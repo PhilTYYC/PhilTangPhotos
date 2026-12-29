@@ -2,7 +2,7 @@
 export const DEFAULT_TERMS = `
 <h2>In short</h2>
 <ul>
-<li>Phil Tang owns all the photos and videos on this site. Downloading one, or paying for a download, doesn't change that.</li>
+<li>Phil Tang owns all the photos and videos on this site. <b>If you pay, you pay for the download only. You are not buying the photo or video, or any rights to it.</b></li>
 <li>You may use what you download on your <b>personal social media</b> and in <b>prints for personal use</b>.</li>
 <li>Schools, clubs, teams and leagues may also use photos of their own people and events on <b>their own websites, social media and publications</b>, but not for advertising or anything sold for profit.</li>
 <li>For anything else, please ask first.</li>
@@ -50,6 +50,7 @@ export const DEFAULT_TERMS = `
 <h3>6. Downloads and payments</h3>
 <ul>
 <li>Your account is for you only. Please don't share it, or copy photos from the site in bulk with automated tools.</li>
+<li><b>What you pay for is access to download a file from this site. The payment is not for the photo or video itself, and it doesn't give you ownership, copyright or any use beyond section 3. The price is the same whatever you use the file for.</b></li>
 <li>Prices are shown before you pay. Stripe handles payments, and I never see your full card number.</li>
 <li>If a file you paid for is damaged or doesn't download, tell me and I will replace it, return the download to your account or refund it. Otherwise, downloads you have used can't be refunded, unless the law says they must be.</li>
 <li>Download any photos you want to keep. I may change or remove albums and photos, or close the site.</li>

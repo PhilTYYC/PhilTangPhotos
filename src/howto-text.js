@@ -44,16 +44,15 @@ export const DEFAULT_HOWTO = `
 <p>Press the number of downloads at the top, then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
 <p>If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
 
-<h2>Favorites</h2>
-<h3>Save your favorites</h3>
-<p>Press the star on any photo or video. Press it again to take it out. Your starred photos are under <b>Favorites</b>, below the albums, grouped by album.</p>
-
-<h2>Collections</h2>
+<h2>Favorites and collections</h2>
 <p>A collection is your own named set of photos and videos, such as "Grad video". It can hold files from many albums. The photos also stay in their albums.</p>
+<h3>Favorites, your built-in collection</h3>
+<p>Everyone has a <b>Favorites</b> collection. It is always first, right below the albums, and it can't be renamed or deleted. The quickest way to add to it is the star on any photo or video. Press the star again to take the photo out.</p>
+<p>Favorites can't be shared or hold sub collections. To share what is in it, open Favorites, press <b>Select</b> and <b>Select all</b>, press <b>Collection…</b>, choose <b>New collection…</b>, then share that one.</p>
 <h3>Make a collection</h3>
 <p>Press <b>New collection</b> below the albums and give it a name. You can also make one while adding a photo.</p>
 <h3>Add one photo</h3>
-<p>Press the list button beside the star, then tick one or more collections. Untick one to take the photo out.</p>
+<p>Press the list button beside the star, then tick one or more collections. Favorites is at the top of the list. Untick one to take the photo out.</p>
 <h3>Add many photos at once</h3>
 <ol>
 <li>Open an album and press <b>Select</b>.</li>
@@ -61,9 +60,9 @@ export const DEFAULT_HOWTO = `
 <li>Press <b>Collection…</b> and tick where they should go.</li>
 </ol>
 <h3>Make a collection inside a collection</h3>
-<p>Open the collection and press <b>New sub collection</b>. Collections can be one level deep.</p>
+<p>Open the collection and press <b>New sub collection</b>. A sub collection can hold more of its own, up to two levels below the main collection, for example <b>Grad video › Grade 12 › Rugby</b>. The names above the photos take you back up.</p>
 <h3>Rename, tidy up or delete</h3>
-<p>Open the collection and use <b>Rename</b> or <b>Delete</b> at the top. To take out several photos, press <b>Select</b>, choose them, then press <b>Remove from collection</b>. The bin beside an album's name takes out all the photos from that album. The photos themselves are never deleted.</p>
+<p>Open the collection and use <b>Rename</b> or <b>Delete</b> at the top. To take out several photos, press <b>Select</b>, choose them, then press <b>Remove from collection</b>. The bin beside an album's name takes out all the photos from that album. Both work in Favorites too, but <b>Rename</b> and <b>Delete</b> don't appear there. The photos themselves are never deleted.</p>
 <h3>Share a collection</h3>
 <ol>
 <li>Open the collection and press <b>Share</b>.</li>

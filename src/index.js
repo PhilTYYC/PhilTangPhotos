@@ -1002,27 +1002,35 @@ app.get('/api/favorites', requireVisitor, async (c) => {
 // ---------------------------------------------------------------- collections (named lists, like Favorites, for every visitor) and premium's saved looks
 const LIST_MAX = 200, LIST_FILES_MAX = 2000, LOOKS_MAX = 60;
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 60) : '');
-const myList = (c) => c.env.DB.prepare('SELECT id, name FROM collections WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).first();
+const myList = (c) => c.env.DB.prepare('SELECT id, name, parent FROM collections WHERE id = ?1 AND email = ?2').bind(c.req.param('id'), favOwner(c)).first();
+// Favorites is every visitor's built-in collection (its files are in `favorites`), so no other one on the same level has its name.
+const isFavName = (name) => /^favou?rites$/i.test(name);
+const FAV_NAME = 'Favorites is already your built-in collection. Please pick another name.';
 const nameTaken = (e) => /UNIQUE/i.test(String(e?.message || e));
 
-// A collection can hold others, one level deep (parent: the outer one's id, or ''). ids of a collection and those in it:
-const FAMILY = '(SELECT id FROM collections WHERE id = ?1 OR parent = ?1)';
+// A collection can hold others, two levels deep (parent: the outer one's id, or ''). ids of a collection and all those in it:
+const FAMILY = '(SELECT id FROM collections WHERE id = ?1 OR parent = ?1 OR parent IN (SELECT id FROM collections WHERE parent = ?1))';
 // Every list with its number of files, each followed by those inside it; with ?id&path, `has` says which ones hold that file.
 app.get('/api/collections', requireVisitor, wrap(async (c) => {
   const id = c.req.query('id') || '', p = id ? normPath(c.req.query('path')) : '';
-  const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, l.parent, p.name AS outer_name, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
-      FROM collections l LEFT JOIN collections p ON p.id = l.parent LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1
-      GROUP BY l.id ORDER BY COALESCE(p.name, l.name) COLLATE NOCASE, l.parent <> '', l.name`).bind(favOwner(c), id, p).all();
-  return c.json(results.map((r) => ({ id: r.id, name: r.name, parent: r.parent, full: r.parent ? `${r.outer_name} › ${r.name}` : r.name, n: r.n, has: Boolean(r.has) })));
+  const { results } = await c.env.DB.prepare(`SELECT l.id, l.name, l.parent, COUNT(i.path) AS n, MAX(CASE WHEN i.link_id = ?2 AND i.path = ?3 THEN 1 ELSE 0 END) AS has
+      FROM collections l LEFT JOIN collection_items i ON i.collection_id = l.id WHERE l.email = ?1 GROUP BY l.id`).bind(favOwner(c), id, p).all();
+  const byId = new Map(results.map((r) => [r.id, r])), chain = (r) => (r ? [...chain(byId.get(r.parent)), r.name] : []);
+  const rows = results.map((r) => ({ r, names: chain(r) })), byName = new Intl.Collator('en', { sensitivity: 'base' });
+  rows.sort((a, b) => { // an outer one comes right before those in it
+    for (let k = 0; k < a.names.length && k < b.names.length; k++) { const d = byName.compare(a.names[k], b.names[k]); if (d) return d; }
+    return a.names.length - b.names.length;
+  });
+  return c.json(rows.map(({ r, names }) => ({ id: r.id, name: r.name, parent: r.parent, full: names.join(' › '), n: r.n, has: Boolean(r.has) })));
 }));
 app.post('/api/collections', requireVisitor, wrap(async (c) => {
   const b = await body(c), name = cleanName(b.name), email = favOwner(c), db = c.env.DB, parent = typeof b.parent === 'string' ? b.parent : '';
   if (!name) return c.json({ error: 'Type a name.' }, 400);
   if (parent) {
-    const outer = await db.prepare('SELECT parent FROM collections WHERE id = ?1 AND email = ?2').bind(parent, email).first();
+    const outer = await db.prepare("SELECT p.parent AS up FROM collections l LEFT JOIN collections p ON p.id = l.parent WHERE l.id = ?1 AND l.email = ?2").bind(parent, email).first();
     if (!outer) return c.json({ error: 'Unknown collection.' }, 404);
-    if (outer.parent) return c.json({ error: 'A sub collection cannot hold another one.' }, 400);
-  }
+    if (outer.up) return c.json({ error: 'Collections can only go two levels deep.' }, 400);
+  } else if (isFavName(name)) return c.json({ error: FAV_NAME }, 409);
   const { n } = await db.prepare('SELECT COUNT(*) AS n FROM collections WHERE email = ?1').bind(email).first();
   if (n >= LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections.` }, 400);
   const id = crypto.randomUUID();
@@ -1033,7 +1041,9 @@ app.post('/api/collections', requireVisitor, wrap(async (c) => {
 app.put('/api/collections/:id', requireVisitor, wrap(async (c) => {
   const name = cleanName((await body(c)).name);
   if (!name) return c.json({ error: 'Type a name.' }, 400);
-  if (!(await myList(c))) return c.json({ error: 'Unknown collection.' }, 404);
+  const list = await myList(c);
+  if (!list) return c.json({ error: 'Unknown collection.' }, 404);
+  if (!list.parent && isFavName(name)) return c.json({ error: FAV_NAME }, 409);
   try { await c.env.DB.prepare('UPDATE collections SET name = ?2 WHERE id = ?1').bind(c.req.param('id'), name).run(); }
   catch (e) { if (nameTaken(e)) return c.json({ error: 'You already have a collection with that name.' }, 409); throw e; }
   return c.json({ ok: true, name });
@@ -1044,7 +1054,7 @@ app.delete('/api/collections/:id', requireVisitor, wrap(async (c) => {
   await db.batch([ // with the ones inside it
     db.prepare(`DELETE FROM collection_items WHERE collection_id IN ${FAMILY}`).bind(id),
     db.prepare(`UPDATE collection_shares SET state = 'cancelled' WHERE collection_id IN ${FAMILY} AND state = 'pending'`).bind(id),
-    db.prepare('DELETE FROM collections WHERE id = ?1 OR parent = ?1').bind(id)]);
+    db.prepare(`DELETE FROM collections WHERE id IN ${FAMILY}`).bind(id)]);
   return c.json({ ok: true });
 }));
 app.get('/api/collections/:id', requireVisitor, wrap(async (c) => {
@@ -1111,8 +1121,8 @@ app.get('/api/shares', requireVisitor, wrap(async (c) => {
     return c.json(results.map((r) => ({ id: r.id, to: r.to_email, state: r.state })));
   }
   const [inc, ans] = await db.batch([
-    db.prepare(`SELECT s.id, s.from_email, l.name, (SELECT COUNT(*) FROM collection_items i WHERE i.collection_id IN (SELECT id FROM collections WHERE id = l.id OR parent = l.id)) AS n,
-        (SELECT COUNT(*) FROM collections k WHERE k.parent = l.id) AS subs
+    db.prepare(`SELECT s.id, s.from_email, l.name, (SELECT COUNT(*) FROM collection_items i WHERE i.collection_id = l.id OR i.collection_id IN (SELECT id FROM collections WHERE parent = l.id OR parent IN (SELECT id FROM collections WHERE parent = l.id))) AS n,
+        (SELECT COUNT(*) FROM collections k WHERE k.id IN (SELECT id FROM collections WHERE parent = l.id OR parent IN (SELECT id FROM collections WHERE parent = l.id))) AS subs
         FROM collection_shares s JOIN collections l ON l.id = s.collection_id WHERE s.to_email = ?1 AND s.state = 'pending' ORDER BY s.created LIMIT 50`).bind(me),
     db.prepare(`SELECT id, to_email, name, state FROM collection_shares WHERE from_email = ?1 AND state IN ('accepted', 'declined') AND seen = 0 ORDER BY answered LIMIT 50`).bind(me),
   ]);
@@ -1160,20 +1170,26 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
   const count = (list) => db.prepare(`SELECT COUNT(*) AS n FROM collection_items WHERE collection_id IN ${FAMILY}`).bind(list).first('n');
   const [{ results: mine }, { results: subs }] = await db.batch([
     db.prepare('SELECT id, name, parent FROM collections WHERE email = ?1').bind(me),
-    db.prepare('SELECT id, name FROM collections WHERE parent = ?1').bind(s.id)]);
+    db.prepare('SELECT id, name, parent FROM collections WHERE id IN (SELECT id FROM collections WHERE parent = ?1 OR parent IN (SELECT id FROM collections WHERE parent = ?1))').bind(s.id)]);
+  const inside = (list, top) => { const first = list.filter((r) => r.parent === top); return [...first, ...first.flatMap((x) => list.filter((r) => r.parent === x.id))]; }; // the outer ones first
   const lower = (r) => r.name.toLowerCase();
   const have = mine.find((r) => !r.parent && lower(r) === s.name.toLowerCase());
-  if (have && b.mode === 'ask') return c.json({ choose: { name: have.name, n: await count(have.id), subs: mine.filter((r) => r.parent === have.id).length, incoming: await count(s.id) } });
+  if (have && b.mode === 'ask') return c.json({ choose: { name: have.name, n: await count(have.id), subs: inside(mine, have.id).length, incoming: await count(s.id) } });
   const mode = have && ['merge', 'replace'].includes(b.mode) ? b.mode : 'new';
-  const oldSubs = mode === 'new' ? [] : mine.filter((r) => r.parent === have.id);
+  const oldSubs = mode === 'new' ? [] : inside(mine, have.id);
   const target = mode === 'new' ? crypto.randomUUID() : have.id;
   let name = mode === 'new' ? s.name : have.name;
   if (mode === 'new') {
     const taken = new Set(mine.filter((r) => !r.parent).map(lower));
-    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
+    for (let i = 2; taken.has(name.toLowerCase()) || isFavName(name); i++) name = `${s.name.slice(0, 60 - ` (${i})`.length)} (${i})`;
   }
-  // Each sub collection goes to theirs of the same name when merging, else to a new one.
-  const pairs = subs.map((x) => { const same = mode === 'merge' && oldSubs.find((o) => lower(o) === lower(x)); return { from: x.id, to: same ? same.id : crypto.randomUUID(), made: !same }; });
+  // Each sub collection goes to theirs of the same name in the same place when merging, else to a new one.
+  const placed = new Map([[s.id, target]]); // theirs -> mine
+  const pairs = inside(subs, s.id).map((x) => {
+    const parent = placed.get(x.parent), same = mode === 'merge' && oldSubs.find((o) => o.parent === parent && lower(o) === lower(x)), to = same ? same.id : crypto.randomUUID();
+    placed.set(x.id, to);
+    return { from: x.id, to, parent, made: !same };
+  });
   const added = pairs.filter((x) => x.made).length + (mode === 'new' ? 1 : 0) - (mode === 'replace' ? oldSubs.length : 0);
   if (added > 0 && mine.length + added > LIST_MAX) return c.json({ error: `You can have up to ${LIST_MAX} collections. Delete some first, then accept this.` }, 400);
   if (mode === 'merge') {
@@ -1187,17 +1203,17 @@ app.post('/api/shares/:id/answer', requireVisitor, wrap(async (c) => {
   const theirs = `${open} AND EXISTS (SELECT 1 FROM collections WHERE id = ?3 AND email = ?2)`;
   const copyFiles = (to, from) => db.prepare(`INSERT INTO collection_items (collection_id, link_id, path, name, kind, size, rev, created) SELECT ?3, link_id, path, name, kind, size, rev, created FROM collection_items
         WHERE collection_id = ?4 AND ${theirs} ON CONFLICT DO NOTHING`).bind(id, me, to, from);
-  const inOld = '(SELECT id FROM collections WHERE parent = ?3)';
+  const inOld = '(SELECT id FROM collections WHERE parent = ?3 OR parent IN (SELECT id FROM collections WHERE parent = ?3))';
   const steps = [], copies = []; // copies: which steps copy files
   const copy = (to, from) => { copies.push(steps.length); steps.push(copyFiles(to, from)); };
   if (mode === 'new') steps.push(db.prepare(`INSERT INTO collections (id, email, name, created) SELECT ?3, ?2, ?4, ?5 WHERE ${open}`).bind(id, me, target, name, now));
   if (mode === 'replace') steps.push(
     db.prepare(`DELETE FROM collection_items WHERE (collection_id = ?3 OR collection_id IN ${inOld}) AND ${theirs}`).bind(id, me, target),
     db.prepare(`UPDATE collection_shares SET state = 'cancelled' WHERE collection_id IN ${inOld} AND state = 'pending' AND ${theirs}`).bind(id, me, target),
-    db.prepare(`DELETE FROM collections WHERE parent = ?3 AND ${theirs}`).bind(id, me, target));
+    db.prepare(`DELETE FROM collections WHERE id IN ${inOld} AND ${theirs}`).bind(id, me, target));
   copy(target, s.id);
   for (const x of pairs) {
-    if (x.made) steps.push(db.prepare(`INSERT INTO collections (id, email, name, created, parent) SELECT ?4, ?2, name, ?5, ?3 FROM collections WHERE id = ?6 AND ${theirs}`).bind(id, me, target, x.to, now, x.from));
+    if (x.made) steps.push(db.prepare(`INSERT INTO collections (id, email, name, created, parent) SELECT ?4, ?2, name, ?5, ?3 FROM collections WHERE id = ?6 AND ${theirs}`).bind(id, me, x.parent, x.to, now, x.from));
     copy(x.to, x.from);
   }
   steps.push(db.prepare(`UPDATE collection_shares SET state = 'accepted', answered = ?4, name = ?5 WHERE id = ?1 AND to_email = ?2 AND state = 'pending' AND ${theirs}`).bind(id, me, target, now, s.name));
@@ -1254,27 +1270,39 @@ app.put('/api/favorites', requireVisitor, async (c) => {
   return c.json({ ok: true, on: Boolean(b.on) });
 });
 
-// Star many files of one album at once: { id, files: [{ path, size?, rev? }] }. One Activity entry with the number added.
+// Star many files of one album at once, or unstar them (on: false): { id, on?, files: [{ path, size?, rev? }] }. One Activity entry with the number changed.
 app.post('/api/favorites/bulk', requireVisitor, wrap(async (c) => {
   const b = await body(c), db = c.env.DB, email = favOwner(c), now = new Date().toISOString();
   const link = (await getLinks(c)).find((l) => l.id === b.id);
+  const off = b.on === false;
   if (!link) return c.json({ error: 'Unknown album.' }, 404);
   if (!Array.isArray(b.files) || !b.files.length || b.files.length > 500) return c.json({ error: 'Pick 1 to 500 files.' }, 400);
   const ops = [];
   for (const f of b.files) {
     let p = '';
     try { p = normPath(f?.path); } catch { /* skipped below */ }
-    if (!p || !favVisible(c, link, p)) continue;
+    if (!p) continue;
+    if (off) { ops.push(db.prepare('DELETE FROM favorites WHERE email = ?1 AND link_id = ?2 AND path = ?3').bind(email, link.id, p)); continue; }
+    if (!favVisible(c, link, p)) continue;
     const name = p.split('/').pop();
     ops.push(db.prepare('INSERT INTO favorites (email, link_id, path, name, kind, size, rev, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT DO NOTHING')
       .bind(email, link.id, p, name, kindOf(name), Number.isFinite(f.size) ? f.size : null, typeof f.rev === 'string' ? f.rev.slice(0, 100) : '', now));
   }
   const { n } = await db.prepare('SELECT COUNT(*) AS n FROM favorites WHERE email = ?1').bind(email).first();
-  if (n + ops.length > 5000) return c.json({ error: 'You can have up to 5,000 favorites.' }, 400);
+  if (!off && n + ops.length > 5000) return c.json({ error: 'You can have up to 5,000 favorites.' }, 400);
   let changed = 0;
   for (let i = 0; i < ops.length; i += 50) changed += (await db.batch(ops.slice(i, i + 50))).reduce((s, r) => s + (r.meta.changes || 0), 0);
-  if (changed) track(c, 'favorite_add', link, '', '', `${changed} file${changed === 1 ? '' : 's'}`);
+  if (changed) track(c, off ? 'favorite_remove' : 'favorite_add', link, '', '', `${changed} file${changed === 1 ? '' : 's'}`);
   return c.json({ ok: true, changed });
+}));
+
+// Take a whole album out of Favorites.
+app.delete('/api/favorites/albums/:link', requireVisitor, wrap(async (c) => {
+  const link = (await getLinks(c)).find((l) => l.id === c.req.param('link'));
+  if (!link) return c.json({ error: 'Unknown album.' }, 404);
+  const { meta: { changes: n = 0 } } = await c.env.DB.prepare('DELETE FROM favorites WHERE email = ?1 AND link_id = ?2').bind(favOwner(c), link.id).run();
+  if (n) track(c, 'favorite_remove', link, '', '', `${n} file${n === 1 ? '' : 's'}`);
+  return c.json({ ok: true, changed: n });
 }));
 
 // ---------------------------------------------------------------- team tags
