@@ -109,7 +109,7 @@ export const DEFAULT_HOWTO = `
 <li>crop to a print size such as 4 × 6, 5 × 7 or 8 × 10, turn and straighten;</li>
 <li>use a filter such as Vivid, Game day or B&amp;W, and set how strong it is;</li>
 <li>press <b>Auto adjust</b> to correct the light and colour in one go, and press it again to undo it;</li>
-<li>change brightness, contrast, highlights, shadows and colour, by moving a slider or typing its number;</li>
+<li>change brightness, contrast, highlights, shadows and colour, by moving a slider, or tick <b>Type slider numbers</b> at the top to type the exact number;</li>
 <li>blur the background behind the people, and paint over any part that needs fixing.</li>
 </ul>
 <p><b>Hold to compare</b> shows the photo without your changes. <b>Download</b> saves a new full-size copy to your device. The original photo doesn't change.</p>

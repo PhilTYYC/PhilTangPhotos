@@ -688,6 +688,7 @@
         <button class="btn icon-btn" type="button" data-e="close" aria-label="Close" title="Close">${I.close}</button></div>
       <div class="ed-stage"><div class="spinner"></div><div class="ed-frame" hidden><canvas></canvas><div class="ed-crop">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}" class="h-${h}"></i>`).join('')}</div></div></div>
       <div class="ed-side">
+        <label class="check ed-typing"><input type="checkbox" data-e="typing"> Type slider numbers</label>
         <section><h3>Crop</h3><div class="ed-croprow"><select data-e="ratio" aria-label="Crop shape">${RATIOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
           <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
           <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
@@ -939,6 +940,12 @@
       if (k === 'tilt' || k === 'blur') rebaseSoon(); else render();
     });
     let levelTimer = null;
+    // Typing the numbers is off until it is ticked, and remembered on this device. While off they only show the value.
+    const typing = eq('input[data-e="typing"]');
+    const setTyping = (on) => { typing.checked = on; ed.classList.toggle('typing', on); ed.querySelectorAll('[data-num]').forEach((n) => { n.disabled = !on; }); };
+    typing.addEventListener('change', () => { setTyping(typing.checked); try { localStorage.setItem('ptp_ed_typing', typing.checked ? '1' : '0'); } catch { /* private mode */ } });
+    let typingWas = false; try { typingWas = localStorage.getItem('ptp_ed_typing') === '1'; } catch { /* private mode */ }
+    setTyping(typingWas);
     ed.addEventListener('focusin', (e) => { if (e.target.dataset.num) e.target.select(); });
     ed.addEventListener('focusout', (e) => { if (e.target.dataset.num && E) setTimeout(() => { if (E) paintControls(); }); }); // shows what is used
     // Double-click a slider to put it back.
