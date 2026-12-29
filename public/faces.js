@@ -90,12 +90,12 @@
     return out;
   }
 
-  // The two ways to search. near: the slider's lowest, highest and starting value (hundredths), and where its words change.
+  // The two ways to search. near: the lowest, highest and starting distance allowed (hundredths). The slider runs the other way: right is more alike.
   const MODES = {
-    face: { distance: faceDistance, near: [35, 65, 44, 44, 53], log: 'faces',
+    face: { distance: faceDistance, near: [35, 65, 44], log: 'faces',
       looking: 'Looking for faces in this photo…', none: 'No face was found in this photo that is clear enough to compare. Try one where the face is larger and facing the camera.',
       note: 'Results are suggestions and can be wrong, so check them. Faces that are blurry or turned away are skipped. Faces are compared on this device only, and never sent anywhere. Saved faces stay on this device.' },
-    uniform: { distance: uniformDistance, near: [15, 70, 42, 32, 48], log: 'uniforms',
+    uniform: { distance: uniformDistance, near: [15, 70, 42], log: 'uniforms',
       looking: 'Looking for people in this photo…', none: 'No one was found in this photo. Try one where the players are larger.',
       note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. Everything is compared on this device only, and saved uniforms stay on it.' },
   };
@@ -114,7 +114,7 @@
         <label class="check fc-close" hidden><input type="checkbox" data-deep> <span data-inside></span></label>
         <label class="check fc-close"><input type="checkbox" data-close> <span data-small></span></label>
         <label class="check fc-agree" hidden><input type="checkbox" data-agree> <span>I confirm that I am the person I'm searching for, or their parent or guardian. This is recorded.</span></label>
-        <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>How alike</span><output></output><input type="range" step="1" data-near aria-label="How alike they must be"></label><label class="fc-row">Per row <select data-row aria-label="Photos per row"></select></label>
+        <div class="fc-res" hidden><div class="fc-tools"><label class="ed-slider"><span>Somewhat alike</span><span>Very alike</span><input type="range" step="1" data-near aria-label="How alike they must be, further right is more alike"></label><label class="fc-row">Per row <select data-row aria-label="Photos per row"></select></label>
           <button type="button" class="link-btn" data-all>Tick all</button><button type="button" class="link-btn" data-none>Clear ticks</button></div>
           <div class="fc-grid"></div>
           <div class="fc-act"><span data-n></span><button type="button" class="btn" data-favs title="Add the ticked photos to Favorites">★ <span><i>Add to </i>Favorites</span></button><button type="button" class="btn" data-list title="Add the ticked photos to a collection, or start a new one"><span><i>Add to </i>Collection…</span></button><select data-team aria-label="Team" data-staff></select><button type="button" class="btn" data-tag data-staff>Tag with team</button></div></div>
@@ -186,7 +186,7 @@
       saved = readSaved();
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-      [near.min, near.max, near.value] = m.near;
+      [near.min, near.max] = m.near; near.value = m.near[0] + m.near[1] - m.near[2];
       q('[data-small]').textContent = `Look closer${roomy && originals() ? ', in the full-size originals' : ''} (slower${roomy && originals() ? ' and downloads much more' : ''}, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
       q('.fc-res').hidden = true; q('.fc-unclear').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); q('.fc-saved').replaceChildren(); drawSaved();
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
@@ -400,7 +400,7 @@
         if (alive()) stop(failed ? `Done; ${failed} could not be loaded. ` : 'Done. ');
       } catch (e) { if (alive()) { stop(''); err(e.message); } }
     }
-    const limit = () => Number(q('[data-near]').value) / 100;
+    const limit = () => (M().near[0] + M().near[1] - Number(q('[data-near]').value)) / 100;
     const shown = () => found.filter((x) => x.far <= limit()).sort((a, b) => a.far - b.far);
     const picked = () => shown().filter((x) => ticked.has(x.key));
     // Photos per row: 1–5, or 1–3 on a narrow screen, remembered on this device. One or two per row are big enough to need
@@ -435,7 +435,6 @@
     drawRow();
     function drawResults() {
       const list = shown(), grid = q('.fc-grid');
-      q('.fc-tools output').textContent = limit() * 100 <= M().near[3] ? 'Very alike' : limit() * 100 <= M().near[4] ? 'Alike' : 'Somewhat alike';
       const have = new Map([...grid.children].map((n) => [n.dataset.key, n]));
       for (const n of [...grid.children]) if (!list.some((x) => x.key === n.dataset.key)) n.remove();
       list.forEach((x, i) => {

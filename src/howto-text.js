@@ -146,7 +146,7 @@ export const DEFAULT_HOWTO = `
 <li>Press <b>Search</b>.</li>
 </ol>
 <p>The search covers the album or folder the photo is in. Tick the box to include the folders inside it. Tick <b>Look closer</b> to find smaller faces, which takes longer.</p>
-<p>Move <b>How alike</b> to see more or fewer results. Results are suggestions and can be wrong, so check them. You can star them, or tick several and add them to your favorites or a collection.</p>
+<p>Move the slider right, towards <b>Very alike</b>, for fewer and closer matches, or left, towards <b>Somewhat alike</b>, for more results. Results are suggestions and can be wrong, so check them. You can star them, or tick several and add them to your favorites or a collection.</p>
 <h3>Save a face for next time (Premium)</h3>
 <p>After pressing a face, type the person's name and press <b>Save face</b>. Then open any album, press <b>Find person</b> and pick them. Saving a few clear photos of the same person, from different angles, makes the search better. You can save up to 30 people.</p>
 <p>Faces are compared on your own device and never sent anywhere. Saved faces stay in that browser, so they don't appear on your other devices. Press × beside a name to remove it.</p>
