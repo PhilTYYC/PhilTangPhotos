@@ -12,6 +12,7 @@ import { Buffer } from 'node:buffer';
 import { stripeCall, creditSession, noteWebhook, paymentStatus } from './stripe.js';
 import { planPriceOk } from './settings.js';
 import { currentSubscription, publicSubscription, refreshSubscription, checkoutParams, PLANS, portalUrl, setByHand } from './subscriptions.js';
+import setupSupport, { supportList } from './support.js';
 
 const fileKey = (linkId, p) => `${linkId}|${String(p || '').toLowerCase()}`;
 const body = (c) => c.req.json().catch(() => ({}));
@@ -173,6 +174,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
       currency: p.currency,
       packs: p.packs.map((k) => ({ id: k.id, credits: k.credits, price: money(k.priceCents, p.currency) })),
       contact: settings.getSmtp().from || '',
+      support: await supportList(c.env.DB), // organizations to support, on the Marketplace page
       subscription: publicSubscription(sub),
       // Offered to visitors who don't have Unlimited already (or whose date, set by hand, is nearly here).
       plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && !(email && !c.get('isAdmin') && await cannotSubscribe(c.env.DB, email)) // the admin always sees what is on sale, but can't buy
@@ -195,6 +197,8 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
     const back = typeof b.returnTo === 'string' && b.returnTo.startsWith('#') ? '&r=' + encodeURIComponent(b.returnTo.slice(0, 500)) : '';
     return { success_url: `${origin(c)}/?paid={CHECKOUT_SESSION_ID}${back}`, cancel_url: `${origin(c)}/?paid=cancel${back}` };
   };
+
+  setupSupport(app, { requireVisitor, requireAdmin, track, wrap, stripe, comeBack, money, body, PayError });
 
   app.post('/api/subscription/checkout', requireVisitor, wrap(async (c) => {
     const p = c.get('settings').getPayments(), email = c.get('visitor'), db = c.env.DB;
@@ -268,6 +272,10 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
       return c.json(sub ? { ok: true, subscription: publicSubscription(sub) } : { ok: false, pending: true });
     }
     const r = await creditSession(c.env.DB, session);
+    if (r.donation) {
+      if (r.ok && !r.already) track(c, 'supported', null, `${money(r.donation.amount, r.donation.currency)} for ${r.donation.name}`);
+      return c.json({ ok: r.ok, donation: { name: r.donation.name, amount: money(r.donation.amount, r.donation.currency) } });
+    }
     if (r.ok && !r.already) track(c, 'bought_downloads', null, `${r.credits} downloads`);
     return c.json({ ...r, balance: visitor ? await balanceOf(c.env.DB, visitor) : undefined });
   }));

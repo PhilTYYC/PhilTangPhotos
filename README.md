@@ -148,6 +148,8 @@ Up to 25 photos are searched at the same time on a computer, 6 on a phone or tab
 ## How to page
 
 **Marketplace**, above the terms of use in the list, shows what is for sale now: it is drawn from the packs and subscriptions in Settings › Paid downloads (`paintMarket` in `public/app.js`), so there is nothing to write by hand.
+Organizations added under Settings › Organizations you support appear there as well, each with a button to give money (`src/support.js`; tables `support_orgs` and `donations`). It is collected in the site's own Stripe account; the totals per organization are on the admin page.
+Settings › Sponsors keeps the list for the **Sponsors** page (logo, name and website), which is in the album list, below Marketplace, once it has a sponsor.
 
 **How to**, under FAQ in the site's list, explains every visitor feature; headings that end in `(Premium)` get a Premium badge, and the list of topics is made from the headings. The words come from `src/howto-text.js` until an admin saves the page on the site, and after that from the saved page. Keep it up to date when a visitor feature changes.
 

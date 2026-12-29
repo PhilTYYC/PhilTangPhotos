@@ -44,6 +44,7 @@
     faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
     howto: { title: 'How to use the site', short: 'How to', icon: '💡', placeholder: 'Write how to use the site…' },
     market: { title: 'Marketplace', icon: '🛒', paint: () => paintMarket() }, // drawn from the prices in the settings, not written by hand
+    sponsors: { title: 'Sponsors', icon: '🤝', paint: () => paintSponsors() }, // in the list once an admin has added one
     terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
   let termsState = { on: false, needed: false };
@@ -216,7 +217,7 @@
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
     // The About me and FAQ pages: always the last nodes of the tree.
-    const aboutNode = Object.entries(PAGES).filter(([k]) => k !== 'terms' || termsState.on || isAdmin).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
+    const aboutNode = Object.entries(PAGES).filter(([k]) => (k !== 'terms' || termsState.on || isAdmin) && (k !== 'sponsors' || config.sponsors?.length)).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
     // Visitors without Premium: what it is. (With it, its own entries are there instead.)
     const premNode = premium ? '' : '<li class="page-node"><button type="button" class="album" data-premium-info><div class="alias"><span aria-hidden="true">💎</span> Premium</div></button></li>';
@@ -2981,6 +2982,67 @@
   const packCards = (packs) => packs.map((p) => `<button class="buy-pack" type="button" data-pack="${esc(p.id)}"><b>${p.credits}</b> downloads<span>${esc(p.price)}</span></button>`).join('');
   const untilEnd = (plans) => `Cancel any time and keep it until the end of the ${plans.length > 1 ? 'month or year' : esc(plans[0].id)} you paid for.`;
   const byEmail = () => `Buying downloads online isn't available yet.${credits.contact ? ` Email <a href="mailto:${esc(credits.contact)}?subject=${encodeURIComponent('Downloads – Phil Tang Photos')}">${esc(credits.contact)}</a> to arrange some.` : ''}`;
+  // ---- Organizations to support: a section of the Marketplace, and the window to pick an amount
+  const dollars = (cents) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: (credits.currency || 'cad').toUpperCase(), minimumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
+  const siteName = (url) => url.replace(/^https?:\/\/(www\.)?|\/$/g, '');
+  function supportHtml() {
+    const list = credits.support?.orgs || [];
+    if (!list.length) return '';
+    return `<h2>Help me support these organizations</h2><div class="orgs">${list.map((o) => `<section class="org">
+      ${o.logo ? `<span class="org-logo"><img src="${esc(o.logo)}" alt="${esc(o.name)} logo" loading="lazy"></span>` : ''}
+      <div class="org-text"><h3>${esc(o.name)}</h3>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(siteName(o.url))}</a>` : ''}
+        ${o.description ? `<p>${esc(o.description)}</p>` : ''}${credits.canBuy ? `<button class="btn primary" type="button" data-support="${esc(o.id)}">Support ${esc(o.name)}</button>` : ''}</div></section>`).join('')}</div>`;
+  }
+  let supporting = null, supportCents = 0; // the organization in the window, and the amount picked
+  function paintSupport() {
+    $('supportAmounts').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!$('supportOwn').value.trim() && Number(b.dataset.cents) === supportCents)));
+    $('supportGo').disabled = !supportCents;
+    $('supportGo').textContent = supportCents ? `Give ${dollars(supportCents)}` : 'Continue to payment';
+  }
+  function openSupport(id) {
+    supporting = credits.support.orgs.find((o) => o.id === id);
+    if (!supporting) return;
+    supportCents = 0;
+    $('supportTitle').textContent = `Support ${supporting.name}`;
+    $('supportCur').textContent = `(${(credits.currency || 'cad').toUpperCase()})`;
+    $('supportOwn').value = ''; $('supportError').textContent = '';
+    $('supportAmounts').innerHTML = credits.support.amounts.map((a) => `<button type="button" data-cents="${a}" aria-pressed="false">${dollars(a)}</button>`).join('');
+    $('supportNote').textContent = `One payment by card, Apple Pay or Google Pay through Stripe. It goes to Phil Tang Photos, which passes it on to ${supporting.name}. Phil Tang Photos can't give a tax receipt.`;
+    $('supportModal').hidden = false; paintSupport();
+    $('supportClose').focus();
+  }
+  const closeSupport = () => { $('supportModal').hidden = true; };
+  $('supportClose').addEventListener('click', closeSupport);
+  $('supportModal').addEventListener('mousedown', (e) => { if (e.target === $('supportModal')) closeSupport(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('supportModal').hidden) closeSupport(); });
+  $('supportAmounts').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cents]');
+    if (!b) return;
+    supportCents = Number(b.dataset.cents); $('supportOwn').value = ''; $('supportError').textContent = ''; paintSupport();
+  });
+  $('supportOwn').addEventListener('input', () => {
+    const v = $('supportOwn').value.trim().replace(/^\$\s*/, '').replace(',', '.'), { min, max } = credits.support;
+    const cents = /^\d+(\.\d{0,2})?$/.test(v) ? Math.round(Number(v) * 100) : 0;
+    supportCents = cents >= min && cents <= max ? cents : 0;
+    $('supportError').textContent = v && !supportCents && (cents > max || !cents) ? `Enter an amount from ${dollars(min)} to ${dollars(max)}.` : '';
+    paintSupport();
+  });
+  // Too small is only mentioned once they are done typing: a 1 may become a 10.
+  $('supportOwn').addEventListener('change', () => { if ($('supportOwn').value.trim() && !supportCents) $('supportError').textContent = `Enter an amount from ${dollars(credits.support.min)} to ${dollars(credits.support.max)}.`; });
+  $('supportForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!supportCents) { $('supportError').textContent = `Enter an amount from ${dollars(credits.support.min)} to ${dollars(credits.support.max)}.`; return; }
+    $('supportGo').disabled = true; $('supportError').textContent = '';
+    try { location.href = (await sendJson('/api/support/checkout', 'POST', { org: supporting.id, amount: (supportCents / 100).toFixed(2), returnTo: location.hash })).url; }
+    catch (err) { $('supportError').textContent = err.message; $('supportGo').disabled = false; }
+  });
+  addEventListener('pageshow', (e) => { if (e.persisted) paintSupport(); }); // back from Stripe with the browser's Back button
+  // ---- The Sponsors page: the organizations an admin listed; the whole card opens their website
+  function paintSponsors() {
+    const list = config.sponsors || [];
+    $('viewer').innerHTML = `<div class="about-page">${list.length ? `<p>Thank you to the organizations that support Phil Tang Photos.</p><div class="sponsors">${list.map((o) => `<a class="sponsor" href="${esc(o.url)}" target="_blank" rel="noopener">
+      ${o.logo ? `<span class="org-logo"><img src="${esc(o.logo)}" alt="" loading="lazy"></span>` : ''}<b>${esc(o.name)}</b><span class="sponsor-url">${esc(siteName(o.url))}</span></a>`).join('')}</div>` : '<p>There are no sponsors yet.</p>'}</div>`;
+  }
   // ---- The Marketplace page: everything for sale now, and what this visitor already has
   function paintMarket() {
     const m = credits.mode, plans = credits.plans || [], packs = credits.packs || [], sub = credits.subscription, n = credits.balance || 0;
@@ -2998,12 +3060,14 @@
     const online = credits.canBuy && (plans.length || (packs.length && ['credits', 'admin'].includes(m)));
     $('viewer').innerHTML = `<div class="about-page market"><p class="market-have"><span>${have}</span>${sub?.source === 'stripe' ? ' <button class="btn" type="button" data-manage>Manage subscription</button>' : ''}</p>
       <div class="error" data-market-error role="alert"></div>${sections.join('')}
-      <p class="hint">${online ? 'Secure payment by card, Apple Pay or Google Pay through Stripe. ' : ''}You pay for the download, not for the photo or video itself.${termsState.on ? ' <button class="link-btn" type="button" data-go-terms>Read the terms of use</button>' : ''}</p></div>`;
-    if (m === 'admin') $('viewer').querySelectorAll('[data-pack], [data-subscribe]').forEach((b) => { b.disabled = true; });
+      <p class="hint">${online ? 'Secure payment by card, Apple Pay or Google Pay through Stripe. ' : ''}You pay for the download, not for the photo or video itself.${termsState.on ? ' <button class="link-btn" type="button" data-go-terms>Read the terms of use</button>' : ''}</p>${supportHtml()}</div>`;
+    if (m === 'admin') $('viewer').querySelectorAll('[data-pack], [data-subscribe], [data-support]').forEach((b) => { b.disabled = true; });
   }
   $('viewer').addEventListener('click', (e) => {
     if (!aboutOpen || pageKey !== 'market') return;
     const say = (msg) => { const x = $('viewer').querySelector('[data-market-error]'); if (x) { x.textContent = msg; if (msg) x.scrollIntoView({ block: 'nearest' }); } };
+    const org = e.target.closest('[data-support]')?.dataset.support;
+    if (org) return openSupport(org);
     if (e.target.closest('[data-ask-premium]')) askPremium();
     else if (e.target.closest('[data-go-terms]')) openAbout(true, 'terms');
     else { planClick(e, say); packClick(e, say); }
@@ -3075,6 +3139,7 @@
       const r = await fetch('/api/credits/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: payReturn.id }) });
       const d = await r.json().catch(() => ({}));
       if (d.ok && d.subscription) notice(`Thank you! You have Unlimited. It renews ${subDate(d.subscription.ends)}.`);
+      else if (d.ok && d.donation) notice(`Thank you! Your ${d.donation.amount} for ${d.donation.name} was received.`);
       else if (d.ok) notice(`Thank you! ${d.credits} downloads ${d.already ? 'are' : 'have been'} added.`);
       else if (d.pending) notice('Your payment is still processing. Your purchase will appear shortly.');
       else notice(d.error || 'We could not confirm that payment. If you were charged, please get in touch.');

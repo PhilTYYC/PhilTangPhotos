@@ -5,6 +5,7 @@
 //    two weeks, and every 2 minutes while someone who started paying in the last hour has no purchase yet.
 //  * credits.ref (unique for purchases) is the Checkout Session id, so an order is only ever added once.
 import { syncAll } from './subscriptions.js';
+import { recordDonation, noteRefund } from './support.js';
 
 const LOOK_BACK_DAYS = 14;
 const WATCH_MINUTES = 60;
@@ -43,6 +44,7 @@ async function addedByHand(db, email, credits, since) {
 
 /** Add a paid Checkout Session's downloads, once (the return page, the webhook and the hourly check may all call this). */
 export async function creditSession(db, session) {
+  if (session?.metadata?.kind === 'donation') return recordDonation(db, session);
   if (!session || session.payment_status !== 'paid') return { ok: false, pending: true };
   const email = session.metadata?.email;
   const credits = Number(session.metadata?.credits);
@@ -65,13 +67,14 @@ export async function watchPayments(env, loadSettings) {
   const since = new Date(Date.now() - WATCH_MINUTES * 60000).toISOString();
   const open = await env.DB.prepare(`SELECT 1 FROM activity a WHERE a.t >= ?1 AND a.type = 'checkout_started'
     AND NOT EXISTS (SELECT 1 FROM credits c WHERE c.email = a.email AND c.kind = 'purchase' AND c.t >= a.t)
-    AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.email = a.email AND s.source = 'stripe' AND s.created >= a.t) LIMIT 1`).bind(since).first();
+    AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.email = a.email AND s.source = 'stripe' AND s.created >= a.t)
+    AND NOT EXISTS (SELECT 1 FROM donations d WHERE d.email = a.email AND d.t >= a.t) LIMIT 1`).bind(since).first();
   return open ? checkPayments(env, await loadSettings(env), (WATCH_MINUTES + 5) * 60) : null;
 }
 
 /** Add paid orders (of the last two weeks, or `seconds`) that the site never heard about. Refunded and disputed ones are left alone. */
 export async function checkPayments(env, settings, seconds = LOOK_BACK_DAYS * 86400) {
-  const { stripeSecret: key, plan } = settings.getPayments();
+  const { stripeSecret: key, plans } = settings.getPayments();
   if (!key) return null;
   const db = env.DB, t = new Date().toISOString(), out = { t, paid: 0, added: 0, byHand: 0, refunded: 0 };
   try {
@@ -84,6 +87,16 @@ export async function checkPayments(env, settings, seconds = LOOK_BACK_DAYS * 86
       for (const s of list.data || []) {
         if (s.payment_status !== 'paid' || !s.metadata?.email || Date.now() - s.created * 1000 < SETTLE_MS) continue;
         out.paid++;
+        if (s.metadata.kind === 'donation') {
+          const r = await recordDonation(db, s), back = s.payment_intent?.latest_charge?.amount_refunded || 0;
+          if (r.ok) await noteRefund(db, s.id, back);
+          if (r.ok && !r.already) {
+            out.donations = (out.donations || 0) + 1;
+            await db.prepare('INSERT INTO activity (t, email, type, path, detail) VALUES (?1, ?2, ?3, ?4, ?5)')
+              .bind(t, r.email, 'supported', `$${(r.donation.amount / 100).toFixed(2)} for ${r.donation.name}`, 'Found by the payment check').run();
+          }
+          continue;
+        }
         if (await db.prepare("SELECT 1 FROM credits WHERE kind = 'purchase' AND ref = ?1").bind(s.id).first()) continue;
         const charge = s.payment_intent?.latest_charge;
         if (charge?.amount_refunded > 0 || charge?.disputed) { out.refunded++; continue; }
@@ -97,7 +110,7 @@ export async function checkPayments(env, settings, seconds = LOOK_BACK_DAYS * 86
       after = list.data.at(-1).id;
     }
     // Subscriptions: new ones, renewals, cancellations and failed charges. Hourly all of them, otherwise only new ones.
-    if (plan.on || await db.prepare("SELECT 1 FROM subscriptions WHERE source = 'stripe' LIMIT 1").first()) {
+    if (Object.values(plans).some((p) => p.on) || await db.prepare("SELECT 1 FROM subscriptions WHERE source = 'stripe' LIMIT 1").first()) {
       out.subscribed = await syncAll(db, key, seconds === LOOK_BACK_DAYS * 86400 ? 0 : since);
     }
   } catch (e) {

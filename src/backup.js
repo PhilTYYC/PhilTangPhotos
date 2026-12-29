@@ -33,6 +33,8 @@ const TABLES = [
   ['news', 'news'],
   ['terms_versions', 'terms-versions'],
   ['terms_agreed', 'terms-agreed'],
+  ['support_orgs', 'supported-organizations'],
+  ['donations', 'donations'],
 ];
 const GZIP_OVER = 1024 * 1024;
 

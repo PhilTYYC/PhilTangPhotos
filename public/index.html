@@ -47,7 +47,7 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <link rel="stylesheet" href="/styles.css?v=e8586301c4" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=daa9c0e751" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -274,6 +274,23 @@
       <div class="error" id="buyError" role="alert"></div>
     </div>
   </div>
+  <!-- supporting an organization from the Marketplace -->
+  <div class="gate buy" id="supportModal" role="dialog" aria-modal="true" aria-labelledby="supportTitle" hidden>
+    <div class="gate-card">
+      <button class="buy-close" id="supportClose" type="button" aria-label="Close" title="Close">×</button>
+      <div class="gate-brand">Phil Tang <span>Photos</span></div>
+      <h2 id="supportTitle"></h2>
+      <p>Choose an amount, or enter your own.</p>
+      <form id="supportForm" novalidate>
+        <div class="support-amounts" id="supportAmounts" role="group" aria-label="Amount"></div>
+        <label for="supportOwn">Your own amount <span id="supportCur"></span></label>
+        <input type="text" inputmode="decimal" id="supportOwn" maxlength="9" autocomplete="off" placeholder="Other amount">
+        <button class="btn primary" type="submit" id="supportGo" disabled>Continue to payment</button>
+      </form>
+      <div class="error" id="supportError" role="alert"></div>
+      <p class="hint" id="supportNote"></p>
+    </div>
+  </div>
   <!-- what Premium is, for visitors without it -->
   <div class="gate buy" id="premModal" role="dialog" aria-modal="true" aria-labelledby="premTitle" hidden>
     <div class="gate-card">
@@ -332,6 +349,6 @@
   <script src="/share.js?v=e7c704e281" onerror="ptpRetry(this)"></script>
   <script src="/alerts.js?v=50d92f5ace" onerror="ptpRetry(this)"></script>
   <script src="/premium.js?v=76d02c364a" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=5c12ac894d" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=f6fba5585a" onerror="ptpRetry(this)"></script>
 </body>
 </html>

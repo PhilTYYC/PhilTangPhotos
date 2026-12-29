@@ -46,6 +46,10 @@ export const DEFAULT_HOWTO = `
 <p>Press <b>Marketplace</b> below the albums to see everything you can buy, or press the number of downloads at the top. Then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
 <p>Premium members have unlimited downloads. If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
 
+<h3>Support an organization</h3>
+<p>When the <b>Marketplace</b> lists organizations under <b>Help me support these organizations</b>, press <b>Support</b>, then pick an amount or enter your own. You pay once on Stripe's secure page. The money goes to Phil Tang Photos, which passes it on.</p>
+<p><b>Sponsors</b>, below the Marketplace when there are any, shows the organizations that support the site. Press one to open its website.</p>
+
 <h2>Favorites and collections</h2>
 <p>A collection is your own named set of photos and videos, such as "Grad video". It can hold files from many albums. The photos also stay in their albums.</p>
 <h3>Favorites, your built-in collection</h3>

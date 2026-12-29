@@ -11,6 +11,7 @@ import { EMAIL_RE } from './visitors.js';
 import { testMail, mailStats } from './mail.js';
 import setupCredits from './credits.js';
 import setupTerms from './terms.js';
+import { sponsorList } from './support.js';
 import { DEFAULT_HOWTO } from './howto-text.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
@@ -448,8 +449,8 @@ const adminLink = (c) => ({ passwordEnc, ...l }) => ({
   password: passwordEnc ? c.get('settings').decrypt(passwordEnc) : '',
 });
 
-app.get('/api/config', (c) => {
-  return c.json({ dropboxApi: dropboxApiEnabled(c.env), social: c.get('settings').getSocialPublic(), fileTypes: c.get('settings').getFileTypes() });
+app.get('/api/config', async (c) => {
+  return c.json({ sponsors: await sponsorList(c.env.DB), dropboxApi: dropboxApiEnabled(c.env), social: c.get('settings').getSocialPublic(), fileTypes: c.get('settings').getFileTypes() });
 });
 
 // Instagram and Facebook accounts shown on the site.
