@@ -1011,7 +1011,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .ed-num { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .ed-slider .ed-num input { grid-column: auto; width: 58px; box-sizing: border-box; margin: 0; padding: 3px 6px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; -moz-appearance: textfield; appearance: textfield; }
 .ed-num input::-webkit-inner-spin-button, .ed-num input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } .ed-slider .ed-num input:focus { outline: none; border-color: var(--accent); }
-.ed:not(.typing) .ed-num input { border-color: transparent; background: none; color: var(--muted); -webkit-text-fill-color: currentColor; opacity: 1; padding: 0; } .ed-side .ed-typing { margin: 14px 0 0; font-size: 13px; }
+.ed:not(.typing) .ed-num input { border-color: transparent; background: none; color: var(--muted); -webkit-text-fill-color: currentColor; opacity: 1; padding: 0; } .ed-side .ed-typing { margin: 22px 0 0; font-size: 13px; }
 @media (pointer: coarse) { .ed.typing .ed-slider .ed-num input { font-size: 16px; width: 64px; } } /* smaller text makes iPhones zoom in */
 .ed-slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ed-slider input { grid-column: 1 / -1; width: 100%; margin: 4px 0 0; accent-color: var(--accent); }

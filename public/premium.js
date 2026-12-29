@@ -688,7 +688,6 @@
         <button class="btn icon-btn" type="button" data-e="close" aria-label="Close" title="Close">${I.close}</button></div>
       <div class="ed-stage"><div class="spinner"></div><div class="ed-frame" hidden><canvas></canvas><div class="ed-crop">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}" class="h-${h}"></i>`).join('')}</div></div></div>
       <div class="ed-side">
-        <label class="check ed-typing"><input type="checkbox" data-e="typing"> Type slider numbers</label>
         <section><h3>Crop</h3><div class="ed-croprow"><select data-e="ratio" aria-label="Crop shape">${RATIOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
           <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
           <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
@@ -700,6 +699,7 @@
         <section><h3>Background blur</h3>${slider('blur', 'Blur', 0)}
           <div class="ed-brush" hidden><p class="hint">Not quite right? Paint on the photo to fix it.</p><div class="ed-croprow">
             <button class="btn" type="button" data-brush="keep" aria-pressed="false">Paint sharp</button><button class="btn" type="button" data-brush="blur" aria-pressed="false">Paint blurred</button></div>${slider('brush', 'Brush size', 5)}</div></section>
+        <label class="check ed-typing"><input type="checkbox" data-e="typing"> Type slider numbers</label>
       </div>
       <div class="ed-status" role="status" hidden></div></div>`);
     document.body.append(ed);
