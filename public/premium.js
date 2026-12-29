@@ -949,7 +949,7 @@
     ed.addEventListener('focusin', (e) => { if (e.target.dataset.num) e.target.select(); });
     ed.addEventListener('focusout', (e) => { if (e.target.dataset.num && E) setTimeout(() => { if (E) paintControls(); }); }); // shows what is used
     // Double-click a slider to put it back.
-    ed.addEventListener('dblclick', (e) => { const k = e.target.dataset.adj; if (!k || !src || k === 'brush') return; if (OWN.includes(k)) E[k] = k === 'strength' ? 100 : 0; else E.adj[k] = 0; paintControls(); rebaseSoon(); });
+    ed.addEventListener('dblclick', (e) => { const k = (e.target.matches('.ed-slider') ? e.target.querySelector('[data-adj]') : e.target).dataset.adj; if (!k || !src || k === 'brush') return; if (OWN.includes(k)) E[k] = k === 'strength' ? 100 : 0; else E.adj[k] = 0; paintControls(); rebaseSoon(); });
     ed.addEventListener('change', (e) => {
       if (e.target.dataset.e !== 'ratio' || !src) return;
       const [w, h] = turned();
@@ -1063,6 +1063,39 @@
     Object.assign(api, window.PtpStudio?.create(app, { el, play, prefs, goodSecs, savePrefs, media, fullSize, loadImage, previewUrl, fileUrl, loadLooks, recipe, applyRecipe, openLayer, closeLayer, newCanvas, FILTERS, smallCanvas, byDate, icons: I }));
     return api;
   }
+
+  // ================================================================ sliders on touch screens
+  // A browser moves a slider as soon as a finger lands on it, even when the finger is only scrolling past. Here the
+  // slider itself takes no touches (styles.css, .touch-sliders): its row does. Up or down scrolls, only a sideways drag
+  // changes the value, by as much as the finger moves, and a tap changes nothing.
+  document.documentElement.classList.add('touch-sliders');
+  let hold = null; // { id, row, input, x, y, from: value when the drag began, or null until it is one }
+  addEventListener('pointerdown', (e) => {
+    if (hold && e.isPrimary) hold = null;
+    const row = e.target.closest?.('.ed-slider');
+    if (!row || !e.isPrimary || e.button || !matchMedia('(pointer: coarse)').matches || e.target.closest('input')) return;
+    const input = row.querySelector('input[type="range"]');
+    if (input && !input.disabled) hold = { id: e.pointerId, row, input, x: e.clientX, y: e.clientY, from: null };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!hold || e.pointerId !== hold.id) return;
+    const dx = e.clientX - hold.x, dy = e.clientY - hold.y, i = hold.input;
+    if (hold.from === null) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) { hold = null; return; } // scrolling
+      if (Math.abs(dx) < 8) return;
+      hold.from = Number(i.value); hold.x = e.clientX;
+      try { hold.row.setPointerCapture(e.pointerId); } catch { /* the finger is gone already */ }
+      return;
+    }
+    const was = i.value;
+    i.value = hold.from + dx / Math.max(1, i.clientWidth - 16) * (Number(i.max) - Number(i.min)); // 16: about the width of the knob
+    if (i.value !== was) i.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => {
+    if (!hold || e.pointerId !== hold.id) return;
+    const { input, from } = hold; hold = null;
+    if (from !== null) input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 
   window.PtpPremium = { create, recipe, applyRecipe, autoAdjust };
 })();

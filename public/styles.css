@@ -1008,6 +1008,7 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .ed-chip:focus-visible canvas { border-color: var(--text); }
 .ed-chip[aria-pressed="true"] { color: var(--text); } .ed-chip[aria-pressed="true"] canvas { border-color: var(--accent); }
 .ed-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; font-size: 13px; margin-top: 10px; }
+@media (pointer: coarse) { .touch-sliders .ed-slider { touch-action: pan-y; -webkit-user-select: none; user-select: none; } .touch-sliders .ed-slider input[type="range"] { pointer-events: none; } }
 .ed-num { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .ed-slider .ed-num input { grid-column: auto; width: 58px; box-sizing: border-box; margin: 0; padding: 3px 6px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; -moz-appearance: textfield; appearance: textfield; }
 .ed-num input::-webkit-inner-spin-button, .ed-num input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } .ed-slider .ed-num input:focus { outline: none; border-color: var(--accent); }
