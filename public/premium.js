@@ -934,6 +934,7 @@
       return { pic: await loadImage(previewUrl(it), 3, alive), small: true };
     }
     async function save() {
+      if (!(await app.mayDownload()) || !item || busy) return;
       const mine = edToken, alive = () => mine === edToken, it = item;
       busy = true; paintControls(); status('Getting the full-size photo…');
       let pic = null, note = '';

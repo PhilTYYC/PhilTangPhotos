@@ -1138,3 +1138,9 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 @media (max-width: 420px) { .alert-dlg .cs-filters { grid-template-columns: 1fr; } }
 .alert-dlg .so-foot .btn:not([hidden]) + .btn { margin-left: 0; }
 .alert-dlg h3:empty { margin: 8px 0 0; } .alert-dlg label.al-news { display: flex; align-items: center; gap: 8px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); } #newsForm textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+/* ---- terms of use */
+.gate.terms { z-index: 400; } .gate.terms .gate-card { max-width: 720px; display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+.gate.terms p { margin-bottom: 12px; } .terms-text { flex: 1 1 auto; min-height: 90px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 14px; line-height: 1.55; }
+.terms-text.about-page h2 { font-size: 18px; } .terms-text.about-page h3 { font-size: 15px; font-weight: 600; } .terms-text.about-page p { color: inherit; line-height: inherit; }
+.gate.terms form { flex: none; margin-top: 14px; } .gate.terms .check { align-items: flex-start; line-height: 1.4; } .gate.terms .error { margin: 0; } .terms-foot { display: flex; justify-content: flex-end; gap: 10px; }
+@media (max-width: 760px) { .gate.terms { padding: 8px; } .gate.terms .gate-card { padding: 18px 16px; } }

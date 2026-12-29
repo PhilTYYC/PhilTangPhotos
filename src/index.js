@@ -10,6 +10,7 @@ import setupVisitors, { periodStart, clientIp, secureFlag, hitCount, addHit, cle
 import { EMAIL_RE } from './visitors.js';
 import { testMail, mailStats } from './mail.js';
 import setupCredits from './credits.js';
+import setupTerms from './terms.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
 import * as previews from './previews.js';
@@ -376,7 +377,8 @@ async function listMedia(c, link, folderPath) {
 // `credits` is set up just below; the visitor code only calls this after a sign-in, by which time it exists.
 const { requireVisitor, track } = setupVisitors(app, { sign, readCookie, requireAdmin, requireSection, requireVisitorColumn, visitorColumns, onFirstSignIn: (c, email) => credits.onFirstSignIn(c, email),
   roleInfo: (c, email) => roleInfo(c, email), afterVerify: (c, email) => afterVerify(c, email) });
-const credits = setupCredits(app, { requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track });
+const terms = setupTerms(app, { requireVisitor, requireAdmin, track });
+const credits = setupCredits(app, { terms, requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track });
 setupAlerts(app, { requireVisitor, requireAdmin, track, mailer });
 
 // ---------------------------------------------------------------- album passwords
@@ -1548,10 +1550,11 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   const p = normPath(q.path);
   // The large size is what the full-screen viewer shows, so each one counts as a photo view.
   const look = isAdminLook(c);
-  // The search by face or uniform (faces.js) compares every photo of an album. Staff and visitors with Unlimited get plain
-  // copies straight from Dropbox, never shown, so they use no image transformations and no preview storage; staff who see
-  // watermarks get a smaller copy. Premium alone never gets a plain copy: the page asks for the usual marked preview.
-  const scan = q.scan === '1' && (canTag(c) || await credits.isUnmarked(c));
+  // The search by face or uniform (faces.js) compares every photo of an album, in the browser. The people who may search get
+  // copies without the watermark, straight from Dropbox: never shown or stored, so they use no image transformations and
+  // no preview storage. scan=1: a copy of about 2,000 pixels; scan=full: the
+  // original file, for staff and Unlimited only (Premium alone gets the copy: originals are what downloads are paid for).
+  const scan = Boolean(q.scan) && (canTag(c) || await credits.isPremium(c));
   const isView = size === 'w2048h1536' && !q.pre && !look && !scan;
   if (isView) track(c, 'view_photo', link, p);
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': isView ? 'private, no-cache' : 'private, max-age=86400' };
@@ -1561,8 +1564,18 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
   // gets a new preview.
   // The admin popup doesn't know the rev, so it is looked up: that finds the preview the gallery already made.
   if (scan) {
-    const r = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path: inFolder(link, p) }, format: 'jpeg', size: (await credits.isUnmarked(c)) ? 'w2048h1536' : 'w1024h768', mode: 'fitone_bestfit' });
-    return r.ok ? new Response(r.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store' } }) : c.json({ error: 'This preview is not available right now.' }, r.status === 429 ? 429 : 502);
+    const full = q.scan === 'full' && (canTag(c) || await credits.isUnmarked(c)), path = inFolder(link, p), dest = c.req.header('sec-fetch-dest');
+    if (!IMAGE_EXT.test(p)) return c.json({ error: 'Not a photo.' }, 400);
+    // Only for the search's own requests: opened in a tab or put in a page, an original would be a free download.
+    if (dest && dest !== 'empty') return c.json({ error: 'Not available.' }, 403);
+    try {
+      const r = full ? await dbxContent(c.env, 'files/download', { path })
+        : await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', size: 'w2048h1536', mode: 'fitone_bestfit' });
+      return new Response(r.body, { headers: { 'Content-Type': full ? 'application/octet-stream' : 'image/jpeg', 'Cache-Control': 'private, no-store' } });
+    } catch (e) {
+      if (e.upstream === 429) return c.json({ error: 'Dropbox is busy. Try again in a moment.' }, 429);
+      throw e;
+    }
   }
   const rev = look ? String((await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, p) })).rev || '') : typeof q.v === 'string' ? q.v.slice(0, 64) : '';
   // Unlimited visitors get every size without the watermark (kept apart from the marked ones). The admin popup shows
@@ -1635,9 +1648,11 @@ app.post('/api/signal', requireVisitor, wrap(async (c) => {
 
 // Would downloading this file use a credit? (The visitor page asks before starting a download.)
 app.get('/api/credits/check', requireVisitor, requireUnlocked, requireShown, wrap(async (c) => {
-  return c.json(await credits.checkDownload(c, await linkById(c, c.req.query('id')), normPath(c.req.query('path'))));
+  const check = await credits.checkDownload(c, await linkById(c, c.req.query('id')), normPath(c.req.query('path')));
+  return c.json({ ...check, needsTerms: (await terms.state(c)).needed });
 }));
 
+const TERMS_FIRST = 'Please agree to the terms of use first. Reload the page and download again to see them.';
 app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requireDropbox, wrap(async (c) => {
   const link = await linkById(c, c.req.query('id'));
   const p = normPath(c.req.query('path'));
@@ -1647,6 +1662,7 @@ app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requ
   const isOriginal = download || !VIDEO_EXT.test(p);
   let check = null;
   if (isOriginal) {
+    if ((await terms.state(c)).needed) return c.json({ error: TERMS_FIRST, needsTerms: true }, 403);
     check = await credits.checkDownload(c, link, p);
     if (!check.allowed) return c.json({ error: 'You have no downloads left. Buy more to download this file.', needCredits: true }, 402);
   }

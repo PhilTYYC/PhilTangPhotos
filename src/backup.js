@@ -31,6 +31,8 @@ const TABLES = [
   ['album_alerts', 'album-alerts'],
   ['news_subs', 'news-subscribers'],
   ['news', 'news'],
+  ['terms_versions', 'terms-versions'],
+  ['terms_agreed', 'terms-agreed'],
 ];
 const GZIP_OVER = 1024 * 1024;
 

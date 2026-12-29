@@ -203,6 +203,7 @@
       paint(g, c.width, c.height, chosenRecipe());
     }
     async function runBatch(w) {
+      if (!(await app.mayDownload())) return;
       const alive = w.start(), r = chosenRecipe(), items = batchItems, go = w.q('[data-go]'), n = items.length;
       go.disabled = true; w.err('');
       let saved = 0, small = 0; const bad = [];
@@ -361,6 +362,7 @@
       app.downloaded();
     }
     async function saveFrame() {
+      if (!(await app.mayDownload()) || !V || V.busy) return;
       const mine = vToken, alive = () => mine === vToken, t = now();
       stopPart(); V.busy = 'frame'; paintVideo(); vsay('Saving the frame…');
       try {
@@ -374,6 +376,7 @@
     }
     const clipType = () => ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => window.MediaRecorder?.isTypeSupported(t));
     async function saveClip() {
+      if (!(await app.mayDownload()) || !V || V.busy) return;
       const mine = vToken, alive = () => mine === vToken, me = V, type = clipType();
       if (!type || !HTMLCanvasElement.prototype.captureStream) return vsay('This browser can’t save clips. Please try a newer Chrome, Edge, Firefox or Safari.', true);
       stopPart(); V.busy = 'clip'; paintVideo(); vsay('Getting ready…');
@@ -511,6 +514,7 @@
       } catch (e) { if (mine === wToken) wsay(e.message, true); }
     }
     async function saveWall() {
+      if (!(await app.mayDownload())) return;
       if (!W?.pic || W.busy) return;
       const mine = wToken, alive = () => mine === wToken, btn = wq('[data-w="save"]'), it = W.it;
       W.busy = true; btn.disabled = true;
@@ -565,6 +569,7 @@
         <span><button type="button" class="btn mini" data-mv="-1" data-i="${i}" aria-label="Earlier"${i ? '' : ' disabled'}>‹</button><button type="button" class="btn mini" data-mv="1" data-i="${i}" aria-label="Later"${i < calPics.length - 1 ? '' : ' disabled'}>›</button></span></figure>`).join('');
     }
     async function printCalendar(w) {
+      if (!(await app.mayDownload())) return;
       const alive = w.start(), n = Number(w.q('[data-n]').value), m0 = Number(w.q('[data-m]').value), y0 = Math.round(Number(w.q('[data-y]').value)), paper = w.q('[data-p]').value, full = w.q('[data-q]').value === 'full', title = w.q('[data-title]').value.trim(), go = w.q('[data-go]');
       w.err('');
       if (!(y0 >= 2000 && y0 <= 2100)) return w.err('Type a year between 2000 and 2100.');

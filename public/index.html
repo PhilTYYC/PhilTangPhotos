@@ -47,7 +47,7 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <link rel="stylesheet" href="/styles.css?v=b524fbca0d" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=0285ebb86c" onerror="ptpRetry(this)">
 </head>
 <body>
   <header class="site-header">
@@ -272,6 +272,20 @@
       <div class="error" id="buyError" role="alert"></div>
     </div>
   </div>
+  <!-- terms of use: asked once before downloading -->
+  <div class="gate buy terms" id="termsModal" role="dialog" aria-modal="true" aria-labelledby="termsTitle" hidden>
+    <div class="gate-card">
+      <button class="buy-close" id="termsClose" type="button" aria-label="Close" title="Close">×</button>
+      <h2 id="termsTitle">Terms of use</h2>
+      <p>Please read and agree to these terms to download. You only need to do this once; it counts on all your devices.</p>
+      <div class="terms-text about-page" id="termsText" tabindex="0" role="region" aria-label="Terms of use"></div>
+      <form id="termsForm">
+        <label class="check"><input type="checkbox" id="termsBox"> <span>I have read and agree to the terms of use. I am 18 or older, or my parent or guardian has read them and agrees for me.</span></label>
+        <div class="error" id="termsError" role="alert"></div>
+        <div class="terms-foot"><button class="btn" type="button" id="termsNo">Not now</button><button class="btn primary" type="submit" id="termsYes" disabled>Agree and continue</button></div>
+      </form>
+    </div>
+  </div>
   <!-- help: a visitor writes to the site owner -->
   <div class="gate buy help" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
     <div class="gate-card">
@@ -292,12 +306,11 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
 
   <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
-  <script src="/studio.js?v=6aef90f174" onerror="ptpRetry(this)"></script>
-  <script src="/uniforms.js?v=917ec82a8f" onerror="ptpRetry(this)"></script>
-  <script src="/faces.js?v=359076b5db" onerror="ptpRetry(this)"></script>
+  <script src="/studio.js?v=33e8c47cad" onerror="ptpRetry(this)"></script>
+  <script src="/faces.js?v=040c8d64b3" onerror="ptpRetry(this)"></script>
   <script src="/share.js?v=e7c704e281" onerror="ptpRetry(this)"></script>
   <script src="/alerts.js?v=50d92f5ace" onerror="ptpRetry(this)"></script>
-  <script src="/premium.js?v=45117bb81e" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=f7d32278c2" onerror="ptpRetry(this)"></script>
+  <script src="/premium.js?v=1f8b078a14" onerror="ptpRetry(this)"></script>
+  <script src="/app.js?v=24c778c41b" onerror="ptpRetry(this)"></script>
 </body>
 </html>

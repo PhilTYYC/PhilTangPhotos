@@ -1,137 +1,101 @@
 // Admins, power users and premium visitors: "Find a person or team" on an open photo or album, by face or by uniform (uniforms.js),
-// in one album at a time. Everything is compared inside this browser (public/vendor); nothing about a face is sent
+// in one album at a time. Everything is compared inside this browser (public/vendor, face-core.js); nothing about a face is sent
 // anywhere. Faces and uniforms someone chooses to save stay in this browser's storage; everything else is forgotten with the page.
 // Visitors confirm that a face search is for themselves or their child (the server
 // records it); only staff can tag what they find.
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const MODELS = '/vendor/face-api';
-  let engine = null;
-  function loadEngine() {
-    return (engine ||= (async () => {
-      if (!window.faceapi) await new Promise((ok, no) => {
-        const s = document.createElement('script');
-        s.src = `${MODELS}/face-api.js`; s.onload = ok; s.onerror = () => { s.remove(); no(new Error('The face search could not be loaded. Please try again.')); };
-        document.head.append(s);
-      });
-      const f = window.faceapi;
-      // Give graphics memory back above this much, instead of keeping it all for later: phones run out.
-      f.tf.env().set('WEBGL_DELETE_TEXTURE_THRESHOLD', 96 * 1024 * 1024);
-      await begin(f);
-      return f;
-    })().catch((e) => { engine = null; throw e; }));
-  }
-  const nets = (f) => [f.nets.ssdMobilenetv1, f.nets.faceLandmark68Net, f.nets.faceRecognitionNet];
-  // A phone or tablet can take the graphics chip away (short of memory, another app opened). Nothing fails then: every
-  // photo just seems to have no faces until the page is reloaded. So that is noticed, and the engine started again.
-  let gone = false, chip = null;
-  const lost = () => gone || Boolean(chip?.isContextLost());
-  async function begin(f) {
-    try { await f.tf.setBackend('webgl'); } catch { await f.tf.setBackend('cpu'); }
-    await f.tf.ready();
-    gone = false; chip = f.tf.getBackend() === 'webgl' ? f.tf.backend().gpgpu.gl : null;
-    const mine = chip;
-    mine?.canvas.addEventListener('webglcontextlost', () => { if (chip === mine) gone = true; });
-    await Promise.all(nets(f).map((n) => n.loadFromUri(MODELS)));
-  }
-  async function restart(f) {
-    const { factory, priority } = f.tf.engine().registryFactory.webgl;
-    for (const n of nets(f)) try { n.dispose(false); } catch { /* it went with the chip */ }
-    try { f.tf.removeBackend('webgl'); } catch { /* same */ }
-    if (!f.tf.engine().registryFactory.webgl) f.tf.registerBackend('webgl', factory, priority);
-    await begin(f);
-  }
-  // `scan`: a plain copy for this only, for staff and Unlimited visitors: not shown, not stored. Premium alone compares the
-  // same watermarked previews the viewer shows (`pre`). Neither counts as a view.
-  let plain = false;
-  const scanUrl = (f) => '/api/dropbox/thumb?' + new URLSearchParams({ id: f.linkId, path: f.path, size: 'w2048h1536', v: f.rev || '', ...(plain ? { scan: '1' } : { pre: '1' }) });
-  async function getPicture(f, alive) {
+  const PARTS = '?v=59ffbd307b'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
+  // A computer has the memory and the connection for full-size photos and many at once; phones and tablets go easier.
+  const roomy = matchMedia('(any-pointer: fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) && (navigator.deviceMemory || 8) >= 8;
+  const AT_ONCE = roomy ? 25 : 6; // photos on their way or being looked at
+
+  // ---- pictures. `scan`: a copy without watermark for the search only: not shown, not stored, not counted as a view.
+  // Dropbox makes it from the original (about 2,000 pixels). full: the original itself.
+  const STOPPED = 'Stopped.';
+  async function getPicture(f, alive, full = false, signal = undefined) {
+    const url = '/api/dropbox/thumb?' + new URLSearchParams({ id: f.linkId, path: f.path, size: 'w2048h1536', v: f.rev || '', scan: full ? 'full' : '1' });
     for (let n = 0; ; n++) {
-      const r = await fetch(scanUrl(f)).catch(() => null);
-      if (r?.ok) return createImageBitmap(await r.blob());
-      if (n >= 3 || !alive()) throw new Error('This photo could not be loaded.');
-      await wait((r?.status === 429 ? 4000 : 1200) * (n + 1)); // Dropbox turns away bursts
+      let r = null;
+      try { r = await fetch(url, { signal }); if (r.ok) return await r.blob(); } catch { /* cut off: once more */ }
+      if (!alive()) throw new Error(STOPPED);
+      if (n >= 5 || (r && [401, 402, 403, 404].includes(r.status))) throw new Error('This photo could not be loaded.');
+      await wait((r?.status === 429 ? 4000 : 1200) * (n + 1) * (0.7 + Math.random() * 0.6)); // Dropbox turns away bursts
     }
   }
-  const overlap = (a, b) => {
-    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-    return w > 0 && h > 0 ? w * h / Math.min(a.w * a.h, b.w * b.h) : 0;
-  };
-  // Every face in a picture: { x, y, w, h (fractions of the picture), d (what it is compared by) }. The whole picture is
-  // looked at, then (close) its parts, enlarged: that finds the small faces in team and game photos.
-  function parts(pic, close) {
-    const W = pic.width, H = pic.height, side = Math.min(W, H), areas = [[0, 0, W, H]], n = Math.ceil(Math.max(W, H) / side - 0.05);
-    // Squares of the full height (or width): they show everyone larger, and a watermark hides large players in the whole picture.
-    for (let i = 0; n > 1 && i < n; i++) { const at = Math.round((Math.max(W, H) - side) * i / (n - 1)); areas.push(W > H ? [at, 0, side, side] : [0, at, side, side]); }
-    if (close) {
-      const s = Math.round(side * 0.66), xs = Math.max(2, Math.ceil(W / s)), ys = Math.max(2, Math.ceil(H / s));
-      for (let j = 0; j < ys; j++) for (let i = 0; i < xs; i++) areas.push([Math.round((W - s) * i / (xs - 1)), Math.round((H - s) * j / (ys - 1)), s, s]);
-    }
-    return areas;
+
+  // ---- looking: done by a few background workers (find-worker.js), so the page stays quick. Faces are found by the graphics
+  // chip, which two keep busy (a third makes it no faster); uniforms by the processor.
+  const TOOLS = { face: 'PtpFaces', uniform: 'PtpUniforms' };
+  const script = (src) => new Promise((ok, no) => { const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => { x.remove(); no(new Error('The search could not be loaded. Please try again.')); }; document.head.append(x); });
+  const pools = {}, jobs = new Map(); let lastId = 0;
+  function newWorker(p) {
+    const w = { on: new Worker('/find-worker.js' + PARTS), busy: new Set() };
+    w.on.onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; settle(w, j); if (data.error) j.no(new Error(data.error)); else j.ok(data); next(p); };
+    // It broke, or gave no answer for very long: another takes its place.
+    w.fail = () => { w.on.terminate(); p.workers = p.workers.filter((x) => x !== w); for (const j of [...w.busy]) { settle(w, j); j.no(new Error('This photo could not be looked at.')); } if (p.closed) return;
+      if (++p.broken <= 5) { p.workers.push(newWorker(p)); return next(p); }
+      if (p.workers.length) return; // the others carry on
+      p.closed = true; delete pools[p.mode]; // the next search starts afresh
+      for (const j of p.line.splice(0)) j.no(new Error('This photo could not be looked at.')); };
+    w.on.onerror = (e) => { e.preventDefault?.(); w.fail(); };
+    return w;
   }
-  async function findFaces(f, pic, areas) {
-    for (let n = 0; ; n++) {
-      if (lost()) await restart(f);
-      let out = null, bad = null, done = false;
-      // Taken away halfway, the answer never comes: stop waiting for it.
-      const untilLost = async () => { while (!done && !lost()) await wait(250); };
-      try { out = await Promise.race([facesIn(f, pic, areas), untilLost()]); } catch (e) { bad = e; }
-      done = true;
-      if (!lost()) { if (bad) throw bad; return out; }
-      if (n >= 2) throw new Error('This device ran out of graphics memory. Close other apps or tabs, reload the page and try again.');
-      await wait(400);
-    }
-  }
-  // Is a face clear enough to compare? Blurry people in the background, ears, hair and helmets count as faces to the finder,
-  // and all look alike to the comparison: that made most of the wrong matches (measured on 352 of the site's photos, a
-  // third of the pairs of different people; 3% among clear faces). The face is turned upright at a set size; then its
-  // edges must be sharp enough, and its eyes far enough apart (they aren't on an ear, or on a face turned far away).
-  const eyes = document.createElement('canvas'); eyes.width = eyes.height = 112;
-  const eg = eyes.getContext('2d', { willReadFrequently: true });
-  const PLACES = [[38.3, 51.7], [73.5, 51.5], [56, 71.7], [41.5, 92.4], [70.7, 92.2]]; // eyes, nose, corners of the mouth
-  function isClear(from, box, marks) {
-    const mean = (a, z) => { let x = 0, y = 0; for (let i = a; i < z; i++) { x += marks[i].x; y += marks[i].y; } return [x / (z - a), y / (z - a)]; };
-    const at = [mean(36, 42), mean(42, 48), mean(30, 31), mean(48, 49), mean(54, 55)];
-    if (Math.hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]) <= box.width * 0.25) return false;
-    const mid = (l, k) => l.reduce((s, p) => s + p[k] / 5, 0), sx = mid(at, 0), sy = mid(at, 1), dx = mid(PLACES, 0), dy = mid(PLACES, 1);
-    let a = 0, b = 0, s = 0;
-    at.forEach(([x, y], i) => { const X = x - sx, Y = y - sy, U = PLACES[i][0] - dx, V = PLACES[i][1] - dy; a += X * U + Y * V; b += X * V - Y * U; s += X * X + Y * Y; });
-    if (!s) return false;
-    a /= s; b /= s;
-    eg.setTransform(1, 0, 0, 1, 0, 0); eg.fillStyle = '#000'; eg.fillRect(0, 0, 112, 112);
-    eg.setTransform(a, b, -b, a, dx - a * sx + b * sy, dy - b * sx - a * sy); eg.imageSmoothingQuality = 'high'; eg.drawImage(from, 0, 0);
-    const p = eg.getImageData(0, 0, 112, 112).data, g = new Float32Array(12544);
-    for (let i = 0; i < 12544; i++) g[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2];
-    let n = 0, sum = 0, sq = 0;
-    for (let y = 1; y < 111; y++) for (let x = 1; x < 111; x++) { const i = y * 112 + x, v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 112] - g[i + 112]; n++; sum += v; sq += v * v; }
-    return sq / n - (sum / n) ** 2 > 40;
-  }
-  async function facesIn(f, pic, areas) {
-    const W = pic.width, H = pic.height;
-    const out = [], opts = new f.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 60 });
-    for (const [x, y, w, h] of areas) {
-      const c = document.createElement('canvas'); c.width = w; c.height = h;
-      c.getContext('2d').drawImage(pic, x, y, w, h, 0, 0, w, h);
-      for (const r of await f.detectAllFaces(c, opts).withFaceLandmarks().withFaceDescriptors()) {
-        const b = r.detection.box, face = { x: (x + b.x) / W, y: (y + b.y) / H, w: b.width / W, h: b.height / H, d: r.descriptor };
-        if (w < W && b.width > w * 0.6) continue; // in an enlarged part: such a big face shows in the whole picture, so this is an empty wall or floor
-        if (b.width < 18 || out.some((o) => overlap(o, face) > 0.5)) continue; // too small to compare, or found already
-        face.clear = isClear(c, b, r.landmarks.positions);
-        out.push(face);
+  function settle(w, j) { clearTimeout(j.timer); w.busy.delete(j); jobs.delete(j.id); }
+  function next(p) {
+    // Two each: one is opened while the other is looked at. More would fill the memory with opened photos.
+    for (const w of [...p.workers].sort((a, b) => a.busy.size - b.busy.size)) {
+      if (w.busy.size < (roomy ? 2 : 1) && p.line.length) {
+        const j = p.line.shift();
+        w.busy.add(j); jobs.set(j.id, j); j.timer = setTimeout(w.fail, 120000);
+        w.on.postMessage({ ...j.what, id: j.id, mode: p.mode, roomy });
+        if (p.line.length) return next(p);
       }
-      c.width = c.height = 1;
     }
+  }
+  const ask = (p, what) => new Promise((ok, no) => { if (p.closed) return no(new Error('This photo could not be looked at.')); p.line.push({ id: ++lastId, what, ok, no }); next(p); });
+  function pool(mode) {
+    return (pools[mode] ||= (async () => {
+      const p = { mode, workers: [], line: [], closed: false, broken: 0 };
+      const drop = () => { p.closed = true; for (const w of p.workers) w.on.terminate(); };
+      if (window.Worker && window.OffscreenCanvas) try {
+        const w = newWorker(p); p.workers.push(w);
+        const first = ask(p, {}); // starts the libraries
+        const { got } = await Promise.race([first, new Promise((_, no) => { w.on.onerror = () => no(new Error('no worker')); })]);
+        w.on.onerror = () => w.fail();
+        if (mode === 'face' && got !== 'webgl') throw new Error('no graphics in workers');
+        for (let n = !roomy ? 1 : mode === 'face' ? 2 : Math.max(2, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2))); p.workers.length < n;) p.workers.push(newWorker(p));
+        return { how: got, drop, clear: () => { for (const j of p.line.splice(0)) j.no(new Error(STOPPED)); }, look: (blob, close) => ask(p, { blob, close }) };
+      } catch { drop(); }
+      // Older browsers: one photo after the other, in the page itself.
+      if (!window.PtpFaces?.find) await script('/face-core.js' + PARTS);
+      if (mode === 'uniform' && !window.PtpUniforms) await script('/uniforms.js' + PARTS);
+      const core = window.PtpFaces, tool = window[TOOLS[mode]], f = await tool.load(roomy); let line = Promise.resolve();
+      return { how: mode === 'face' ? core.graphics() : '', drop() {}, clear() {}, look: (blob, close) => (line = line.catch(() => {}).then(async () => {
+        const pic = await createImageBitmap(blob).catch(() => null);
+        if (!pic) return { unreadable: true };
+        try { return { got: await tool.find(f, pic, core.parts(pic, close)) }; } finally { pic.close(); await wait(0); }
+      })) };
+    })().catch((e) => { delete pools[mode]; throw e; }));
+  }
+  let resting = 0;
+  function rest() { clearTimeout(resting); resting = setTimeout(() => { for (const k of Object.keys(pools)) { pools[k].then((p) => p.drop(), () => {}); delete pools[k]; } }, 60000); } // gives the memory back
+  const faceDistance = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); };
+
+  // Uniforms: 0 = the same colours in the same places, 1 = nothing in common.
+  function uniformDistance(a, b) {
+    let out = 0;
+    [0.6, 0.2, 0.2].forEach((share, k) => { const x = a[k], y = b[k]; let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * y[i]; out += share * Math.sqrt(Math.max(0, 1 - Math.min(1, s / 65025))); });
     return out;
   }
-  const faceDistance = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); };
 
   // The two ways to search. near: the slider's lowest, highest and starting value (hundredths), and where its words change.
   const MODES = {
-    face: { load: loadEngine, find: findFaces, distance: faceDistance, near: [35, 65, 44, 44, 53], log: 'faces',
+    face: { distance: faceDistance, near: [35, 65, 44, 44, 53], log: 'faces',
       looking: 'Looking for faces in this photo…', none: 'No face was found in this photo that is clear enough to compare. Try one where the face is larger and facing the camera.',
       note: 'Results are suggestions and can be wrong, so check them. Faces that are blurry or turned away are skipped. Faces are compared on this device only, and never sent anywhere. Saved faces stay on this device.' },
-    uniform: { load: () => window.PtpUniforms.load(), find: (...a) => window.PtpUniforms.find(...a), distance: (a, b) => window.PtpUniforms.distance(a, b), near: [15, 70, 42, 32, 48], log: 'uniforms',
+    uniform: { distance: uniformDistance, near: [15, 70, 42, 32, 48], log: 'uniforms',
       looking: 'Looking for people in this photo…', none: 'No one was found in this photo. Try one where the players are larger.',
       note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. Everything is compared on this device only, and saved uniforms stay on it.' },
   };
@@ -159,16 +123,18 @@
       <div class="so-foot"><span class="hint" data-say role="status"></span><button class="btn primary" type="button" data-go>Search</button></div></div></div>`;
     const d = t.content.firstElementChild, q = (s) => d.querySelector(s);
     document.body.append(d);
-    let run = 0, item = null, faces = [], marks = new Map(), found = [], ticked = new Set(), busy = false, seen = 0;
+    let run = 0, item = null, faces = [], marks = new Map(), found = [], ticked = new Set(), busy = false, seen = 0, cancel = null;
     // marks: which of the people in the photo were clicked: true = look for them, false = the other team (uniforms only).
     // looked: people already found per photo, so that changing the examples doesn't mean going through the photos again.
     // Until the page is closed.
     let mode = 'face', folder = '', listing = null, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
+    const originals = () => app.staff() || app.clean(); // Premium alone: always the copies (the server sees to it too)
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
     const say = (x) => { q('[data-say]').textContent = x; }, err = (x) => { q('[data-err]').textContent = x; };
     const start = () => { const mine = ++run; return () => mine === run && !d.hidden; };
-    function close() { d.hidden = true; run++; busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); using.clear(); picture = null; q('.fc-grid').replaceChildren(); q('.fc-boxes').replaceChildren(); }
+    const halt = () => { cancel?.abort(); cancel = null; for (const p of Object.values(pools)) p.then((x) => x.clear(), () => {}); };
+    function close() { d.hidden = true; run++; busy = false; halt(); rest(); lock(false); faces = []; found = []; ticked.clear(); marks.clear(); using.clear(); picture = null; q('.fc-grid').replaceChildren(); q('.fc-boxes').replaceChildren(); }
     q('[data-x]').addEventListener('click', close);
     d.addEventListener('mousedown', (e) => { if (e.target === d) close(); });
     d.addEventListener('contextmenu', (e) => { if (e.target.closest('img')) e.preventDefault(); });
@@ -180,7 +146,7 @@
     }, true);
 
     async function open(it) {
-      close(); item = it; d.hidden = false; plain = app.staff() || app.clean();
+      close(); item = it; d.hidden = false; clearTimeout(resting);
       for (const x of d.querySelectorAll('[data-staff]')) x.hidden = !app.staff();
       // Only the folder that is open (or that the photo is in); the folders inside it when ticked.
       folder = it.folder ?? it.path.slice(0, Math.max(0, it.path.lastIndexOf('/')));
@@ -221,7 +187,7 @@
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       [near.min, near.max, near.value] = m.near;
-      q('[data-small]').textContent = `Look closer (slower, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
+      q('[data-small]').textContent = `Look closer${roomy && originals() ? ', in the full-size originals' : ''} (slower${roomy && originals() ? ' and downloads much more' : ''}, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note;
       q('.fc-res').hidden = true; q('.fc-unclear').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); q('.fc-saved').replaceChildren(); drawSaved();
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
       if (!item.path) {
@@ -232,13 +198,13 @@
       }
       q('[data-hint]').textContent = m.looking; say('Loading the search…');
       try {
-        if (!picture) { const p = getPicture(item, () => !d.hidden); picture = p; p.catch(() => { if (picture === p) picture = null; }); }
-        const [f, pic] = await Promise.all([m.load(), picture]);
+        if (!picture) { const it = item, b = getPicture(item, () => !d.hidden && it === item), p = b.then((x) => createImageBitmap(x)); p.blob = b; picture = p; p.catch(() => { if (picture === p) picture = null; }); }
+        const [f, pic, blob] = await Promise.all([pool(mode), picture, picture.blob]);
         if (!alive()) return;
-        const got = await m.find(f, pic, parts(pic, true));
+        const { got } = await f.look(blob, true);
         if (!alive()) return;
         faces = got; say('');
-        if (!faces.length && !using.size) { q('[data-hint]').textContent = m.none + (app.staff() && mode === 'face' ? ` (For the site owner: ${pic.width}×${pic.height}, ${f.tf.getBackend()}, ${plain ? 'plain' : 'marked'} copy.)` : ''); return; }
+        if (!faces.length && !using.size) { q('[data-hint]').textContent = m.none + (app.staff() && mode === 'face' ? ` (For the site owner: ${pic.width}×${pic.height}, ${f.how}.)` : ''); return; }
         faces.sort((a, b) => a.x - b.x);
         if (faces.length === 1 && !using.size) marks.set(0, true);
         drawBoxes();
@@ -366,11 +332,11 @@
     const examples = () => [...marks].map(([i, yes]) => ({ d: faces[i].d, yes })).concat([...using].flatMap(([i, yes]) => saved[i].d.map((x) => ({ d: mode === 'uniform' ? unpacked(x) : x, yes }))));
     const ready = () => examples().some((x) => x.yes);
     q('[data-go]').addEventListener('click', () => { if (busy) stop('Stopped. '); else search(); });
-    function stop(text) { run++; busy = false; q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
+    function stop(text) { run++; busy = false; halt(); q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
     const total = () => `${shown().length} photo${shown().length === 1 ? '' : 's'} found in ${seen.toLocaleString()} looked at.`;
     const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-deep], [data-agree]')) x.disabled = on; drawSaved(); };
     async function search() {
-      const alive = start(), m = M(), want = examples(), list = app.links().filter((l) => l.id === item.linkId), look = q('[data-close]').checked, t0 = Date.now();
+      const alive = start(), m = M(), want = examples(), look = q('[data-close]').checked;
       busy = true; seen = 0; found = []; ticked.clear(); err(''); lock(true);
       q('[data-go]').textContent = 'Stop'; q('.fc-res').hidden = false; drawResults(); say('Listing the photos…');
       const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path || folder, ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
@@ -378,44 +344,50 @@
       if (!alive()) return;
       let failed = 0;
       try {
-        const f = await m.load(), memo = (x, close = look) => `${m.log}|${x.linkId}|${x.path}|${x.rev}|${close}`;
+        const f = await pool(mode);
+        if (!alive()) return;
+        const { signal } = cancel = new AbortController();
+        const memo = (x, close = look) => `${m.log}|${x.linkId}|${x.path}|${x.rev}|${close}`;
         const known = (x) => looked.get(memo(x, true)) || (look ? null : looked.get(memo(x)));
-        for (let a = 0; a < list.length && alive(); a++) {
-          let files;
-          try {
-            const all = await listPhotos();
-            files = all.filter((x) => !x.inside || q('[data-deep]').checked);
-          } catch { failed++; continue; }
-          // Three pictures are fetched ahead while one is looked at.
-          const ahead = new Map(), get = (i) => { if (i < files.length && !ahead.has(i) && !known(files[i])) { const p = getPicture(files[i], alive); p.catch(() => {}); ahead.set(i, p); } return ahead.get(i); };
-          for (let i = 0; i < files.length && alive(); i++) {
-            for (let k = 0; k < 4; k++) get(i + k);
-            const secs = (Date.now() - t0) / 1000 / Math.max(1, seen) * (files.length - i);
-            say(`${list.length > 1 ? `Album ${a + 1} of ${list.length}, p` : 'P'}hoto ${i + 1} of ${files.length}${seen > 4 ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left${list.length > 1 ? ' in this album' : ''})` : ''}`);
+        const files = (await listPhotos()).filter((x) => !x.inside || q('[data-deep]').checked);
+        if (!alive()) return;
+        let i = 0, done = 0, fresh = 0;
+        const t0 = Date.now(), tell = () => {
+          const secs = (Date.now() - t0) / 1000 / Math.max(1, fresh) * (files.length - done);
+          say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched${fresh > 9 && done < files.length ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left)` : ''}`);
+        };
+        tell();
+        // Many photos are on their way at once; the workers take each as it arrives.
+        const lane = async () => {
+          while (i < files.length && alive()) {
+            const x = files[i++];
             try {
-              let got = known(files[i]);
+              let got = known(x);
               if (!got) {
-                const pic = await get(i); ahead.delete(i);
-                if (!alive()) { pic.close(); break; }
-                got = (await m.find(f, pic, parts(pic, look))).map((x) => ({ d: x.d, clear: x.clear })); pic.close();
-                if (!alive()) break;
+                const full = roomy && look && originals();
+                let r = await f.look(await getPicture(x, alive, full, signal), look);
+                if (r.unreadable && full) r = await f.look(await getPicture(x, alive, false, signal), look); // a kind of file browsers can't open
+                if (!alive()) return;
+                if (!r.got) throw new Error('unreadable');
+                got = r.got.map((o) => ({ d: o.d, clear: o.clear }));
                 if (looked.size >= 4000) looked.delete(looked.keys().next().value);
-                looked.set(memo(files[i]), got);
-              }
+                looked.set(memo(x), got); fresh++;
+              } else if (done % 20 === 0) await wait(0); // lets the page breathe
+              if (!alive()) return;
               seen++;
               // How close the closest one is, leaving out those that look more like the other team.
               let far = 9;
-              for (const x of got) {
-                if (x.clear === false) continue; // too unclear to compare
-                const to = (yes) => Math.min(9, ...want.filter((w) => w.yes === yes).map((w) => m.distance(w.d, x.d))), v = to(true);
+              for (const o of got) {
+                if (o.clear === false) continue; // too unclear to compare
+                const to = (yes) => Math.min(9, ...want.filter((w) => w.yes === yes).map((w) => m.distance(w.d, o.d))), v = to(true);
                 if (v < far && v < to(false)) far = v;
               }
-              if (far <= m.near[1] / 100) { found.push({ ...files[i], far, key: `${files[i].linkId}|${files[i].path}` }); drawResults(); }
-            } catch { ahead.delete(i); failed++; }
-            if (ahead.size || i % 20 === 0) await wait(0); // lets the page breathe
+              if (far <= m.near[1] / 100) { found.push({ ...x, far, key: `${x.linkId}|${x.path}` }); drawResults(); }
+            } catch { if (!alive()) return; failed++; }
+            done++; tell();
           }
-          for (const p of ahead.values()) p.then((b) => b.close(), () => {});
-        }
+        };
+        await Promise.all(Array.from({ length: AT_ONCE }, lane));
         if (alive()) stop(failed ? `Done; ${failed} could not be loaded. ` : 'Done. ');
       } catch (e) { if (alive()) { stop(''); err(e.message); } }
     }

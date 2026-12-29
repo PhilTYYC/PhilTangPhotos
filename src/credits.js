@@ -17,7 +17,7 @@ const body = (c) => c.req.json().catch(() => ({}));
 
 class PayError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export default function setupCredits(app, { requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track }) {
+export default function setupCredits(app, { terms, requireVisitor, requireAdmin, requireSection, canSection, requireVisitorColumn, visitorColumns, track }) {
   // ------------------------------------------------------------ ledger
   const balanceOf = async (db, email) =>
     (await db.prepare('SELECT COALESCE(SUM(delta), 0) AS b FROM credits WHERE email = ?1').bind(email).first())?.b || 0;
@@ -167,6 +167,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
       ...(await access(c)),
       premium: await isPremium(c),
       unmarked: await isUnmarked(c),
+      terms: await terms.state(c), // { on, needed }: must they agree to the terms of use before downloading?
       canBuy: Boolean(p.stripeSecret),
       currency: p.currency,
       packs: p.packs.map((k) => ({ id: k.id, credits: k.credits, price: money(k.priceCents, p.currency) })),
@@ -177,6 +178,9 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     });
   });
 
+  async function agreedFirst(c) {
+    if ((await terms.state(c)).needed) throw new PayError(403, 'Please agree to the terms of use first. Reload the page and try again to see them.');
+  }
   /** Why this visitor can't start a subscription now, or ''. */
   async function cannotSubscribe(db, email) {
     if (await ticked(db, email)) return 'You already have Unlimited.';
@@ -196,6 +200,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     if (!p.plan.on) throw new PayError(400, 'The subscription is not for sale right now.');
     const no = await cannotSubscribe(db, email);
     if (no) throw new PayError(400, no);
+    await agreedFirst(c);
     const known = await db.prepare("SELECT customer FROM subscriptions WHERE email = ?1 AND source = 'stripe' ORDER BY created DESC LIMIT 1").bind(email).first('customer');
     const session = await stripe(c, 'POST', '/checkout/sessions', { ...checkoutParams(email, p.plan, p.currency, known), ...comeBack(c, await body(c)) });
     track(c, 'checkout_started', null, 'Unlimited, yearly');
@@ -228,6 +233,7 @@ export default function setupCredits(app, { requireVisitor, requireAdmin, requir
     if (!visitor) throw new PayError(400, 'Admins don\'t need to buy downloads.');
     const pack = p.packs.find((k) => k.id === b.packId);
     if (!pack) throw new PayError(400, 'Please pick a pack.');
+    await agreedFirst(c);
     const session = await stripe(c, 'POST', '/checkout/sessions', {
       mode: 'payment',
       customer_email: visitor,

@@ -1,7 +1,8 @@
-// For the staff's Find window (faces.js): finds the people in a picture (public/vendor/mediapipe) and describes the colours
+// For the Find window (faces.js), in its background workers (find-worker.js): finds the people in a picture (public/vendor/mediapipe) and describes the colours
 // of what each one wears on their upper body, so that uniforms can be compared. Everything stays in this browser.
 (() => {
   'use strict';
+  const newCanvas = (w, h) => (typeof document === 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
   let detector = null;
   function load() {
     return (detector ||= (async () => {
@@ -41,7 +42,7 @@
   }
   const pack = (h) => { let s = 0; for (const v of h) s += v; return Uint8Array.from(h, (v) => Math.round(Math.sqrt(v / (s || 1)) * 255)); };
 
-  const probe = document.createElement('canvas'); probe.width = 60; probe.height = 60;
+  const probe = newCanvas(60, 60);
   const pg = probe.getContext('2d', { willReadFrequently: true });
   // Describes one person's top. Colours that are as common just beside the person (grass, a gym floor, the wall) count for less.
   function describe(pic, box) {
@@ -89,7 +90,7 @@
   async function find(det, pic, areas) {
     const W = pic.width, H = pic.height, boxes = [], cut = [];
     for (const [ax, ay, aw, ah] of areas) {
-      const c = document.createElement('canvas'), k = Math.min(1, 960 / Math.max(aw, ah)); c.width = Math.round(aw * k); c.height = Math.round(ah * k);
+      const k = Math.min(1, 960 / Math.max(aw, ah)), c = newCanvas(Math.round(aw * k), Math.round(ah * k));
       const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(pic, ax, ay, aw, ah, 0, 0, c.width, c.height);
       for (const r of det.detect(c).detections) {
         const o = r.boundingBox, x = Math.max(0, ax + o.originX / k), y = Math.max(0, ay + o.originY / k), b = { x, y, w: Math.min(W, ax + (o.originX + o.width) / k) - x, h: Math.min(H, ay + (o.originY + o.height) / k) - y };
@@ -100,7 +101,7 @@
         if (partly) { if (r.categories[0].score >= 0.5) cut.push(b); } else boxes.push(b);
       }
       c.width = c.height = 1;
-      await new Promise((r) => setTimeout(r, 0));
+      if (typeof document !== 'undefined') await new Promise((r) => setTimeout(r, 0));
     }
     // Never seen whole: the largest cut-off view of that person will do.
     const inside = (a, z) => Math.max(0, Math.min(a.x + a.w, z.x + z.w) - Math.max(a.x, z.x)) * Math.max(0, Math.min(a.y + a.h, z.y + z.h) - Math.max(a.y, z.y)) / (a.w * a.h);
@@ -111,11 +112,5 @@
     const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
     return w > 0 && h > 0 && w * h / (a.w * a.h + b.w * b.h - w * h) > 0.5; // players often overlap: only nearly the same box counts
   }
-  // 0 = the same colours in the same places, 1 = nothing in common.
-  function distance(a, b) {
-    let out = 0;
-    [0.6, 0.2, 0.2].forEach((share, k) => { const x = a[k], y = b[k]; let s = 0; for (let i = 0; i < CELLS; i++) s += x[i] * y[i]; out += share * Math.sqrt(Math.max(0, 1 - Math.min(1, s / 65025))); });
-    return out;
-  }
-  window.PtpUniforms = { load, find, distance };
+  self.PtpUniforms = { load, find };
 })();

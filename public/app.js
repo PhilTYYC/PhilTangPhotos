@@ -42,7 +42,9 @@
   const PAGES = {
     about: { title: 'About me', icon: '👤', placeholder: 'Write about yourself…' },
     faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
+    terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
+  let termsState = { on: false, needed: false };
   const pageFromHash = () => { const k = location.hash.slice(1); return PAGES[k] ? k : ''; };
   let isAdmin = false;
   let premium = false;    // Premium or Unlimited ticked (or an admin): slide shows and the photo editor
@@ -211,7 +213,7 @@
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
     // The About me and FAQ pages: always the last nodes of the tree.
-    const aboutNode = Object.entries(PAGES).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
+    const aboutNode = Object.entries(PAGES).filter(([k]) => k !== 'terms' || termsState.on || isAdmin).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
         <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
     const socialNode = (config.social || []).map((x, i) => `<li class="social-node${i ? '' : ' first'}"><a class="album social-link" href="${esc(x.url)}" target="_blank" rel="noopener">
@@ -2317,6 +2319,7 @@
           <button type="button" data-about-mode="edit" aria-pressed="${aboutMode === 'edit'}">Edit</button>
         </div>
         <span class="about-status" id="aboutStatus">${about.updatedAt ? 'Last saved ' + esc(new Date(about.updatedAt).toLocaleString()) : 'Not saved yet'}</span>
+        ${pageKey === 'terms' && aboutMode === 'view' ? `<label class="check"><input type="checkbox" id="termsOn" ${about.on ? 'checked' : ''}> Visitors must agree before downloading${about.on ? ` (${about.agreed || 0} agreed)` : ''}</label>` : ''}
         ${aboutMode === 'edit' ? '<button type="button" class="btn" id="aboutCancel">Cancel</button><button type="button" class="btn primary" id="aboutSave" disabled>Save</button>' : ''}
       </div>` : '';
     const html = cleanAbout(about.html || '');
@@ -2391,12 +2394,13 @@
     const btn = $('aboutSave');
     if (!editor || !btn) return;
     const html = cleanAbout(editor.value);
+    const again = pageKey === 'terms' && about.on && confirm('Ask everyone to agree again before their next download?\n\nOK: ask everyone again (for a real change).\nCancel: save without asking again (for a small correction).');
     btn.disabled = true; setAboutStatus('Saving…');
     try {
-      const res = await fetch('/api/admin/page/' + pageKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+      const res = await fetch('/api/admin/page/' + pageKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html, again }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || 'Could not save.');
-      about = { html, updatedAt: d.updatedAt };
+      about = { ...about, html, updatedAt: d.updatedAt, ...(again ? { agreed: 0 } : {}) };
       aboutDirty = false;
       setAboutStatus('Saved ' + new Date(d.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
     } catch (err) { setAboutStatus(err.message, true); btn.disabled = false; }
@@ -2416,6 +2420,19 @@
       if (aboutDirty && !confirm('Discard your unsaved changes?')) return;
       aboutMode = 'view'; aboutDirty = false; renderAbout();
     }
+  });
+  // Admin: switch the terms of use on or off.
+  $('viewer').addEventListener('change', async (e) => {
+    if (e.target.id !== 'termsOn') return;
+    const box = e.target, on = box.checked;
+    if (on && !confirm('Show the terms to visitors, and ask each one to agree before their next download?')) { box.checked = false; return; }
+    box.disabled = true;
+    try {
+      const r = await fetch('/api/admin/terms', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Could not change this.');
+      if (aboutOpen && pageKey === 'terms') openAbout(false, 'terms');
+    } catch (err) { box.checked = !on; box.disabled = false; setAboutStatus(err.message, true); }
   });
   // Ctrl+S (Cmd+S) saves while editing.
   document.addEventListener('keydown', (e) => {
@@ -2717,7 +2734,7 @@
       esc, notice, typeOf, matches, valuesOf, monthLabel, FACETS, lockIcon, fmtDate, collator,
       config: () => config, links: () => links, favorites: () => favList, teams: () => teamsInfo.counts, pageFilters: () => structuredClone(filters), MULTI, noFilter, isSet, typeNames, paintMulti, openMulti,
       teamFiles: async (team) => { const r = await fetch('/api/tags/team?' + new URLSearchParams({ team })); if (!r.ok) throw new Error('Could not load the tagged photos.'); return r.json(); },
-      downloaded: () => refreshCredits(), unmarked, paysPerDownload: () => credits.mode === 'credits',
+      downloaded: () => refreshCredits(), mayDownload, unmarked, paysPerDownload: () => credits.mode === 'credits',
       askName, lists: () => lists, listFiles, albumRealTeams, teamNames: () => teamsInfo.teams,
     }) : null;
     if (!on) premiumUi = null;
@@ -2749,6 +2766,11 @@
   });
   async function refreshCredits() {
     try { const r = await fetch('/api/credits/me'); if (r.ok) credits = await r.json(); } catch { /* keep the last known */ }
+    if (credits.terms) {
+      const shown = termsState.on;
+      termsState = credits.terms;
+      if (shown !== termsState.on && links.length) renderList(); // its page appears in, or leaves, the list
+    }
     setPremium(Boolean(credits.premium), Boolean(credits.unmarked));
     const chip = $('creditsChip');
     const m = credits.mode;
@@ -2769,11 +2791,58 @@
     try {
       c = await (await fetch(checkUrl(p))).json();
     } catch { return true; } // let the server decide
+    if (c.needsTerms && !(await agreeTerms())) return false;
     if (c.mode && c.mode !== credits.mode) await refreshCredits();
     if (c.allowed !== false) return true;
     openBuy('You have no downloads left. Buy a pack to download this file.');
     return false;
   }
+  // ---- terms of use: agreed to once, before the first download (kept on the server by email, so it counts on every device)
+  let termsAsk = null; // { version, done, promise } while the question is on screen
+  const closeTerms = (ok) => { if (!termsAsk) return; const { done, from } = termsAsk; termsAsk = null; $('termsModal').hidden = true; $('termsText').innerHTML = ''; from?.focus?.(); done(ok); };
+  async function loadTerms() {
+    const r = await fetch('/api/terms'), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'The terms of use could not be loaded. Please try again.');
+    if (!d.needed) return false; // agreed on another device meanwhile
+    termsAsk.version = d.version;
+    $('termsText').innerHTML = cleanAbout(d.html); $('termsText').scrollTop = 0;
+    $('termsBox').checked = false; $('termsBox').disabled = false; $('termsYes').disabled = true;
+    return true;
+  }
+  /** Ask for agreement; true once they have agreed. */
+  function agreeTerms() {
+    if (termsAsk) return termsAsk.promise;
+    const ask = termsAsk = { from: document.activeElement };
+    ask.promise = new Promise((done) => { ask.done = done; });
+    $('termsError').textContent = ''; $('termsText').innerHTML = '<div class="spinner"></div>';
+    $('termsBox').checked = false; $('termsBox').disabled = true; $('termsYes').disabled = true;
+    $('termsModal').hidden = false; $('termsText').focus();
+    loadTerms().then((asked) => { if (!asked && termsAsk === ask) { termsState.needed = false; closeTerms(true); } })
+      .catch((e) => { if (termsAsk === ask) { $('termsText').innerHTML = ''; $('termsError').textContent = e.message; } });
+    return ask.promise;
+  }
+  /** Before anything is saved from a photo: true if they have agreed, or needn't. */
+  const mayDownload = async () => !termsState.needed || agreeTerms();
+  $('termsBox').addEventListener('change', () => { $('termsYes').disabled = !$('termsBox').checked; });
+  $('termsNo').addEventListener('click', () => closeTerms(false));
+  $('termsClose').addEventListener('click', () => closeTerms(false));
+  // Escape closes only this, not the photo or the tool behind it; other keys don't reach them either.
+  window.addEventListener('keydown', (e) => { if (!termsAsk) return; e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeTerms(false); } }, true);
+  $('termsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ask = termsAsk;
+    if (!ask || !$('termsBox').checked) return;
+    $('termsYes').disabled = true; $('termsError').textContent = '';
+    try {
+      const r = await fetch('/api/terms/agree', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agree: true, version: ask.version }) });
+      const d = await r.json().catch(() => ({}));
+      if (termsAsk !== ask) return;
+      if (d.changed) await loadTerms();
+      if (!r.ok) throw new Error(d.error || 'Your answer could not be saved. Please try again.');
+      termsState.needed = false;
+      closeTerms(true);
+    } catch (err) { if (termsAsk === ask) { $('termsError').textContent = err.message; $('termsYes').disabled = !$('termsBox').checked; } }
+  });
   async function updateDownloadHint(p) {
     const b = $('lbDownload');
     if (credits.mode !== 'credits') { b.title = 'Download'; b.classList.remove('costs'); return; }
@@ -2807,6 +2876,7 @@
   $('buyPlan').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-manage], [data-subscribe]');
     if (!b) return;
+    if (b.matches('[data-subscribe]') && !(await mayDownload())) return;
     b.disabled = true; $('buyError').textContent = '';
     try { location.href = (await sendJson(b.matches('[data-manage]') ? '/api/subscription/manage' : '/api/subscription/checkout', 'POST', { returnTo: location.hash })).url; }
     catch (err) { $('buyError').textContent = err.message; b.disabled = false; }
@@ -2833,7 +2903,7 @@
   $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plan) openBuy(''); });
   $('buyPacks').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-pack]');
-    if (!b) return;
+    if (!b || !(await mayDownload())) return;
     $('buyPacks').querySelectorAll('button').forEach((x) => { x.disabled = true; });
     b.classList.add('busy');
     try {
