@@ -3056,7 +3056,7 @@
   $('buyClose').addEventListener('click', closeBuy);
   $('buyModal').addEventListener('click', (e) => { if (e.target === $('buyModal')) closeBuy(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buyModal').hidden) closeBuy(); });
-  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plans?.length) openBuy(''); });
+  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plans?.length && credits.mode !== 'admin') openBuy(''); });
 
   // Back from Stripe: /?paid=<session id>&r=<where they were>
   const payReturn = (() => {
