@@ -2985,7 +2985,7 @@
   function paintMarket() {
     const m = credits.mode, plans = credits.plans || [], packs = credits.packs || [], sub = credits.subscription, n = credits.balance || 0;
     if (!credits.packs) { $('viewer').innerHTML = '<div class="notice"><p>Could not load the prices. Please reload the page.</p></div>'; return; }
-    const have = m === 'admin' ? 'This is what visitors see. Admins have everything already, so the buttons are off.'
+    const have = m === 'admin' ? 'This is what visitors see. Admins have everything already, so the buy buttons are off.'
       : sub ? `${esc(subText(sub))}${sub.status === 'past_due' ? '' : '.'}`
       : m === 'unlimited' || m === 'domain' ? 'You have unlimited downloads, so you don\'t need to buy any.'
       : m === 'credits' ? `You have <b>${n}</b> download${n === 1 ? '' : 's'} left.` : 'Downloads are free right now.';
@@ -2999,7 +2999,7 @@
     $('viewer').innerHTML = `<div class="about-page market"><p class="market-have"><span>${have}</span>${sub?.source === 'stripe' ? ' <button class="btn" type="button" data-manage>Manage subscription</button>' : ''}</p>
       <div class="error" data-market-error role="alert"></div>${sections.join('')}
       <p class="hint">${online ? 'Secure payment by card, Apple Pay or Google Pay through Stripe. ' : ''}You pay for the download, not for the photo or video itself.${termsState.on ? ' <button class="link-btn" type="button" data-go-terms>Read the terms of use</button>' : ''}</p></div>`;
-    if (m === 'admin') $('viewer').querySelectorAll('[data-pack], [data-subscribe], [data-ask-premium]').forEach((b) => { b.disabled = true; });
+    if (m === 'admin') $('viewer').querySelectorAll('[data-pack], [data-subscribe]').forEach((b) => { b.disabled = true; });
   }
   $('viewer').addEventListener('click', (e) => {
     if (!aboutOpen || pageKey !== 'market') return;
