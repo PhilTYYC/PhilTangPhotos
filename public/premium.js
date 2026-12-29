@@ -84,7 +84,7 @@
       }
     }
     if (!n) return {};
-    const adj = {}, set = (k, v, lo, hi) => { v = Math.round(clamp(v, lo, hi)); if (Math.abs(v) >= 2) adj[k] = v; };
+    const adj = {}, set = (k, v, lo, hi) => { v = Math.round(clamp(v, lo, hi) / 2) * 2; if (Math.abs(v) >= 2) adj[k] = v; };
     const at = (lut, part) => { let sum = 0; for (let i = 0; i < 256; i++) { sum += hist[i]; if (sum >= part * n) return (lut ? lut[i] : i) / 255; } return 1; };
     const share = (lut, from, to) => { let sum = 0; for (let i = 0; i < 256; i++) { const v = (lut ? lut[i] : i) / 255; if (v >= from && v <= to) sum += hist[i]; } return sum / n; };
     const curve = () => recipe(adj, 'none', 100)?.curves[1];
@@ -679,7 +679,12 @@
     const OWN = ['strength', 'tilt', 'blur']; // sliders kept in E itself; the rest are in E.adj
     const RATIOS = [['free', 'Free'], ['orig', 'Original shape'], ['1', 'Square'], ['1.25', '4 × 5 / 8 × 10'], ['1.4', '5 × 7'], ['1.5', '4 × 6'], ['1.29412', '8.5 × 11'], ['1.77778', '16 × 9']];
     // A slider and its number, which can be typed as well.
-    const slider = (k, label, min = -100, max = 100, step = 1) => `<div class="ed-slider"><span>${label}</span><span class="ed-num"><input type="number" min="${min}" max="${max}" step="${step}" value="0" data-num="${k}" aria-label="${label}, number">${k === 'tilt' ? '°' : ''}</span><input type="range" min="${min}" max="${max}" step="${step}" value="0" data-adj="${k}" aria-label="${label}"></div>`;
+    // Settings that go both ways (-100…100, and -15…15 degrees for Straighten) are shown as 0 to 100 with 50 in the middle,
+    // so nobody has to type a minus. Only shown: E, the saved looks and the picture code keep the real values.
+    const HALF = { ...Object.fromEntries(ADJUST.map(([k]) => [k, 100])), tilt: 15 };
+    const toShown = (k, v) => (HALF[k] ? Number((50 + v / HALF[k] * 50).toFixed(1)) : v);
+    const fromShown = (k, s) => (HALF[k] ? Number(((s - 50) / 50 * HALF[k]).toFixed(2)) : s);
+    const slider = (k, label, min = 0, step = 1) => { const v = HALF[k] ? 50 : 0, at = `min="${min}" max="100" step="${step}" value="${v}"`; return `<div class="ed-slider"><span>${label}</span><span class="ed-num"><input type="number" ${at} data-num="${k}" aria-label="${label}, number"></span><input type="range" ${at} data-adj="${k}" aria-label="${label}"></div>`; };
     const ed = el(`<div class="ed" role="dialog" aria-modal="true" aria-label="Edit photo" hidden>
       <div class="ed-bar"><span class="ed-name"></span>
         <button class="btn" type="button" data-e="compare" title="Hold to see the photo without the changes">Hold to compare</button>
@@ -692,7 +697,7 @@
           <button class="btn icon-btn" type="button" data-e="flip" aria-label="Swap tall and wide" title="Swap tall and wide">${I.flip}</button>
           <button class="btn icon-btn" type="button" data-e="rotate" aria-label="Turn right" title="Turn right">${I.rotate}</button></div>
           <p class="hint ed-size"></p>
-          ${slider('tilt', 'Straighten', -15, 15, 0.1)}</section>
+          ${slider('tilt', 'Straighten', 0, 0.5)}</section>
         <section><h3>My looks</h3><div class="ed-looks"></div><button class="btn" type="button" data-e="savelook">Save this look…</button></section>
         <section><h3>Filters</h3><div class="ed-filters"></div>${slider('strength', 'Filter strength', 0)}</section>
         <section><h3>Light and colour</h3><button class="btn ed-auto" type="button" data-e="auto" aria-pressed="false" title="Sets the sliders below to suit this photo">✨ Auto adjust</button>${ADJUST.map(([k, t]) => slider(k, t)).join('')}</section>
@@ -778,7 +783,7 @@
     }
     function paintControls() {
       ed.querySelectorAll('[data-adj]').forEach((r) => {
-        const k = r.dataset.adj, v = OWN.includes(k) ? E[k] : k === 'brush' ? brushSize : E.adj[k] || 0;
+        const k = r.dataset.adj, v = toShown(k, OWN.includes(k) ? E[k] : k === 'brush' ? brushSize : E.adj[k] || 0);
         r.value = v;
         const num = eq(`[data-num="${k}"]`);
         if (num !== document.activeElement) num.value = v; // not while it is being typed
@@ -932,6 +937,7 @@
         const step = Number(e.target.step);
         v = clamp(Number((Math.round(v / step) * step).toFixed(1)), Number(e.target.min), Number(e.target.max));
       }
+      v = fromShown(k, v);
       if (k === 'brush') { brushSize = v; return paintControls(); }
       if (OWN.includes(k)) E[k] = v; else E.adj[k] = v;
       edDirty = true; paintControls();
