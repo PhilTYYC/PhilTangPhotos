@@ -10,7 +10,8 @@
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { stripeCall, creditSession, noteWebhook, paymentStatus } from './stripe.js';
-import { currentSubscription, publicSubscription, refreshSubscription, checkoutParams, portalUrl, setByHand } from './subscriptions.js';
+import { planPriceOk } from './settings.js';
+import { currentSubscription, publicSubscription, refreshSubscription, checkoutParams, PLANS, portalUrl, setByHand } from './subscriptions.js';
 
 const fileKey = (linkId, p) => `${linkId}|${String(p || '').toLowerCase()}`;
 const body = (c) => c.req.json().catch(() => ({}));
@@ -174,7 +175,8 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
       contact: settings.getSmtp().from || '',
       subscription: publicSubscription(sub),
       // Offered to visitors who don't have Unlimited already (or whose date, set by hand, is nearly here).
-      plan: p.plan.on && p.stripeSecret && email && !(await cannotSubscribe(c.env.DB, email)) ? { price: money(p.plan.priceCents, p.currency), currency: p.currency.toUpperCase() } : null,
+      plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && email && !(await cannotSubscribe(c.env.DB, email))
+        ? Object.keys(PLANS).filter((k) => p.plans[k].on).map((k) => ({ id: k, price: money(p.plans[k].priceCents, p.currency), currency: p.currency.toUpperCase() })) : [],
     });
   });
 
@@ -197,13 +199,14 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
   app.post('/api/subscription/checkout', requireVisitor, wrap(async (c) => {
     const p = c.get('settings').getPayments(), email = c.get('visitor'), db = c.env.DB;
     if (!email) throw new PayError(400, 'Admins already have everything.');
-    if (!p.plan.on) throw new PayError(400, 'The subscription is not for sale right now.');
+    const b = await body(c), every = b.plan, plan = Object.hasOwn(PLANS, every) ? p.plans[every] : null;
+    if (!plan?.on) throw new PayError(400, 'This subscription is not for sale right now. Reload the page to see what is.');
     const no = await cannotSubscribe(db, email);
     if (no) throw new PayError(400, no);
     await agreedFirst(c);
     const known = await db.prepare("SELECT customer FROM subscriptions WHERE email = ?1 AND source = 'stripe' ORDER BY created DESC LIMIT 1").bind(email).first('customer');
-    const session = await stripe(c, 'POST', '/checkout/sessions', { ...checkoutParams(email, p.plan, p.currency, known), ...comeBack(c, await body(c)) });
-    track(c, 'checkout_started', null, 'Unlimited, yearly');
+    const session = await stripe(c, 'POST', '/checkout/sessions', { ...checkoutParams(email, every, plan.priceCents, p.currency, known), ...comeBack(c, b) });
+    track(c, 'checkout_started', null, `Unlimited, ${PLANS[every]}`);
     return c.json({ url: session.url });
   }));
 
@@ -410,6 +413,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
     if (typeof b.webhookSecret === 'string' && b.webhookSecret.trim() && !/^whsec_/.test(b.webhookSecret.trim())) {
       throw new PayError(400, 'The webhook signing secret should start with whsec_.');
     }
+    for (const k of Object.keys(PLANS)) if (b.plans?.[k]?.on && !planPriceOk(b.plans[k].price)) throw new PayError(400, `Enter a price from 1 to 10,000 for the ${PLANS[k]} subscription.`);
     const settings = c.get('settings');
     await settings.setPayments(b);
     const p = settings.getPayments();

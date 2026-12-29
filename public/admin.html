@@ -34,7 +34,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=3e4714391d" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=a009322c15" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -491,9 +491,11 @@
             <h3>Packs visitors can buy</h3>
             <div id="packRows"></div>
             <h3 style="margin-top:16px">Subscription Unlimited</h3>
-            <label class="check"><input type="checkbox" id="planOn"> Sell it on the site</label>
-            <div class="row" style="margin-top:8px;max-width:140px"><label for="planPrice">Price per year</label><input type="number" id="planPrice" min="5" max="10000" step="0.01"></div>
-            <p class="hint">Unlimited downloads, premium features and no watermarks. Stripe charges it again every year until the visitor cancels; a new price applies to new subscribers only. While this is off, nobody sees it, and people who already subscribed keep renewing. You can also give someone an end date in the Visitors table.</p>
+            <div class="plan-row"><label class="check"><input type="checkbox" id="planMonthOn"> Sell monthly</label>
+              <input type="number" id="planMonthPrice" min="1" max="10000" step="0.01" aria-label="Price per month"><span class="hint">per month</span></div>
+            <div class="plan-row"><label class="check"><input type="checkbox" id="planYearOn"> Sell yearly</label>
+              <input type="number" id="planYearPrice" min="1" max="10000" step="0.01" aria-label="Price per year"><span class="hint">per year</span></div>
+            <p class="hint">Unlimited downloads, premium features and no watermarks. Tick one or both; visitors choose between the ones that are on. Stripe charges it again every month or year until the visitor cancels; a new price applies to new subscribers only. While one is off, nobody can buy it, and people who already subscribed keep renewing. You can also give someone an end date in the Visitors table.</p>
             <div class="row" style="margin-top:8px;max-width:140px"><label for="payCurrency">Currency</label>
               <select id="payCurrency"><option value="cad">CAD</option><option value="usd">USD</option></select></div>
           </div>
@@ -1644,7 +1646,7 @@
       const p = await api('GET', '/api/admin/payments');
       $('payCharging').checked = p.charging;
       $('payCurrency').value = p.currency || 'cad';
-      $('planOn').checked = p.plan.on; $('planPrice').value = (p.plan.priceCents / 100).toFixed(2);
+      for (const [k, id] of [['month', 'planMonth'], ['year', 'planYear']]) { $(id + 'On').checked = p.plans[k].on; $(id + 'Price').value = (p.plans[k].priceCents / 100).toFixed(2); }
       $('payWelcome').value = p.welcomeDownloads ?? 5;
       $('welcomeHint').textContent = p.welcomeDownloads ?? 5;
       drawPacks(p.packs || []);
@@ -1671,7 +1673,7 @@
       $('paySave').disabled = true;
       try {
         await api('PUT', '/api/admin/payments', {
-          charging: $('payCharging').checked, currency: $('payCurrency').value, packs, domainRules, plan: { on: $('planOn').checked, price: $('planPrice').value }, welcomeDownloads: Number($('payWelcome').value) || 0,
+          charging: $('payCharging').checked, currency: $('payCurrency').value, packs, domainRules, plans: { month: { on: $('planMonthOn').checked, price: $('planMonthPrice').value }, year: { on: $('planYearOn').checked, price: $('planYearPrice').value } }, welcomeDownloads: Number($('payWelcome').value) || 0,
           stripeSecret: $('stripeKey').value, webhookSecret: $('webhookSecret').value,
         });
         say('payMsg', 'Saved.', true);

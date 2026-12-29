@@ -1,6 +1,6 @@
 // Subscription Unlimited: while it is valid, a visitor has what Unlimited gives (downloads, premium features, no watermarks).
 //
-//  * Bought on the site: a yearly Stripe subscription that renews until cancelled. Stripe is the authority; the
+//  * Bought on the site: a yearly or monthly Stripe subscription that renews until cancelled. Stripe is the authority; the
 //    `subscriptions` table is a copy, refreshed when the visitor returns from paying, by the webhook, and by the checks in
 //    stripe.js (so it stays right even if the webhook doesn't work).
 //  * Set by hand in the Visitors table: an end date, no payment.
@@ -63,8 +63,10 @@ export async function syncAll(db, key, since) {
   return started;
 }
 
-/** What Checkout needs to sell the plan. */
-export const checkoutParams = (email, plan, currency, customer) => ({
+/** The ways to pay for it, in the order they are offered. */
+export const PLANS = { month: 'monthly', year: 'yearly' };
+/** What Checkout needs to sell the plan. every: 'month' or 'year'. */
+export const checkoutParams = (email, every, priceCents, currency, customer) => ({
   mode: 'subscription',
   ...(customer ? { customer } : { customer_email: email }),
   client_reference_id: email,
@@ -74,9 +76,9 @@ export const checkoutParams = (email, plan, currency, customer) => ({
   'subscription_data[metadata][plan]': 'unlimited',
   'line_items[0][quantity]': '1',
   'line_items[0][price_data][currency]': currency,
-  'line_items[0][price_data][unit_amount]': String(plan.priceCents),
-  'line_items[0][price_data][recurring][interval]': 'year',
-  'line_items[0][price_data][product_data][name]': 'Unlimited, yearly – Phil Tang Photos',
+  'line_items[0][price_data][unit_amount]': String(priceCents),
+  'line_items[0][price_data][recurring][interval]': every,
+  'line_items[0][price_data][product_data][name]': `Unlimited, ${PLANS[every]} – Phil Tang Photos`,
 });
 
 /** The address of Stripe's page where this customer can cancel, change their card and see receipts. */

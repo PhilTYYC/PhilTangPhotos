@@ -7,6 +7,8 @@ import { Buffer } from 'node:buffer';
 
 // Admin-page sections the admin can open to power users (the Users list and site pages never are).
 // The Visitors table's columns ('activity' is the Activity button). Power users see the ones an admin ticked.
+/** A subscription costs from 1 to 10,000 dollars. */
+export const planPriceOk = (v) => Number(v) >= 1 && Number(v) <= 10000;
 export const VISITOR_COLUMNS = ['blocked', 'email', 'organizations', 'credits', 'unlimited', 'subscription', 'premium', 'firstSeen', 'lastSeen', 'albums', 'photos', 'videos', 'uniqueDownloads', 'downloads', 'activity'];
 const NEED_EMAIL = ['blocked', 'organizations', 'credits', 'unlimited', 'subscription', 'premium', 'activity']; // they act on, or open, one visitor
 export const POWER_SECTION_KEYS = ['links', 'visitors', 'summary', 'allowances', 'activity', 'email', 'tags', 'filetypes', 'social', 'photosDropbox', 'backup', 'payments'];
@@ -154,8 +156,8 @@ export function createSettings(env, data) {
       currency: p.currency || 'cad',
       packs: Array.isArray(p.packs) ? p.packs : DEFAULT_PACKS,
       domainRules: domainRulesOf(p),
-      // Subscription Unlimited, sold per year.
-      plan: { on: Boolean(p.plan?.on), priceCents: p.plan?.priceCents || 20000 },
+      // Subscription Unlimited, sold per year, per month or both: each is switched on by itself.
+      plans: { year: { on: Boolean(p.plan?.on), priceCents: p.plan?.priceCents || 20000 }, month: { on: Boolean(p.planMonth?.on), priceCents: p.planMonth?.priceCents || 2000 } },
       // Downloads every new visitor gets when they first sign in (unless a domain rule or an allowance says otherwise).
       welcomeDownloads: Number.isInteger(p.welcomeDownloads) ? p.welcomeDownloads : 5,
       stripeSecret: p.stripeSecretEnc ? decrypt(p.stripeSecretEnc) : (env.STRIPE_SECRET_KEY || ''),
@@ -168,6 +170,12 @@ export function createSettings(env, data) {
     const mode = /^(sk|rk)_live_/.test(stripeSecret) ? 'live' : /^(sk|rk)_test_/.test(stripeSecret) ? 'test' : '';
     return { ...rest, hasStripeKey: Boolean(stripeSecret), stripeMode: mode, hasWebhookSecret: Boolean(webhookSecret) };
   }
+  // The price has been checked by then (credits.js); one that is off keeps its old price if the new one makes no sense.
+  const planOf = (p, was) => {
+    if (!p) return was;
+    const cents = Math.round(Number(p.price) * 100);
+    return { on: Boolean(p.on), priceCents: planPriceOk(p.price) ? cents : was?.priceCents };
+  };
   async function setPayments(input) {
     const cur = data.payments || {};
     const next = {
@@ -178,7 +186,8 @@ export function createSettings(env, data) {
         .map((p, i) => ({ id: `p${i + 1}`, credits: Math.round(Number(p.credits)), priceCents: Math.round(Number(p.price) * 100) }))
         .filter((p) => p.credits > 0 && p.credits <= 10000 && p.priceCents >= 50 && p.priceCents <= 1000000)
         .slice(0, 5),
-      plan: input.plan === undefined ? cur.plan : { on: Boolean(input.plan?.on), priceCents: Math.max(500, Math.min(1000000, Math.round(Number(input.plan?.price) * 100) || 20000)) },
+      plan: planOf(input.plans?.year, cur.plan),
+      planMonth: planOf(input.plans?.month, cur.planMonth),
       welcomeDownloads: input.welcomeDownloads === undefined ? cur.welcomeDownloads
         : Math.max(0, Math.min(1000, Math.round(Number(input.welcomeDownloads)) || 0)),
       domainRules: input.domainRules === undefined ? domainRulesOf(cur) : cleanDomainRules(input.domainRules),

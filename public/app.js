@@ -2954,14 +2954,15 @@
     if (!b) return;
     if (b.matches('[data-subscribe]') && !(await mayDownload())) return;
     b.disabled = true; $('buyError').textContent = '';
-    try { location.href = (await sendJson(b.matches('[data-manage]') ? '/api/subscription/manage' : '/api/subscription/checkout', 'POST', { returnTo: location.hash })).url; }
+    try { location.href = (await sendJson(b.matches('[data-manage]') ? '/api/subscription/manage' : '/api/subscription/checkout', 'POST', { returnTo: location.hash, ...(b.dataset.subscribe ? { plan: b.dataset.subscribe } : {}) })).url; }
     catch (err) { $('buyError').textContent = err.message; b.disabled = false; }
   });
   function openBuy(reason) {
     $('buyError').textContent = ''; $('buyTitle').textContent = 'Buy downloads'; $('buyPrem').hidden = premium;
-    const plan = credits.plan; // only sent when the subscription is for sale
-    $('buyPlan').hidden = !plan;
-    $('buyPlan').innerHTML = plan ? `<button class="buy-pack buy-plan" type="button" data-subscribe><span><b>Unlimited</b> for a year<small>Unlimited downloads, premium features and no watermarks. Renews every year at ${esc(plan.price)} ${esc(plan.currency)} until you cancel; cancel any time and keep it until the year ends.</small></span><span>${esc(plan.price)}</span></button>` : '';
+    const plans = credits.plans || []; // the subscriptions for sale: monthly, yearly, both or none
+    $('buyPlan').hidden = !plans.length;
+    $('buyPlan').innerHTML = plans.map((p) => `<button class="buy-pack buy-plan" type="button" data-subscribe="${esc(p.id)}"><span><b>Unlimited</b> ${p.id === 'month' ? 'monthly' : 'yearly'}<small>Renews every ${esc(p.id)} at ${esc(p.price)} ${esc(p.currency)} until you cancel.</small></span><span>${esc(p.price)}</span></button>`).join('')
+      + (plans.length ? `<p class="hint">Unlimited downloads, premium features and no watermarks. Cancel any time and keep it until the end of the ${plans.length > 1 ? 'month or year' : esc(plans[0].id)} you paid for.</p>` : '');
     $('buyIntro').textContent = (reason ? reason + ' ' : '') + 'Each download is the full-resolution original. Downloading a file you already have again is free.';
     const packs = credits.packs || [];
     $('buyPacks').innerHTML = credits.canBuy && packs.length
@@ -2976,7 +2977,8 @@
   // ---- What Premium includes, for visitors without it: from the list, an open photo and the window to buy downloads
   function openPremium() {
     closeBuy();
-    $('premAsk').textContent = credits.plan ? 'Get Unlimited for a year' : 'Ask about Premium';
+    if (credits.plans?.length) $('premNote').textContent = 'An Unlimited subscription includes all of this, and removes the watermark from the photos you view on the site.';
+    $('premAsk').textContent = credits.plans?.length ? 'Get Unlimited' : 'Ask about Premium';
     $('premModal').hidden = false;
     $('premAsk').focus();
   }
@@ -2992,7 +2994,7 @@
   }, true);
   $('premAsk').addEventListener('click', () => {
     closePremium();
-    if (credits.plan) return openBuy('');
+    if (credits.plans?.length) return openBuy('');
     if (lbIndex >= 0) closeLightbox();
     if (!$('helpSubject').value) $('helpSubject').value = 'Premium';
     openHelp();
@@ -3002,7 +3004,7 @@
   $('buyClose').addEventListener('click', closeBuy);
   $('buyModal').addEventListener('click', (e) => { if (e.target === $('buyModal')) closeBuy(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buyModal').hidden) closeBuy(); });
-  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plan) openBuy(''); });
+  $('creditsChip').addEventListener('click', () => { if (credits.mode === 'credits') openBuy(''); else if (credits.subscription) openSub(); else if (credits.plans?.length) openBuy(''); });
   $('buyPacks').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-pack]');
     if (!b || !(await mayDownload())) return;

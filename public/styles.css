@@ -1102,7 +1102,9 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .fc-mode { display: flex; gap: 6px; margin-bottom: 10px; } .fc-mode .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .fc-boxes button.other[aria-pressed="true"] { border-color: #ff5d52; }
 .fc-agree { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; line-height: 1.4; } .fc-agree[hidden] { display: none; } .fc-agree input { margin-top: 3px; flex: none; }
-#buyPlan { margin-bottom: 10px; } .buy-plan { width: 100%; text-align: left; gap: 14px; } .buy-plan small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+#buyPlan { margin-bottom: 10px; } #buyPlan .buy-plan + .buy-plan { margin-top: 8px; } #buyPlan .hint { margin: 8px 0 0; }
+.plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; } .plan-row label.check { flex: 0 0 110px; } .plan-row input[type="number"] { width: 110px; } .plan-row .hint { margin: 0; }
+ .buy-plan { width: 100%; text-align: left; gap: 14px; } .buy-plan small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--muted); }
 .fc-where { margin: 0 0 8px; font-size: 14px; } .fc-close { margin: 0 20px 12px 0; } .fc-photo[hidden] { display: none; }
 .fc-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; } .fc-saved[hidden] { display: none; } .fc-lab { font-size: 13px; color: var(--muted); }
 .fc-face { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 20px; } .fc-face.on { border-color: var(--accent); color: var(--accent); } .fc-face button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 3px 2px 3px 3px; font-size: 14px; }

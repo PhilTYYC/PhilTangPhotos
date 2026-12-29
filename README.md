@@ -132,7 +132,7 @@ Only **Unlimited** visitors and admins see previews without the watermark (`isUn
 While it is valid, a visitor has the same as **Unlimited**: unlimited downloads, premium features and no watermarks. It ends by itself. The code is in `src/subscriptions.js`, the data in the D1 table `subscriptions`.
 
 - **By hand:** set an end date under **Subscription until** in the Visitors table (that day included, Alberta time). Clear it to end it.
-- **On the site:** Settings › Paid downloads › **Subscription Unlimited**, off until ticked. Stripe charges it yearly until the visitor cancels on Stripe's customer page (opened from their "Unlimited downloads" button). After a failed renewal they keep access for 7 days while Stripe retries. To refund someone, also cancel the subscription in Stripe.
+- **On the site:** Settings › Paid downloads › **Subscription Unlimited**, monthly and yearly, each with its own checkbox and price, and both off until ticked. Stripe charges it every month or year until the visitor cancels on Stripe's customer page (opened from their "Unlimited downloads" button). After a failed renewal they keep access for 7 days while Stripe retries. To refund someone, also cancel the subscription in Stripe.
 - Subscriptions are kept right by the return from paying, the webhook (also add the events `customer.subscription.created`, `.updated` and `.deleted`) and the hourly check. A restricted Stripe key also needs access to Subscriptions and the Customer portal.
 
 ## Find a person or team
