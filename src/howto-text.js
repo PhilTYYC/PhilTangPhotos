@@ -1,0 +1,163 @@
+// The How to page, shown until the admin saves their own version on the site. When a feature changes, change it here too.
+// A heading that ends in "(Premium)" gets a Premium badge, and the list of topics at the top is made from the headings (public/app.js).
+export const DEFAULT_HOWTO = `
+<p>Everything you can do on the site, step by step. Topics marked <b>Premium</b> are for visitors with Premium features. Everything else is for everyone.</p>
+
+<h2>Getting started</h2>
+<h3>Sign in</h3>
+<ol>
+<li>Type your email address and press <b>Send code</b>.</li>
+<li>Find the 6-digit code in your email and type it in. It works for 10 minutes.</li>
+</ol>
+<p>There is no password to remember. You stay signed in on that device for up to six months. If the code doesn't arrive, wait a minute, check your Junk or Spam folder, then press <b>Resend code</b>.</p>
+<p>Signed in with the wrong address, or sharing a computer? Press <b>Not you?</b> at the top.</p>
+<h3>Use your own email on every device</h3>
+<p>Your downloads, favorites and collections belong to your email address, not to the device. Sign in with the same address on your phone and computer to see them on both.</p>
+
+<h2>Finding photos</h2>
+<h3>Browse the albums</h3>
+<p>Albums are listed by year. Press a year or group to open it, then press an album. Folders inside an album open the same way, and the path above the photos takes you back.</p>
+<p>On a phone, the list folds away when you open an album. Tap the thin bar at the top to bring it back.</p>
+<h3>Filter the list</h3>
+<p>Open <b>Filters</b> above the list. You can search by name, place or event, choose a date range, and pick an event type, category, league, team, location or city. Category, team, location and file type let you tick more than one. <b>Clear all</b> shows every album again.</p>
+<p><b>File type</b> shows only photos, videos or other kinds of file inside the album you open.</p>
+<h3>See all the photos of one team</h3>
+<p>Pick a team in the filters. <b>Tagged photos</b> for that team appears below the albums, with photos from every album that have been tagged with it.</p>
+<h3>Open a locked album</h3>
+<p>An album with a lock needs a password. Type it once and the album stays open on that device. If you don't have the password, ask your team or school, or use the Help button.</p>
+
+<h2>Looking at photos and videos</h2>
+<h3>Open a photo or video</h3>
+<p>Press a photo to see it large. Use the arrows on the screen, the arrow keys, or swipe on a phone to move to the next one. Press × or the Esc key to go back. Playing videos is free.</p>
+<h3>Change the size of the pictures</h3>
+<p>Choose a number under <b>Per row</b> above the photos. Fewer per row makes them larger. <b>Auto</b> picks a size that suits your screen.</p>
+<h3>Share a link to a photo</h3>
+<p>Open the photo and press the link button. On a phone you can send it with any app. On a computer the link is copied, ready to paste. The other person signs in with their own email to see it.</p>
+
+<h2>Downloading</h2>
+<h3>Download a photo or video</h3>
+<p>Press the download button on the photo, or at the top when it is open. You get the original file at full size, without the watermark. Right-clicking or long-pressing a picture doesn't save it, so use the button.</p>
+<p>Before your first download you may be asked to read and agree to the terms of use. You only do this once for all your devices, unless the terms change.</p>
+<h3>How downloads are counted</h3>
+<p>The number at the top shows how many downloads you have left. Each photo or video uses one. Downloading the same file again is free.</p>
+<h3>Buy more downloads</h3>
+<p>Press the number of downloads at the top, then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
+<p>If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
+
+<h2>Favorites</h2>
+<h3>Save your favorites</h3>
+<p>Press the star on any photo or video. Press it again to take it out. Your starred photos are under <b>Favorites</b>, below the albums, grouped by album.</p>
+
+<h2>Collections</h2>
+<p>A collection is your own named set of photos and videos, such as "Grad video". It can hold files from many albums. The photos also stay in their albums.</p>
+<h3>Make a collection</h3>
+<p>Press <b>New collection</b> below the albums and give it a name. You can also make one while adding a photo.</p>
+<h3>Add one photo</h3>
+<p>Press the list button beside the star, then tick one or more collections. Untick one to take the photo out.</p>
+<h3>Add many photos at once</h3>
+<ol>
+<li>Open an album and press <b>Select</b>.</li>
+<li>Press each photo you want, or <b>Select all</b>. On a computer, hold Shift to select everything between two photos.</li>
+<li>Press <b>Collection…</b> and tick where they should go.</li>
+</ol>
+<h3>Make a collection inside a collection</h3>
+<p>Open the collection and press <b>New sub collection</b>. Collections can be one level deep.</p>
+<h3>Rename, tidy up or delete</h3>
+<p>Open the collection and use <b>Rename</b> or <b>Delete</b> at the top. To take out several photos, press <b>Select</b>, choose them, then press <b>Remove from collection</b>. The bin beside an album's name takes out all the photos from that album. The photos themselves are never deleted.</p>
+<h3>Share a collection</h3>
+<ol>
+<li>Open the collection and press <b>Share</b>.</li>
+<li>Type the other person's email address and press <b>Share</b>. No email is sent, so let them know.</li>
+<li>The next time they open the site with that address, they are asked if they want it. If they accept, they get their own copy.</li>
+</ol>
+<p>You are told their answer the next time you open the site. Changes you make later don't change their copy. Photos from a locked album still need that album's password.</p>
+<h3>When someone shares a collection with you</h3>
+<p>Press <b>Accept</b> or <b>Decline</b>, or close the window to decide later. If you already have a collection with the same name, choose <b>Add to mine</b>, <b>Replace mine</b> or <b>Keep both</b>.</p>
+
+<h2>Emails about new albums and news</h2>
+<h3>Subscribe</h3>
+<ol>
+<li>Press the settings button (the gear) at the top right.</li>
+<li>For general announcements, tick <b>Email me news and announcements</b>.</li>
+<li>For new albums, choose event types, categories, leagues or teams, then press <b>Subscribe</b>. If you choose nothing, you hear about every new album.</li>
+</ol>
+<p>You can have up to 10 subscriptions, for example one for each of your children's teams.</p>
+<h3>Change or stop the emails</h3>
+<p>Open the same window and press <b>Change</b> or <b>Remove</b>. Every email also has a link that turns them off.</p>
+
+<h2>Premium features</h2>
+<p>Every topic in this section needs Premium. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, use the Help button.</p>
+<ul>
+<li>Premium alone keeps the watermark on the photos shown on the site, and in slide shows. With your own Unlimited account the watermark is gone there too.</li>
+<li>Unlimited downloads that come with a school or organization email cover downloads only, not Premium features.</li>
+<li>Anything you save from an original photo or video counts as one download of that file, unless you already downloaded it.</li>
+</ul>
+<h3>Play a slide show (Premium)</h3>
+<ol>
+<li>Open an album, a folder, your favorites or a collection, and press <b>Slide show</b>.</li>
+<li>Choose the seconds per photo, the order, and whether it repeats.</li>
+<li>Press <b>Start slide show</b>.</li>
+</ol>
+<p>Folders inside the open one are included. Videos always play to the end. On a computer, the space bar pauses, the arrow keys move, and F fills the screen.</p>
+<h3>Make a custom slide show (Premium)</h3>
+<p>Press <b>Custom slide show</b> below the albums. Tick any mix of albums, collections, teams and favorites, then start it. The filters help you find albums, and what you ticked stays ticked.</p>
+<h3>Play a season recap (Premium)</h3>
+<p>Press <b>Season recap</b> below the albums. Choose a team, your favorites or a collection, the months, and a length of 20, 40 or 80 photos. The site picks photos from across the season and adds title cards. You can change the title and include a few videos.</p>
+<h3>Edit a photo (Premium)</h3>
+<p>Open a photo and press <b>Edit and download</b> (the sliders button). You can:</p>
+<ul>
+<li>crop to a print size such as 4 × 6, 5 × 7 or 8 × 10, turn and straighten;</li>
+<li>use a filter such as Vivid, Game day or B&amp;W, and set how strong it is;</li>
+<li>change brightness, contrast, highlights, shadows and colour;</li>
+<li>blur the background behind the people, and paint over any part that needs fixing.</li>
+</ul>
+<p><b>Hold to compare</b> shows the photo without your changes. <b>Download</b> saves a new full-size copy to your device. The original photo doesn't change.</p>
+<h3>Save a look and use it again (Premium)</h3>
+<p>In the editor, press <b>Save this look…</b> to keep your filter and slider settings. They appear under <b>My looks</b> on all your devices.</p>
+<h3>Use one look on many photos (Premium)</h3>
+<p>Press <b>Select</b> in an album or collection, choose up to 100 photos, then press <b>Apply look…</b>. Pick a look or filter and save. Each photo is downloaded separately, so your browser may ask you to allow several downloads.</p>
+<h3>Trim a video or save a frame (Premium)</h3>
+<ol>
+<li>Open a video and press the sliders button.</li>
+<li>Set the start and end, or play the video and press <b>Start here</b> and <b>End here</b>.</li>
+<li>Choose normal, half or quarter speed.</li>
+<li>Press <b>Save clip</b>, or <b>Save this frame as a photo</b>.</li>
+</ol>
+<p>A clip is recorded as it plays, so it takes as long as the clip lasts. Keep the page in front until it finishes. Clips from AVI files have no sound.</p>
+<h3>Make a phone wallpaper (Premium)</h3>
+<p>Open a photo and press the phone button. Choose your phone, drag the photo into place, zoom, and pick a look if you like. Then press <b>Save wallpaper</b>. The clock is only there to show where it will sit.</p>
+<h3>Make a printable calendar (Premium)</h3>
+<ol>
+<li>Press <b>Select</b>, choose up to 12 photos, then press <b>Calendar…</b>.</li>
+<li>Choose a whole year or one month, the paper and a title. The arrows change which photo goes with which month.</li>
+<li>Press <b>Print or save as PDF</b>.</li>
+</ol>
+<p>Full-size photos look best in print, and each counts as one download. Preview quality doesn't use any downloads.</p>
+<h3>Find a person by their face (Premium)</h3>
+<ol>
+<li>Open a photo where the person's face is sharp and turned to the camera, and press the magnifying glass button.</li>
+<li>Choose <b>By face</b> and press the person's face.</li>
+<li>Confirm that you are that person, or their parent or guardian. This is recorded.</li>
+<li>Press <b>Search</b>.</li>
+</ol>
+<p>The search covers the album or folder the photo is in. Tick the box to include the folders inside it. Tick <b>Look closer</b> to find smaller faces, which takes longer.</p>
+<p>Move <b>How alike</b> to see more or fewer results. Results are suggestions and can be wrong, so check them. You can star them, or tick several and add them to your favorites or a collection.</p>
+<h3>Save a face for next time (Premium)</h3>
+<p>After pressing a face, type the person's name and press <b>Save face</b>. Then open any album, press <b>Find person</b> and pick them. Saving a few clear photos of the same person, from different angles, makes the search better. You can save up to 30 people.</p>
+<p>Faces are compared on your own device and never sent anywhere. Saved faces stay in that browser, so they don't appear on your other devices. Press × beside a name to remove it.</p>
+<h3>Find a team by its uniform (Premium)</h3>
+<ol>
+<li>Open a photo of the team, press the magnifying glass button and choose <b>By uniform</b>.</li>
+<li>Press one or more players on the team. Press a player twice to mark the other team in red, which helps tell them apart.</li>
+<li>Press <b>Search</b>.</li>
+</ol>
+<p>This compares jersey colours. It doesn't read names or numbers, so teams in similar colours, referees and fans can appear too. You can save uniforms for a team and use them again from <b>Find person</b>.</p>
+
+<h2>Getting help</h2>
+<h3>Send a message</h3>
+<p>Press the question mark at the top, write your message and press <b>Send</b>. The reply comes to the email address you signed in with.</p>
+<h3>If photos don't load</h3>
+<p>Reload the page, or wait a moment and try again. If it keeps happening, try another browser or device, then send a message that says which album it is.</p>
+<h3>Ask for a photo to be taken down</h3>
+<p>If you or your child are in a photo and you would like it removed, send a message with the link to the photo.</p>
+`.trim();

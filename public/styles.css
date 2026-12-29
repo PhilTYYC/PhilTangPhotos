@@ -1144,3 +1144,10 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .terms-text.about-page h2 { font-size: 18px; } .terms-text.about-page h3 { font-size: 15px; font-weight: 600; } .terms-text.about-page p { color: inherit; line-height: inherit; }
 .gate.terms form { flex: none; margin-top: 14px; } .gate.terms .check { align-items: flex-start; line-height: 1.4; } .gate.terms .error { margin: 0; } .terms-foot { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 760px) { .gate.terms { padding: 8px; } .gate.terms .gate-card { padding: 18px 16px; } }
+/* ---- How to page */
+.prem-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 1.6; vertical-align: middle; white-space: nowrap; }
+.howto-toc { columns: 2; column-gap: 28px; margin: 18px 0 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); scroll-margin-top: 70px; }
+.howto-toc > div { break-inside: avoid; padding-bottom: 12px; } .howto-toc .link-btn { display: block; width: 100%; text-align: left; padding: 4px 0; font-size: 14px; line-height: 1.4; } .howto-toc .link-btn.part { font-size: 15px; font-weight: 600; color: var(--text); }
+.howto-toc .prem-badge { font-size: 9px; padding: 0 6px; } .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 70px; } .howto-toc ~ h2 { padding-top: .8em; border-top: 1px solid var(--line); } .about-page [tabindex="-1"]:focus { outline: none; }
+.howto-top { float: right; margin-top: -2.6em; font-size: 13px; }
+@media (max-width: 760px) { .howto-toc, .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 112px; } .howto-toc { columns: 1; } .howto-top { float: none; display: block; margin: -4px 0 10px; } }

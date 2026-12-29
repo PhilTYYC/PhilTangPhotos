@@ -145,6 +145,10 @@ Up to 25 photos are searched at the same time on a computer, 6 on a phone or tab
 
 **Per row** above the results sets how large the found photos are: 1–5 across (1–3 on a phone), remembered in the browser. At 1 or 2 across they use the larger preview, with the watermark in it for everyone who gets watermarks.
 
+## How to page
+
+**How to**, under FAQ in the site's list, explains every visitor feature; headings that end in `(Premium)` get a Premium badge, and the list of topics is made from the headings. The words come from `src/howto-text.js` until an admin saves the page on the site, and after that from the saved page. Keep it up to date when a visitor feature changes.
+
 ## Terms of use
 
 **Terms of use** in the site's list (admins see it before visitors do) is a page like About me: edit it there, then tick **Visitors must agree before downloading**. From then on the page is public, and each visitor is asked once, before their next download, purchase or saved edit; the server refuses the original file until they agree (`src/terms.js`). Agreements are kept by email in D1 (`terms_agreed`), so they count on every device; `terms_versions` keeps the exact words of every version. Both are in the backups, and each agreement is in Activity. When saving a change you choose whether everyone is asked again. The first draft is in `src/terms-text.js`; it can't be switched on while it still has an `[ADD …]` part. Admins are never asked.

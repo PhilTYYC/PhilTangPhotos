@@ -11,6 +11,7 @@ import { EMAIL_RE } from './visitors.js';
 import { testMail, mailStats } from './mail.js';
 import setupCredits from './credits.js';
 import setupTerms from './terms.js';
+import { DEFAULT_HOWTO } from './howto-text.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
 import * as previews from './previews.js';
@@ -1691,9 +1692,11 @@ app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requ
 }));
 
 // ---------------------------------------------------------------- About me and FAQ pages
+// (And How to, which starts with the words in howto-text.js.)
 // Each page is HTML written in the admin's editor, kept in docs (so it's in the nightly backup).
 // Their pictures are kept in R2 under about/ (separate from the previews, which are under previews/).
-const PAGE_DOCS = { about: 'about_page', faq: 'faq_page' };
+const PAGE_DOCS = { about: 'about_page', faq: 'faq_page', howto: 'howto_page' };
+const PAGE_FIRST = { howto: DEFAULT_HOWTO }; // shown until the admin saves the page
 const ABOUT_MAX = 500_000;
 const ABOUT_IMG_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const ABOUT_IMG_MAX = 10 * 1024 * 1024;
@@ -1703,7 +1706,7 @@ async function readPage(c, key) {
   const v = await c.env.DB.prepare('SELECT value FROM docs WHERE name = ?1').bind(PAGE_DOCS[key]).first('value');
   let d = {};
   try { d = JSON.parse(v || '{}'); } catch { /* treat as empty */ }
-  return c.json({ html: d.html || '', updatedAt: d.updatedAt || '' });
+  return c.json({ html: d.html || PAGE_FIRST[key] || '', updatedAt: d.updatedAt || '' });
 }
 app.get('/api/about', (c) => readPage(c, 'about'));
 app.get('/api/page/:key', (c) => (PAGE_DOCS[c.req.param('key')] ? readPage(c, c.req.param('key')) : c.json({ error: 'Not found.' }, 404)));

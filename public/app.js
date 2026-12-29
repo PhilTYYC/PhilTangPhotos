@@ -42,6 +42,7 @@
   const PAGES = {
     about: { title: 'About me', icon: '👤', placeholder: 'Write about yourself…' },
     faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
+    howto: { title: 'How to use the site', short: 'How to', icon: '💡', placeholder: 'Write how to use the site…' },
     terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
   let termsState = { on: false, needed: false };
@@ -2330,7 +2331,29 @@
       v.innerHTML = bar + (html.trim()
         ? `<article class="about-page">${html}</article>`
         : `<div class="notice"><p>${isAdmin ? 'This page is empty. Switch to <b>Edit</b> to write it.' : 'Nothing here yet.'}</p></div>`);
+      if (pageKey === 'howto') dressHowTo(v.querySelector('.about-page'));
     }
+  }
+  // How to: a Premium badge on headings that end in "(Premium)", and a list of topics at the top, made from the headings.
+  function dressHowTo(page) {
+    if (!page) return;
+    const toc = document.createElement('nav'), badge = ' <span class="prem-badge">Premium</span>';
+    toc.className = 'howto-toc'; toc.setAttribute('aria-label', 'Topics');
+    let part = null;
+    for (const h of page.querySelectorAll('h2, h3')) {
+      const m = h.textContent.trim().match(/^(.*?)\s*\(premium\)$/i), name = m ? m[1] : h.textContent.trim();
+      if (!name) continue;
+      if (m) h.innerHTML = esc(name) + badge;
+      h.tabIndex = -1;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'link-btn'; b.innerHTML = esc(name) + (m ? badge : '');
+      b.addEventListener('click', () => { h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); });
+      if (h.tagName === 'H2' || !part) { part = document.createElement('div'); toc.append(part); }
+      if (h.tagName === 'H2') { const top = document.createElement('button'); top.type = 'button'; top.className = 'link-btn howto-top'; top.textContent = 'Back to topics'; top.addEventListener('click', () => { toc.scrollIntoView({ block: 'start' }); toc.querySelector('button').focus({ preventScroll: true }); }); h.after(top); b.classList.add('part'); }
+      part.append(b);
+    }
+    const first = page.querySelector('h2');
+    if (first) first.before(toc);
   }
   async function startEditor(html) {
     try { await loadJodit(); } catch (err) { setAboutStatus(err.message, true); return; }
