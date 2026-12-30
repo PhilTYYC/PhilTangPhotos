@@ -86,25 +86,39 @@
   // and all look alike to the comparison: that made most of the wrong matches (measured on 352 of the site's photos, a
   // third of the pairs of different people; 3% among clear faces). The face is turned upright at a set size; then its
   // edges must be sharp enough, and its eyes far enough apart (they aren't on an ear, or on a face turned far away).
+  // Faces that look down or up have few sharp edges (eyes closed or in the shade), and turning them upright enlarges them
+  // more. So a softer one is good too, when the finder is fairly sure of it and eyes, nose and mouth are where they belong.
+  // Measured on 310 photos: a quarter more faces, and not more wrong matches at the setting a search starts with.
   const eyes = newCanvas(112, 112);
   const eg = eyes.getContext('2d', { willReadFrequently: true });
   const PLACES = [[38.3, 51.7], [73.5, 51.5], [56, 71.7], [41.5, 92.4], [70.7, 92.2]]; // eyes, nose, corners of the mouth
-  function isClear(from, box, marks) {
+  function isClear(from, box, marks, score) {
     const mean = (a, z) => { let x = 0, y = 0; for (let i = a; i < z; i++) { x += marks[i].x; y += marks[i].y; } return [x / (z - a), y / (z - a)]; };
     const at = [mean(36, 42), mean(42, 48), mean(30, 31), mean(48, 49), mean(54, 55)];
-    if (Math.hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]) <= box.width * 0.25) return false;
+    const wide = Math.hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]);
+    if (wide <= box.width * 0.25) return false;
     const mid = (l, k) => l.reduce((s, p) => s + p[k] / 5, 0), sx = mid(at, 0), sy = mid(at, 1), dx = mid(PLACES, 0), dy = mid(PLACES, 1);
     let a = 0, b = 0, s = 0;
     at.forEach(([x, y], i) => { const X = x - sx, Y = y - sy, U = PLACES[i][0] - dx, V = PLACES[i][1] - dy; a += X * U + Y * V; b += X * V - Y * U; s += X * X + Y * Y; });
     if (!s) return false;
     a /= s; b /= s;
+    if (sharpness(from, a, b, sx, sy, dx, dy) > 40) return true;
+    if (!(score > 0.6)) return false;
+    const [l, r, nose, m1, m2] = at, ex = (r[0] - l[0]) / wide, ey = (r[1] - l[1]) / wide, ox = (l[0] + r[0]) / 2, oy = (l[1] + r[1]) / 2;
+    const down = ([x, y]) => ((y - oy) * ex - (x - ox) * ey) / wide, side = ([x, y]) => ((x - ox) * ex + (y - oy) * ey) / wide; // from between the eyes, in eye distances
+    const mouth = down([(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2]), at3 = down(nose) / mouth;
+    if (!(mouth > 0.55 && mouth < 1.9 && at3 > 0.12 && at3 < 1 && Math.abs(side(nose)) < 0.6)) return false;
+    const k = Math.min(1, (PLACES[1][0] - PLACES[0][0]) / wide / Math.hypot(a, b)); // enlarged by its eyes only
+    return sharpness(from, a * k, b * k, sx, sy, dx, dy) > 12;
+  }
+  function sharpness(from, a, b, sx, sy, dx, dy) {
     eg.setTransform(1, 0, 0, 1, 0, 0); eg.fillStyle = '#000'; eg.fillRect(0, 0, 112, 112);
     eg.setTransform(a, b, -b, a, dx - a * sx + b * sy, dy - b * sx - a * sy); eg.imageSmoothingQuality = 'high'; eg.drawImage(from, 0, 0);
     const p = eg.getImageData(0, 0, 112, 112).data, g = new Float32Array(12544);
     for (let i = 0; i < 12544; i++) g[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2];
     let n = 0, sum = 0, sq = 0;
     for (let y = 1; y < 111; y++) for (let x = 1; x < 111; x++) { const i = y * 112 + x, v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 112] - g[i + 112]; n++; sum += v; sq += v * v; }
-    return sq / n - (sum / n) ** 2 > 40;
+    return sq / n - (sum / n) ** 2;
   }
   // Part of a picture as a canvas, at most `most` pixels on its longest side.
   function cut(pic, x, y, w, h, most) {
@@ -130,7 +144,7 @@
         // With plenty of room around it: turned upright it reaches past the box, and black corners would look like sharp edges.
         const m = Math.max(b.width, b.height) * 0.8, rx = Math.max(0, b.x - m), ry = Math.max(0, b.y - m), rw = Math.min(W, b.x + b.width + m) - rx, rh = Math.min(H, b.y + b.height + m) - ry;
         const round = cut(pic, rx, ry, rw, rh, 720), q = round.width / rw;
-        face.clear = isClear(round, { width: b.width * q }, marks.positions.map((p) => ({ x: (p.x - rx) * q, y: (p.y - ry) * q })));
+        face.clear = isClear(round, { width: b.width * q }, marks.positions.map((p) => ({ x: (p.x - rx) * q, y: (p.y - ry) * q })), r.score);
         const u = marks.align(null, { useDlibAlignment: true }), ux = Math.max(0, u.x), uy = Math.max(0, u.y);
         fresh.push([face, cut(pic, ux, uy, Math.max(1, Math.min(W, u.right) - ux), Math.max(1, Math.min(H, u.bottom) - uy), 150)]);
         out.push(face);

@@ -114,6 +114,7 @@ For visitors the settings button opens **Email subscriptions** (`public/alerts.j
 - Packs go only to visitors who may search, with the album's password, and without the faces of hidden photos.
 - Several computers can run it at once, with the same albums ticked. Each claims an album first (`face_claims`), and only the one with the claim may save faces there. Stop, finishing the album or closing the page gives it back; a claim also runs out 3 minutes after its computer goes quiet. What is left to do is worked out from the photos saved, not from the claims, so the next computer does only the rest.
 - A photo that changes has to be prepared again. **Re-check all albums**, or Start, notices new, changed and deleted photos, and takes out the faces of the last two. Removing an album takes out its faces, unless another album has the folder; so does **Remove** in the list.
+- `face_packs.rule` says which version of `isClear` (`public/face-core.js`) chose the faces; raise `FACE_RULE` in `prepare.js` when it changes. **Also redo photos** does the ones with an older rule again; their old faces are used until then.
 - A folder inside two albums is only done once. It needs the graphics chip, so an up-to-date Chrome or Edge on a computer.
 - Comparing works best in a worker that hasn't looked for faces (less graphics memory), so phones start a new one for it (`fresh` in `faces.js`).
 

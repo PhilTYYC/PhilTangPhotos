@@ -47,7 +47,7 @@ export const ADMIN_HOWTO = `
 <li>To go faster, open the page on more computers, give each one a name, tick the same albums and press <b>Start</b>. Each takes an album nobody else is working on.</li>
 </ol>
 <p>While it runs you see some of the photos, with a box around each face, and the latest faces. Untick <b>Show photos and faces</b> to turn that off on this computer.</p>
-<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. <b>Remove</b> beside an album deletes the faces kept for it. Searches by uniform don't use this.</p>
+<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. When an update finds more faces, tick <b>Also redo photos prepared before this update</b>, choose the albums and press <b>Start</b>. Searches keep working meanwhile. <b>Remove</b> beside an album deletes the faces kept for it. Searches by uniform don't use this.</p>
 <h3>When you add photos to an album</h3>
 <p>New photos appear on the site by themselves. Run <b>Make previews</b> and <b>Prepare faces</b> again for that album.</p>
 

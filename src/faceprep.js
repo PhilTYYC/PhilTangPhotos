@@ -68,7 +68,7 @@ const soon = () => new Date(Date.now() + CLAIM_MS).toISOString();
 // two computers can never both save. Without a run (a page opened before there were claims) nobody may have one here.
 // `id`: chosen by the page, so a pack that is sent again because the answer got lost is only kept once.
 // `from`: the pack this one replaces (tidy). Gives null when it wasn't allowed, or the old pack was replaced already.
-async function put(env, dir, photos, { run = '', from = '', id = crypto.randomUUID() } = {}) {
+async function put(env, dir, photos, { run = '', from = '', rule = 1, id = crypto.randomUUID() } = {}) {
   const saved = () => env.DB.prepare('SELECT faces FROM face_packs WHERE id = ?1').bind(id).first('faces');
   const before = await saved();
   if (before !== null) return before;
@@ -76,7 +76,7 @@ async function put(env, dir, photos, { run = '', from = '', id = crypto.randomUU
   await env.THUMBS.put(objectKey(id), bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
   const may = from ? 'EXISTS (SELECT 1 FROM face_photos WHERE pack = ?7)' : run ? `EXISTS (SELECT 1 FROM face_claims WHERE owner = ?7 AND ${PLACE})` : `NOT EXISTS (SELECT 1 FROM face_claims WHERE expires > ?7 AND ${PLACE})`;
   const [made] = await env.DB.batch([
-    env.DB.prepare(`INSERT OR IGNORE INTO face_packs (id, dir, photos, faces, bytes, created) SELECT ?2, ?1, ?3, ?4, ?5, ?6 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now),
+    env.DB.prepare(`INSERT OR IGNORE INTO face_packs (id, dir, photos, faces, bytes, created, rule) SELECT ?2, ?1, ?3, ?4, ?5, ?6, ?8 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now, rule),
     from ? env.DB.prepare('UPDATE face_photos SET pack = ?1 WHERE pack = ?2').bind(id, from)
       : env.DB.prepare("INSERT OR REPLACE INTO face_photos (dir, name, rev, pack) SELECT ?1, json_extract(value, '$.n'), json_extract(value, '$.v'), ?2 FROM json_each(?3) WHERE EXISTS (SELECT 1 FROM face_packs WHERE id = ?2)").bind(dir, id, JSON.stringify(photos.map(({ n, v }) => ({ n, v })))),
     env.DB.prepare('UPDATE face_claims SET expires = ?1 WHERE owner = ?2').bind(soon(), run),
@@ -87,14 +87,14 @@ async function put(env, dir, photos, { run = '', from = '', id = crypto.randomUU
 }
 // Packs holding faces of photos that are gone or were prepared again: made anew without them.
 async function tidy(env, under) {
-  const { results } = await env.DB.prepare(`SELECT id, dir, photos, (SELECT COUNT(*) FROM face_photos f WHERE f.pack = p.id) AS used FROM face_packs p WHERE ${UNDER}`).bind(under).all();
+  const { results } = await env.DB.prepare(`SELECT id, dir, photos, rule, (SELECT COUNT(*) FROM face_photos f WHERE f.pack = p.id) AS used FROM face_packs p WHERE ${UNDER}`).bind(under).all();
   const stale = results.filter((p) => p.used < p.photos), gone = stale.filter((p) => !p.used).map((p) => p.id);
   for (const p of stale.filter((x) => x.used).slice(0, 40)) { // the rest at the next look
     const obj = await env.THUMBS.get(objectKey(p.id));
     if (obj) {
       const { results: rows } = await env.DB.prepare('SELECT name FROM face_photos WHERE pack = ?1').bind(p.id).all(), keep = new Set(rows.map((r) => r.name));
       const photos = readPack(await obj.arrayBuffer()).filter((x) => keep.has(x.n));
-      if (photos.length) await put(env, p.dir, photos, { from: p.id });
+      if (photos.length) await put(env, p.dir, photos, { from: p.id, rule: p.rule });
     }
     gone.push(p.id);
   }
@@ -161,6 +161,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
   app.post('/api/admin/faces/release', requireAdmin, wrap(async (c) => {
     const b = await c.req.json().catch(() => ({})), run = runOf(b.run), db = c.env.DB;
     if (!run) throw bad('No run.');
+    if (b.id && await db.prepare('SELECT 1 FROM face_claims WHERE owner = ?1 AND link_id = ?2').bind(run, String(b.id)).first()) await tidy(c.env, (await linkById(c, b.id)).folder.toLowerCase()); // packs replaced by a redo
     if (!b.id) await db.prepare('DELETE FROM face_claims WHERE owner = ?1').bind(run).run();
     else await db.batch([
       ...(b.missing === undefined ? [] : [db.prepare('UPDATE face_checks SET missing = MIN(photos, ?1), checked = ?2 WHERE link_id = ?3 AND EXISTS (SELECT 1 FROM face_claims WHERE owner = ?4 AND link_id = ?3)').bind(Math.max(0, Math.floor(Number(b.missing)) || 0), new Date().toISOString(), String(b.id), run)]),
@@ -189,12 +190,14 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       all.push(...page.entries);
     }
     const photos = all.filter((e) => e['.tag'] === 'file' && isImage(e.name) && e.path_lower.startsWith(root + '/') && !isReserved(e.path_lower.slice(root.length)));
-    const { results } = await env.DB.prepare(`SELECT dir, name, rev FROM face_photos WHERE ${UNDER}`).bind(root).all();
-    const have = new Map(results.map((r) => [`${r.dir}/${r.name}`, r])), missing = [];
+    const { results } = await env.DB.prepare(`SELECT dir, name, rev, (SELECT rule FROM face_packs p WHERE p.id = face_photos.pack) AS rule FROM face_photos WHERE ${UNDER}`).bind(root).all();
+    const have = new Map(results.map((r) => [`${r.dir}/${r.name}`, r])), missing = [], redo = [];
+    const rule = Number(c.req.query('redo')) || 0; // give the photos done with an older rule too
     for (const e of photos) {
       const h = have.get(e.path_lower);
-      if (h && h.rev === e.rev) have.delete(e.path_lower);
-      else missing.push({ path: e.path_display.slice(link.folder.length), lower: e.path_lower.slice(root.length), rev: e.rev, size: e.size });
+      const good = h && h.rev === e.rev;
+      if (good) have.delete(e.path_lower);
+      if (!good || h.rule < rule) (good ? redo : missing).push({ path: e.path_display.slice(link.folder.length), lower: e.path_lower.slice(root.length), rev: e.rev, size: e.size });
     }
     // While another computer works there it is only looked at, not tidied.
     const busy = await env.DB.prepare(`SELECT 1 FROM face_claims WHERE ${SHARES} AND owner <> ?2 AND expires > ?3`).bind(root, run, new Date().toISOString()).first();
@@ -203,7 +206,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     if (!busy) await tidy(env, root);
     const checked = new Date().toISOString();
     await env.DB.prepare('INSERT OR REPLACE INTO face_checks (link_id, folder, photos, missing, checked) VALUES (?1, ?2, ?3, ?4, ?5)').bind(link.id, link.folder, photos.length, missing.length, checked).run();
-    return c.json({ photos: photos.length, missing, checked });
+    return c.json({ photos: photos.length, missing, redo, checked });
   }));
 
   // One pack, for one folder of the album.
@@ -216,7 +219,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     if (buf.byteLength > PACK_MAX) return c.json({ error: 'Too large.' }, 413);
     const photos = readPack(buf);
     if (!photos.length || new Set(photos.map((p) => p.n)).size !== photos.length) throw bad('Bad pack.');
-    const faces = await put(c.env, under(link, dir), photos, { run: runOf(c.req.query('run')), id: runOf(c.req.query('pack')) || undefined });
+    const faces = await put(c.env, under(link, dir), photos, { run: runOf(c.req.query('run')), id: runOf(c.req.query('pack')) || undefined, rule: Math.floor(Number(c.req.query('rule'))) || 1 });
     if (faces === null) return c.json({ error: 'Another computer is working on this album.', taken: true }, 409);
     return c.json({ photos: photos.length, faces, bytes: buf.byteLength });
   }));

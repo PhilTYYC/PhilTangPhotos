@@ -8,7 +8,8 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const size = (n) => { let u = 0; while (n >= 1000 && u < 3) { n /= 1024; u++; } return `${n.toLocaleString(undefined, { maximumFractionDigits: n < 100 && u > 1 ? 1 : 0 })} ${['bytes', 'KB', 'MB', 'GB'][u]}`; };
-  const PARTS = '?v=daf1deebb5'; // filled in at each deploy (scripts/stamp-assets.mjs)
+  const PARTS = '?v=587549cfca'; // filled in at each deploy (scripts/stamp-assets.mjs)
+  const FACE_RULE = 2; // goes up when isClear in face-core.js keeps other faces: photos done before that can be done again
   const PACK = 40, PACK_BYTES = 6 * 1024 * 1024, CHECKS = 4, WORKERS = 2; // two keep the graphics chip busy
 
   const RUN = crypto.randomUUID(), MINE = RUN.slice(0, 8); // this page, in the claims
@@ -72,7 +73,7 @@
     const n = albums.filter((a) => a.on).length, left = albums.filter((a) => a.todo).length;
     $('pfCount').textContent = `${n} of ${plural(albums.length, 'album')} selected${left ? ` · ${left} still to check` : ''}`;
     $('pfStart').disabled = running || !n;
-    for (const id of ['pfAll', 'pfNew', 'pfNone', 'pfRecheck', 'pfFull', 'pfName']) $(id).disabled = running;
+    for (const id of ['pfAll', 'pfNew', 'pfNone', 'pfRecheck', 'pfFull', 'pfRedo', 'pfName']) $(id).disabled = running;
     $('pfPhotos').textContent = total.photos.toLocaleString(); $('pfFaces').textContent = total.faces.toLocaleString(); $('pfBytes').textContent = size(total.bytes);
   }
   const drawAll = () => { albums.forEach(draw); counts(); };
@@ -121,12 +122,12 @@
     try { await call(`/api/admin/faces/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); await load(); } catch (err) { $('pfMsg').textContent = err.message; }
   });
 
-  async function check(a) {
+  async function check(a, redo = false) {
     try {
-      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN }));
+      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN, ...(redo ? { redo: FACE_RULE } : {}) }));
       a.photos = r.photos; a.missing = r.missing.length; a.error = '';
       if (a.want) a.on = a.missing > 0;
-      return r.missing;
+      return [...r.missing, ...r.redo.map((p) => ({ ...p, old: true }))];
     } catch (e) {
       if (e instanceof Stop) throw e;
       a.error = e.status === 404 ? 'The folder is not in your Dropbox.' : e.message;
@@ -251,7 +252,7 @@
   // Photos still to do in the ticked albums: this computer's share gets smaller as others finish theirs.
   function progress(text) {
     if (text) $('pfHead').textContent = text;
-    const mine = albums.filter((a) => a.on && !a.over), unsure = mine.filter((a) => !known(a) && !a.used).length;
+    const mine = albums.filter((a) => a.on && !a.over), unsure = mine.filter((a) => (!known(a) || ($('pfRedo').checked && !a.now)) && !a.used).length;
     const left = mine.reduce((n, a) => n + (a.now && a.jobs ? a.jobs - a.seen : a.used ? 0 : a.missing || 0), 0), all = looked + left, pct = all ? Math.floor(looked / all * 100) : 0, ms = Date.now() - t0;
     bar('pfBar', !all && !running ? 100 : pct);
     $('pfTime').textContent = [`${looked.toLocaleString()} of ${unsure ? 'at least ' : ''}${plural(all, 'photo')}`, `${pct}%`,
@@ -263,7 +264,7 @@
   class Taken extends Error {}
   // Takes the ticked albums one after the other: claims it, looks what is missing, finds the faces, gives it back. An album
   // in use on another computer is passed over and tried again at the end, in case that computer stopped halfway.
-  async function make(full) {
+  async function make(full, redo) {
     const queue = []; // photos of the albums claimed here
     let pending = albums.filter((a) => a.on), later = [], looking = 0, empty = 0, fatal = null, waitUntil = 0;
     const halt = (e) => { fatal = fatal || e; };
@@ -282,7 +283,7 @@
         if (!got.ok) { later.push(a); if (!got.mine) a.used ||= { id: got.same ? a.id : '', label: got.by, done: 0, total: 0 }; draw(a); return; }
         Object.assign(a, { now: true, used: null, lost: false, over: false, seen: 0, jobs: 0 }); draw(a);
         const box = $('pfList'); box.scrollTop += a.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
-        const missing = await check(a);
+        const missing = await check(a, redo);
         if (!missing) problem(`${a.alias}: ${a.error}`);
         if (!missing?.length || stopping) { empty++; await finish(a); return; }
         empty = 0; a.jobs = missing.length;
@@ -299,7 +300,7 @@
     const save = async (g) => {
       const items = g.ready, a = g.a; g.ready = []; g.bytes = 0;
       if (!items.length) return;
-      const body = pack(items), one = crypto.randomUUID(), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN, pack: one }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+      const body = pack(items), one = crypto.randomUUID(), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN, pack: one, rule: FACE_RULE }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
       try {
         let r;
         try { r = await send(); } catch (e) {
@@ -308,7 +309,7 @@
           if (!(await post('claim', { id: a.id, label: $('pfName').value })).ok) throw new Taken();
           r = await send();
         }
-        done += items.length; faces += r.faces; a.missing -= items.length;
+        done += items.length; faces += r.faces; a.missing -= items.filter((x) => !x.old).length;
         total.photos += r.photos; total.faces += r.faces; total.bytes += r.bytes; // until the server's own count comes in (take)
         draw(a); counts();
       } catch (e) {
@@ -342,7 +343,7 @@
         if (a.lost) continue;
         try {
           const pics = await facesOf(a, p, full);
-          g.ready.push({ name: p.lower.slice(p.lower.lastIndexOf('/') + 1), rev: p.rev, pics }); g.bytes += pics.reduce((n, x) => n + x.length, 0);
+          g.ready.push({ name: p.lower.slice(p.lower.lastIndexOf('/') + 1), rev: p.rev, old: p.old, pics }); g.bytes += pics.reduce((n, x) => n + x.length, 0);
         } catch (e) { if (e instanceof Stop) { halt(e); break; } if (stopping) break; failed++; problem(`${a.alias}${p.path}: ${e.message}`); }
         if (a.lost) continue;
         looked++; g.left--;
@@ -366,7 +367,7 @@
     let end = '';
     try {
       progress('Starting…'); await startWorkers(); t0 = Date.now();
-      await make($('pfFull').checked);
+      await make($('pfFull').checked, $('pfRedo').checked);
       end = `${stopping ? 'Stopped' : 'Finished'}: ${plural(done, 'photo')} prepared here, ${plural(faces, 'face')} found${failed ? `, ${failed} failed` : ''}.`;
       if (!done && !failed && !stopping) end = 'Nothing left to do: the selected albums are prepared.';
     } catch (e) { end = `Stopped: ${plural(done, 'photo')} prepared here.`; $('pfMsg').textContent = e.message; } finally {

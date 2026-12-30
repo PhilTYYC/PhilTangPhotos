@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const PARTS = '?v=daf1deebb5'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
+  const PARTS = '?v=587549cfca'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
   // A computer has the memory and the connection for full-size photos and many at once; phones and tablets go easier.
   const roomy = matchMedia('(any-pointer: fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) && (navigator.deviceMemory || 8) >= 8;
   const AT_ONCE = roomy ? 25 : 6; // photos on their way or being looked at
