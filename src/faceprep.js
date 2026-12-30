@@ -9,8 +9,12 @@
 //  * A photo counts as prepared only for the same rev, so a changed photo has to be prepared again. Checking an album
 //    also takes out the faces of photos that are gone.
 //  * Packs go only to people who may search, under the same rules as the photos: album password, hidden folders and files.
+//  * Several computers can do this at once. Each claims an album before it starts (face_claims), and only then may it save
+//    faces there. An album can't be claimed while one that shares its folders is (a club folder and a game in it). A
+//    claim runs out by itself when its computer goes quiet. The totals are added up from the packs, never counted along.
 import { isReserved } from './maker.js';
 
+const CLAIM_MS = 3 * 60 * 1000; // the page renews its claims every 20 seconds
 const PACK_MAX = 12 * 1024 * 1024, PHOTOS_MAX = 60;
 const objectKey = (id) => `faces/${id}`;
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -56,14 +60,26 @@ async function drop(env, ids) {
     await env.DB.batch([env.DB.prepare(`DELETE FROM face_photos WHERE pack IN (${marks})`).bind(...some), env.DB.prepare(`DELETE FROM face_packs WHERE id IN (${marks})`).bind(...some)]);
   }
 }
-async function put(env, dir, photos, id = crypto.randomUUID()) {
-  const bytes = writePack(photos), faces = photos.reduce((s, p) => s + p.pics.length, 0);
+const PLACE = "(?1 = folder OR substr(?1, 1, length(folder) + 1) = folder || '/')"; // folder ?1 is a claimed one, or in it
+const SHARES = `(${PLACE} OR substr(folder, 1, length(?1) + 1) = ?1 || '/')`; // or has a claimed one in it
+const soon = () => new Date(Date.now() + CLAIM_MS).toISOString();
+
+// Saves a pack. `run`: who has claimed the album. The claim is looked at in the same step as the pack is written down, so
+// two computers can never both save. Without a run (a page opened before there were claims) nobody may have one here.
+// `from`: the pack this one replaces (tidy). Gives null when it wasn't allowed, or the old pack was replaced already.
+async function put(env, dir, photos, { run = '', from = '' } = {}) {
+  const id = crypto.randomUUID(), bytes = writePack(photos), faces = photos.reduce((s, p) => s + p.pics.length, 0), now = new Date().toISOString();
   await env.THUMBS.put(objectKey(id), bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO face_packs (id, dir, photos, faces, bytes, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, dir, photos.length, faces, bytes.length, new Date().toISOString()),
-    env.DB.prepare("INSERT OR REPLACE INTO face_photos (dir, name, rev, pack) SELECT ?1, json_extract(value, '$.n'), json_extract(value, '$.v'), ?2 FROM json_each(?3)").bind(dir, id, JSON.stringify(photos.map(({ n, v }) => ({ n, v })))),
+  const may = from ? 'EXISTS (SELECT 1 FROM face_photos WHERE pack = ?7)' : run ? `EXISTS (SELECT 1 FROM face_claims WHERE owner = ?7 AND ${PLACE})` : `NOT EXISTS (SELECT 1 FROM face_claims WHERE expires > ?7 AND ${PLACE})`;
+  const [made] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO face_packs (id, dir, photos, faces, bytes, created) SELECT ?2, ?1, ?3, ?4, ?5, ?6 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now),
+    from ? env.DB.prepare('UPDATE face_photos SET pack = ?1 WHERE pack = ?2').bind(id, from)
+      : env.DB.prepare("INSERT OR REPLACE INTO face_photos (dir, name, rev, pack) SELECT ?1, json_extract(value, '$.n'), json_extract(value, '$.v'), ?2 FROM json_each(?3) WHERE EXISTS (SELECT 1 FROM face_packs WHERE id = ?2)").bind(dir, id, JSON.stringify(photos.map(({ n, v }) => ({ n, v })))),
+    env.DB.prepare('UPDATE face_claims SET expires = ?1 WHERE owner = ?2').bind(soon(), run),
   ]);
-  return faces;
+  if (made.meta.changes) return faces;
+  await env.THUMBS.delete(objectKey(id));
+  return null;
 }
 // Packs holding faces of photos that are gone or were prepared again: made anew without them.
 async function tidy(env, under) {
@@ -73,7 +89,8 @@ async function tidy(env, under) {
     const obj = await env.THUMBS.get(objectKey(p.id));
     if (obj) {
       const { results: rows } = await env.DB.prepare('SELECT name FROM face_photos WHERE pack = ?1').bind(p.id).all(), keep = new Set(rows.map((r) => r.name));
-      await put(env, p.dir, readPack(await obj.arrayBuffer()).filter((x) => keep.has(x.n)));
+      const photos = readPack(await obj.arrayBuffer()).filter((x) => keep.has(x.n));
+      if (photos.length) await put(env, p.dir, photos, { from: p.id });
     }
     gone.push(p.id);
   }
@@ -104,11 +121,53 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
   const under = (link, p) => inFolder(link, p).toLowerCase();
 
   // ---------------------------------------------------------------- the admin's page
+  // The totals, what each album's last look found, and who is working where. claims.run is only the start of it: enough
+  // for a page to know its own, not enough to save in another's name.
+  async function state(env) {
+    const [total, checks, claims] = await env.DB.batch([
+      env.DB.prepare('SELECT COALESCE(SUM(photos), 0) AS photos, COALESCE(SUM(faces), 0) AS faces, COALESCE(SUM(bytes), 0) AS bytes FROM face_packs'),
+      env.DB.prepare('SELECT link_id, folder, photos, missing, checked FROM face_checks'),
+      env.DB.prepare('SELECT folder, link_id AS id, substr(owner, 1, 8) AS run, label, done, total FROM face_claims WHERE expires > ?1').bind(new Date().toISOString())]);
+    return { total: total.results[0], checks: checks.results, claims: claims.results };
+  }
+  const runOf = (v) => (/^[0-9a-f-]{36}$/.test(String(v || '')) ? String(v) : '');
+  app.get('/api/admin/faces/state', requireAdmin, async (c) => c.json(await state(c.env)));
+
+  // One computer takes an album: only when nobody has it, or one that shares its folders (this computer included).
+  app.post('/api/admin/faces/claim', requireAdmin, wrap(async (c) => {
+    const b = await c.req.json().catch(() => ({})), run = runOf(b.run), link = await linkById(c, b.id), folder = link.folder.toLowerCase(), db = c.env.DB;
+    if (!run) throw bad('No run.');
+    const [, made, other] = await db.batch([
+      db.prepare('DELETE FROM face_claims WHERE expires <= ?1').bind(new Date().toISOString()),
+      db.prepare(`INSERT OR REPLACE INTO face_claims (folder, link_id, owner, label, expires) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM face_claims WHERE ${SHARES} AND NOT (folder = ?1 AND owner = ?3))`)
+        .bind(folder, link.id, run, String(b.label || '').trim().slice(0, 40) || 'Another computer', soon()),
+      db.prepare(`SELECT folder, label, owner FROM face_claims WHERE ${SHARES} AND NOT (folder = ?1 AND owner = ?2) LIMIT 1`).bind(folder, run)]);
+    return c.json(made.meta.changes ? { ok: true } : { ok: false, by: other.results[0]?.label || '', mine: other.results[0]?.owner === run, same: other.results[0]?.folder === folder });
+  }));
+  // Every 20 seconds: still here, and how far each album is. Answers with the state.
+  app.post('/api/admin/faces/beat', requireAdmin, wrap(async (c) => {
+    const b = await c.req.json().catch(() => ({})), run = runOf(b.run), db = c.env.DB;
+    if (!run) throw bad('No run.');
+    const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20);
+    await db.batch([db.prepare('UPDATE face_claims SET expires = ?1 WHERE owner = ?2').bind(soon(), run),
+      ...items.map((i) => db.prepare('UPDATE face_claims SET done = ?1, total = ?2 WHERE owner = ?3 AND link_id = ?4').bind(Math.floor(Number(i.done)) || 0, Math.floor(Number(i.total)) || 0, run, String(i.id)))]);
+    return c.json(await state(c.env));
+  }));
+  // Done with an album (`missing`: photos still to do there, when known), or, without an id, with all of them.
+  app.post('/api/admin/faces/release', requireAdmin, wrap(async (c) => {
+    const b = await c.req.json().catch(() => ({})), run = runOf(b.run), db = c.env.DB;
+    if (!run) throw bad('No run.');
+    if (!b.id) await db.prepare('DELETE FROM face_claims WHERE owner = ?1').bind(run).run();
+    else await db.batch([
+      ...(b.missing === undefined ? [] : [db.prepare('UPDATE face_checks SET missing = MIN(photos, ?1), checked = ?2 WHERE link_id = ?3 AND EXISTS (SELECT 1 FROM face_claims WHERE owner = ?4 AND link_id = ?3)').bind(Math.max(0, Math.floor(Number(b.missing)) || 0), new Date().toISOString(), String(b.id), run)]),
+      db.prepare('DELETE FROM face_claims WHERE owner = ?1 AND link_id = ?2').bind(run, String(b.id))]);
+    return c.json({ ok: true });
+  }));
+
   app.get('/api/admin/faces/albums', requireAdmin, async (c) => {
-    const [links, { results }, total] = await Promise.all([getLinks(c), c.env.DB.prepare('SELECT * FROM face_checks').all(),
-      c.env.DB.prepare('SELECT COALESCE(SUM(photos), 0) AS photos, COALESCE(SUM(faces), 0) AS faces, COALESCE(SUM(bytes), 0) AS bytes FROM face_packs').first()]);
-    const seen = new Map(results.map((r) => [r.link_id, r]));
-    return c.json({ total, albums: links.filter((l) => l.folder).map((l) => {
+    const [links, { checks, ...now }] = await Promise.all([getLinks(c), state(c.env)]);
+    const seen = new Map(checks.map((r) => [r.link_id, r]));
+    return c.json({ ...now, albums: links.filter((l) => l.folder).map((l) => {
       const s = seen.get(l.id), a = { id: l.id, alias: l.alias, date: l.date || '', folder: l.folder };
       return s && s.folder === l.folder ? { ...a, photos: s.photos, missing: s.missing, checked: s.checked } : a;
     }) });
@@ -116,7 +175,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
 
   // Looks at an album in Dropbox: which photos have no faces prepared yet, or changed since.
   app.get('/api/admin/faces/check', requireAdmin, requireDropbox, wrap(async (c) => {
-    const env = c.env, link = await linkById(c, c.req.query('id')), root = link.folder.toLowerCase();
+    const env = c.env, link = await linkById(c, c.req.query('id')), root = link.folder.toLowerCase(), run = runOf(c.req.query('run'));
     let page = await dbxRpc(env, 'files/list_folder', { path: link.folder, recursive: true, limit: 2000 });
     const all = [...page.entries];
     while (page.has_more) {
@@ -133,9 +192,11 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       if (h && h.rev === e.rev) have.delete(e.path_lower);
       else missing.push({ path: e.path_display.slice(link.folder.length), lower: e.path_lower.slice(root.length), rev: e.rev, size: e.size });
     }
-    const gone = [...have.values()].map(({ dir, name }) => ({ dir, name }));
+    // While another computer works there it is only looked at, not tidied.
+    const busy = await env.DB.prepare(`SELECT 1 FROM face_claims WHERE ${SHARES} AND owner <> ?2 AND expires > ?3`).bind(root, run, new Date().toISOString()).first();
+    const gone = busy ? [] : [...have.values()].map(({ dir, name }) => ({ dir, name }));
     for (let i = 0; i < gone.length; i += 500) await env.DB.prepare("DELETE FROM face_photos WHERE (dir, name) IN (SELECT json_extract(value, '$.dir'), json_extract(value, '$.name') FROM json_each(?1))").bind(JSON.stringify(gone.slice(i, i + 500))).run();
-    await tidy(env, root);
+    if (!busy) await tidy(env, root);
     const checked = new Date().toISOString();
     await env.DB.prepare('INSERT OR REPLACE INTO face_checks (link_id, folder, photos, missing, checked) VALUES (?1, ?2, ?3, ?4, ?5)').bind(link.id, link.folder, photos.length, missing.length, checked).run();
     return c.json({ photos: photos.length, missing, checked });
@@ -151,12 +212,15 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     if (buf.byteLength > PACK_MAX) return c.json({ error: 'Too large.' }, 413);
     const photos = readPack(buf);
     if (!photos.length || new Set(photos.map((p) => p.n)).size !== photos.length) throw bad('Bad pack.');
-    return c.json({ photos: photos.length, faces: await put(c.env, under(link, dir), photos), bytes: buf.byteLength });
+    const faces = await put(c.env, under(link, dir), photos, { run: runOf(c.req.query('run')) });
+    if (faces === null) return c.json({ error: 'Another computer is working on this album.', taken: true }, 409);
+    return c.json({ photos: photos.length, faces, bytes: buf.byteLength });
   }));
 
   // Takes out everything prepared for an album (and for other albums that share its folders).
   app.delete('/api/admin/faces/:id', requireAdmin, wrap(async (c) => {
     const link = await linkById(c, c.req.param('id')), root = link.folder.toLowerCase();
+    if (await c.env.DB.prepare(`SELECT 1 FROM face_claims WHERE ${SHARES} AND expires > ?2`).bind(root, new Date().toISOString()).first()) return c.json({ error: 'A computer is working on this album. Stop it there first.' }, 409);
     const { results } = await c.env.DB.prepare(`SELECT id FROM face_packs WHERE ${UNDER}`).bind(root).all();
     await drop(c.env, results.map((r) => r.id));
     await c.env.DB.prepare(`DELETE FROM face_checks WHERE lower(folder) = ?1 OR substr(lower(folder), 1, length(?1) + 1) = ?1 || '/' OR substr(?1, 1, length(folder) + 1) = lower(folder) || '/'`).bind(root).run();

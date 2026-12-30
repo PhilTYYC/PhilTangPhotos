@@ -1,5 +1,6 @@
 // "Prepare faces" (/prepare, admins only): finds the faces in the albums' photos ahead of time, in this browser, and saves a
 // small picture of each clear one through /api/admin/faces/* (src/faceprep.js, which also says what a pack looks like).
+// Several computers can do this at once: each claims an album before it starts, and passes over those in use elsewhere.
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -10,6 +11,7 @@
   const PARTS = '?v=daf1deebb5'; // filled in at each deploy (scripts/stamp-assets.mjs)
   const PACK = 40, PACK_BYTES = 6 * 1024 * 1024, CHECKS = 4, WORKERS = 2; // two keep the graphics chip busy
 
+  const RUN = crypto.randomUUID(), MINE = RUN.slice(0, 8); // this page, in the claims
   let albums = [], total = { photos: 0, faces: 0, bytes: 0 }, running = false, stopping = false;
 
   // ------------------------------------------------------------ talking to the site
@@ -34,14 +36,17 @@
         if (data.wait) calmUntil = Math.max(calmUntil, Date.now() + ms); else await wait(ms);
         continue;
       }
-      throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { status: res.status });
+      throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { status: res.status, taken: data.taken });
     }
   }
+  const post = (what, b) => call(`/api/admin/faces/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ run: RUN, ...b }) });
   const q = (o) => '?' + new URLSearchParams(o);
 
   // ------------------------------------------------------------ the list
   const known = (a) => a.photos !== undefined;
   function stateHtml(a) {
+    if (a.now) return `<b class="part">Working on it here</b>${a.jobs ? `${a.seen.toLocaleString()} of ${plural(a.jobs, 'photo')}` : 'Checking…'}`;
+    if (a.used) return a.used.id === a.id ? `<b class="part">In use on ${esc(a.used.label)}</b>${a.used.total ? `${a.used.done.toLocaleString()} of ${plural(a.used.total, 'photo')}` : 'Checking…'}` : `<b class="part">Has to wait</b>shares folders with an album in use on ${esc(a.used.label)}`;
     if (a.todo) return 'Checking…';
     if (a.error) return `<b class="bad">Could not check</b>${esc(a.error)}`;
     if (!known(a)) return '';
@@ -52,16 +57,47 @@
   function draw(a) {
     a.el.className = `mk-row${a.now ? ' now' : ''}`;
     a.el.innerHTML = `<label><input type="checkbox"${a.on ? ' checked' : ''}${running ? ' disabled' : ''}><span><b>${esc(a.alias)}</b><small>${esc(a.date)} · ${esc(a.folder)}</small></span><span class="mk-state">${stateHtml(a)}</span></label>`
-      + (known(a) && a.missing < a.photos && !running ? `<button type="button" class="link-btn" data-remove title="Remove the prepared faces of ${esc(a.alias)}">Remove</button>` : '<span></span>');
+      + (known(a) && a.missing < a.photos && !running && !a.used ? `<button type="button" class="link-btn" data-remove title="Remove the prepared faces of ${esc(a.alias)}">Remove</button>` : '<span></span>');
   }
   function counts() {
     const n = albums.filter((a) => a.on).length, left = albums.filter((a) => a.todo).length;
     $('pfCount').textContent = `${n} of ${plural(albums.length, 'album')} selected${left ? ` · ${left} still to check` : ''}`;
     $('pfStart').disabled = running || !n;
-    for (const id of ['pfAll', 'pfNew', 'pfNone', 'pfRecheck', 'pfFull']) $(id).disabled = running;
+    for (const id of ['pfAll', 'pfNew', 'pfNone', 'pfRecheck', 'pfFull', 'pfName']) $(id).disabled = running;
     $('pfPhotos').textContent = total.photos.toLocaleString(); $('pfFaces').textContent = total.faces.toLocaleString(); $('pfBytes').textContent = size(total.bytes);
   }
   const drawAll = () => { albums.forEach(draw); counts(); };
+
+  // ------------------------------------------------------------ other computers
+  const inside = (x, y) => (x.toLowerCase() + '/').startsWith(y.toLowerCase() + '/'), shares = (x, y) => inside(x, y) || inside(y, x);
+  // What the server says now: the totals, each album's last look, and which albums are in use on other computers.
+  function take(st) {
+    total = st.total;
+    const claims = st.claims.filter((x) => x.run !== MINE), looks = new Map((st.checks || []).map((x) => [x.link_id, x]));
+    for (const a of albums) {
+      const used = claims.find((x) => x.id === a.id) || claims.find((x) => shares(x.folder, a.folder)) || null, k = looks.get(a.id);
+      const was = a.el.dataset.sig;
+      a.used = used;
+      if (k && k.folder === a.folder && !a.now && !a.busy && (!a.todo || !known(a))) { a.photos = k.photos; a.missing = k.missing; a.todo = false; }
+      const sig = JSON.stringify([used, a.photos, a.missing]);
+      if (sig !== was) { a.el.dataset.sig = sig; if (!a.el.contains(document.activeElement)) draw(a); }
+    }
+    const names = [...new Set(claims.map((x) => `${x.run}|${x.label}`))].map((x) => x.split('|').slice(1).join('|'));
+    $('pfOthers').textContent = names.length ? `Also running now: ${names.join(', ')}.` : '';
+    counts();
+  }
+  // While running this also keeps this computer's claims alive.
+  async function beat() {
+    if (!albums.length || (!running && document.hidden)) return;
+    try { take(running ? await post('beat', { items: albums.filter((a) => a.now).map((a) => ({ id: a.id, done: a.seen || 0, total: a.jobs || 0 })) }) : await call('/api/admin/faces/state')); } catch { /* next time */ }
+  }
+  setInterval(beat, 20000);
+  window.addEventListener('pagehide', () => { if (running) navigator.sendBeacon('/api/admin/faces/release', new Blob([JSON.stringify({ run: RUN })], { type: 'application/json' })); });
+  const KIND = /Windows/.test(navigator.userAgent) ? 'Windows' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Computer';
+  try { $('pfName').value = localStorage.getItem('ptp_pf_name') || ''; } catch { /* storage off */ }
+  if (!$('pfName').value) { $('pfName').value = `${KIND} ${100 + Math.floor(Math.random() * 900)}`; keepName(); }
+  function keepName() { try { localStorage.setItem('ptp_pf_name', $('pfName').value.trim()); } catch { /* storage off */ } }
+  $('pfName').addEventListener('change', keepName);
   // 'new' albums that are still to be checked are ticked once that shows photos to do.
   const pick = (fn) => { for (const a of albums) { a.on = fn(a); a.want = false; } drawAll(); };
   $('pfAll').addEventListener('click', () => pick(() => true));
@@ -76,7 +112,7 @@
 
   async function check(a) {
     try {
-      const r = await call('/api/admin/faces/check' + q({ id: a.id }));
+      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN }));
       a.photos = r.photos; a.missing = r.missing.length; a.error = '';
       if (a.want) a.on = a.missing > 0;
       return r.missing;
@@ -158,77 +194,137 @@
   const problem = (text) => { $('pfLog').hidden = false; if ($('pfLog').children.length < 300) { const li = document.createElement('li'); li.textContent = text; $('pfLog').append(li); } };
   const bar = (id, pct) => { $(id).firstElementChild.style.width = pct + '%'; $(id).setAttribute('aria-valuenow', pct); };
   const span = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? 'less than a minute' : 'about ' + (m < 60 ? plural(m, 'minute') : `${plural(Math.floor(m / 60), 'hour')} ${m % 60} min`); };
-  let all = 0, looked = 0, done = 0, failed = 0, faces = 0, t0 = 0;
+  let looked = 0, done = 0, failed = 0, faces = 0, t0 = 0;
+  // Photos still to do in the ticked albums: this computer's share gets smaller as others finish theirs.
   function progress(text) {
     if (text) $('pfHead').textContent = text;
-    const pct = all ? Math.floor(looked / all * 100) : 0, ms = Date.now() - t0;
-    bar('pfBar', pct);
-    $('pfTime').textContent = all ? `${looked.toLocaleString()} of ${plural(all, 'photo')} · ${pct}%${running && looked >= 10 && looked < all ? ` · ${Math.round(looked / ms * 60000).toLocaleString()} a minute · ${span(ms / looked * (all - looked))} left` : ''}` : '';
+    const mine = albums.filter((a) => a.on && !a.over), unsure = mine.filter((a) => !known(a) && !a.used).length;
+    const left = mine.reduce((n, a) => n + (a.now && a.jobs ? a.jobs - a.seen : a.used ? 0 : a.missing || 0), 0), all = looked + left, pct = all ? Math.floor(looked / all * 100) : 0, ms = Date.now() - t0;
+    bar('pfBar', !all && !running ? 100 : pct);
+    $('pfTime').textContent = [`${looked.toLocaleString()} of ${unsure ? 'at least ' : ''}${plural(all, 'photo')}`, `${pct}%`,
+      ...(running && looked >= 10 && left ? [`${Math.round(looked / ms * 60000).toLocaleString()} a minute here`, `${span(ms / looked * left)} left`] : [])].join(' · ');
+    const now = albums.filter((a) => a.now && a.jobs), n = now.reduce((x, a) => x + a.seen, 0), of = now.reduce((x, a) => x + a.jobs, 0);
+    $('pfAlbum').hidden = !now.length;
+    if (now.length) { $('pfAlbumName').textContent = now.map((a) => a.alias).join(', '); $('pfAlbumTime').textContent = `${n.toLocaleString()} of ${plural(of, 'photo')}`; bar('pfAlbumBar', Math.floor(n / of * 100)); }
   }
-  async function make(jobs, full) {
-    // Photos of one folder go in packs together; several are on their way at once, the workers take each as it arrives.
-    const groups = new Map(); // folder -> { a, dir, ready, bytes, left }
-    for (const j of jobs) {
-      const cut = j.p.path.lastIndexOf('/'), dir = j.p.path.slice(0, cut), key = (j.a.folder + dir).toLowerCase();
-      if (!groups.has(key)) groups.set(key, { a: j.a, dir, ready: [], bytes: 0, left: 0 });
-      j.g = groups.get(key); j.g.left++;
-    }
-    let next = 0, fatal = null;
-    const save = async (g) => {
-      const items = g.ready; g.ready = []; g.bytes = 0;
-      if (!items.length) return;
-      try {
-        const r = await call('/api/admin/faces/save' + q({ id: g.a.id, path: g.dir }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pack(items) });
-        done += items.length; faces += r.faces; total.photos += r.photos; total.faces += r.faces; total.bytes += r.bytes;
-        for (const x of items) x.a.missing--;
-        draw(g.a); counts();
-      } catch (e) { failed += items.length; problem(`${g.a.alias}${g.dir}: ${plural(items.length, 'photo')} not saved. ${e.message}`); if (e instanceof Stop) throw e; }
+  class Taken extends Error {}
+  // Takes the ticked albums one after the other: claims it, looks what is missing, finds the faces, gives it back. An album
+  // in use on another computer is passed over and tried again at the end, in case that computer stopped halfway.
+  async function make(full) {
+    const queue = []; // photos of the albums claimed here
+    let pending = albums.filter((a) => a.on), later = [], looking = 0, empty = 0, fatal = null, waitUntil = 0;
+    const halt = (e) => { fatal = fatal || e; };
+    const finish = async (a) => { // every photo of it has been looked at, or it was given up
+      if (!a.now || a.ending) return;
+      a.ending = true;
+      try { if (!a.lost) await post('release', { id: a.id, ...(known(a) && !a.error ? { missing: a.missing } : {}) }); } catch (e) { if (e instanceof Stop) halt(e); } // runs out by itself otherwise
+      a.now = a.ending = false; a.over = !a.lost;
+      draw(a); counts(); progress();
     };
+    const next = async () => {
+      const a = pending.shift();
+      looking++;
+      try {
+        const got = await post('claim', { id: a.id, label: $('pfName').value });
+        if (!got.ok) { later.push(a); if (!got.mine) a.used ||= { id: got.same ? a.id : '', label: got.by, done: 0, total: 0 }; draw(a); return; }
+        Object.assign(a, { now: true, used: null, lost: false, over: false, seen: 0, jobs: 0 }); draw(a);
+        const box = $('pfList'); box.scrollTop += a.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        const missing = await check(a);
+        if (!missing) problem(`${a.alias}: ${a.error}`);
+        if (!missing?.length || stopping) { empty++; await finish(a); return; }
+        empty = 0; a.jobs = missing.length;
+        const groups = new Map(); // folder -> { a, dir, ready, bytes, left }: photos of one folder go in packs together
+        for (const p of missing) {
+          const dir = p.path.slice(0, p.path.lastIndexOf('/')), key = dir.toLowerCase();
+          if (!groups.has(key)) groups.set(key, { a, dir, ready: [], bytes: 0, left: 0 });
+          const g = groups.get(key); g.left++; queue.push({ a, p, g });
+        }
+        a.groups = [...groups.values()];
+        draw(a); progress(waiting() || 'Finding faces');
+      } catch (e) { if (e instanceof Stop) halt(e); else { problem(`${a.alias}: ${e.message}`); a.over = true; await finish(a); } } finally { looking--; }
+    };
+    const save = async (g) => {
+      const items = g.ready, a = g.a; g.ready = []; g.bytes = 0;
+      if (!items.length) return;
+      const body = pack(items), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+      try {
+        let r;
+        try { r = await send(); } catch (e) {
+          // The claim ran out, for example because this computer was asleep. Fine if nobody else took the album since.
+          if (!e.taken) throw e;
+          if (!(await post('claim', { id: a.id, label: $('pfName').value })).ok) throw new Taken();
+          r = await send();
+        }
+        done += items.length; faces += r.faces; a.missing -= items.length;
+        total.photos += r.photos; total.faces += r.faces; total.bytes += r.bytes; // until the server's own count comes in (take)
+        draw(a); counts();
+      } catch (e) {
+        if (e instanceof Taken || e.taken) {
+          if (!a.lost) problem(`${a.alias}: another computer took over this album, so this one left it.`);
+          a.lost = true;
+          for (let i = queue.length - 1; i >= 0; i--) if (queue[i].a === a) queue.splice(i, 1);
+          return finish(a);
+        }
+        failed += items.length; problem(`${a.alias}${g.dir}: ${plural(items.length, 'photo')} not saved. ${e.message}`);
+        if (e instanceof Stop) throw e;
+      }
+    };
+    const waiting = () => (!queue.length && !looking && !pending.length && later.length && !albums.some((a) => a.now) ? `Waiting for ${plural(later.length, 'album')} in use on another computer` : '');
     const lane = async () => {
-      while (next < jobs.length && !stopping && !fatal) {
-        const { a, p, g } = jobs[next++];
-        if (!a.now) { a.now = true; draw(a); const box = $('pfList'); box.scrollTop += a.el.getBoundingClientRect().top - box.getBoundingClientRect().top; }
+      while (!stopping && !fatal) {
+        const job = queue.shift();
+        if (!job) {
+          // Several at a time only while going through albums with nothing to do: an album claimed is one others can't have.
+          if (pending.length && looking < (empty ? 4 : 1)) { await next(); continue; }
+          if (!pending.length && !looking && later.length && Date.now() > waitUntil) {
+            // (Not while an album is claimed here: that can be what holds the others up.)
+            if (!albums.some((a) => a.now)) { waitUntil = Date.now() + 15000; pending = later; later = []; }
+          }
+          if (!pending.length && !later.length && !looking) return;
+          const text = waiting(); if (text) progress(text);
+          await wait(300);
+          continue;
+        }
+        const { a, p, g } = job;
+        if (a.lost) continue;
         try {
           const pics = await facesOf(a, p, full);
-          g.ready.push({ a, name: p.lower.slice(p.lower.lastIndexOf('/') + 1), rev: p.rev, pics }); g.bytes += pics.reduce((s, x) => s + x.length, 0);
-        } catch (e) { if (e instanceof Stop) { fatal = e; break; } if (stopping) break; failed++; problem(`${a.alias}${p.path}: ${e.message}`); }
-        looked++; a.seen++; g.left--;
-        try { if (g.ready.length >= PACK || g.bytes > PACK_BYTES || !g.left) await save(g); } catch (e) { fatal = e; }
-        if (a.seen >= a.jobs) { a.now = false; draw(a); }
-        $('pfAlbum').hidden = false;
-        $('pfAlbumName').textContent = a.alias; $('pfAlbumTime').textContent = `${a.seen.toLocaleString()} of ${plural(a.jobs, 'photo')}`; bar('pfAlbumBar', Math.floor(a.seen / a.jobs * 100));
-        progress();
+          g.ready.push({ name: p.lower.slice(p.lower.lastIndexOf('/') + 1), rev: p.rev, pics }); g.bytes += pics.reduce((n, x) => n + x.length, 0);
+        } catch (e) { if (e instanceof Stop) { halt(e); break; } if (stopping) break; failed++; problem(`${a.alias}${p.path}: ${e.message}`); }
+        if (a.lost) continue;
+        looked++; g.left--;
+        try { if (g.ready.length >= PACK || g.bytes > PACK_BYTES || !g.left) await save(g); } catch (e) { halt(e); }
+        if (++a.seen >= a.jobs) await finish(a); else if (a.seen % 10 === 0) draw(a);
+        progress(waiting() || 'Finding faces');
       }
     };
     await Promise.all(Array.from({ length: full ? 6 : 12 }, lane));
-    for (const g of groups.values()) await save(g).catch((e) => { fatal = fatal || e; }); // what is found is kept, also after Stop
+    // What is found is kept, also after Stop; then others can have the albums.
+    for (const a of albums.filter((x) => x.now)) { for (const g of a.groups || []) await save(g).catch(halt); await finish(a); }
     if (fatal) throw fatal;
   }
   $('pfStart').addEventListener('click', async () => {
     if (running) return;
-    running = true; stopping = false; all = looked = done = failed = faces = 0;
+    running = true; stopping = false; looked = done = failed = faces = 0;
+    for (const a of albums) a.over = false;
     $('pfRun').hidden = false; $('pfAlbum').hidden = true; $('pfLog').hidden = true; $('pfLog').textContent = ''; $('pfMsg').textContent = '';
     $('pfStart').hidden = true; $('pfStop').hidden = false; $('pfStop').disabled = false;
     drawAll(); window.scrollTo({ top: 0 }); stayAwake();
     let end = '';
     try {
-      progress('Checking the selected albums…');
-      const list = albums.filter((a) => a.on), found = new Map(); let i = 0;
-      await Promise.all(Array.from({ length: CHECKS }, async () => { while (i < list.length && !stopping) { const a = list[i++], m = await check(a); if (m) found.set(a, m); else problem(`${a.alias}: ${a.error}`); } }));
-      // A folder inside two albums (a game in a club folder) is done once.
-      const seen = new Set(), jobs = [];
-      for (const a of list) { a.jobs = a.seen = 0; for (const p of found.get(a) || []) { const key = a.folder.toLowerCase() + p.lower; if (seen.has(key)) continue; seen.add(key); jobs.push({ a, p }); a.jobs++; } }
-      all = jobs.length;
-      if (all && !stopping) { progress('Starting…'); await startWorkers(); t0 = Date.now(); progress('Finding faces'); await make(jobs, $('pfFull').checked); }
-      end = `${stopping ? 'Stopped' : 'Finished'}: ${plural(done, 'photo')} prepared, ${plural(faces, 'face')} found${failed ? `, ${failed} failed` : ''}.`;
-      if (!all && !stopping) end = 'Nothing to do: the selected albums are already prepared.';
-    } catch (e) { end = `Stopped: ${plural(done, 'photo')} prepared.`; $('pfMsg').textContent = e.message; } finally {
+      progress('Starting…'); await startWorkers(); t0 = Date.now();
+      await make($('pfFull').checked);
+      end = `${stopping ? 'Stopped' : 'Finished'}: ${plural(done, 'photo')} prepared here, ${plural(faces, 'face')} found${failed ? `, ${failed} failed` : ''}.`;
+      if (!done && !failed && !stopping) end = 'Nothing left to do: the selected albums are prepared.';
+    } catch (e) { end = `Stopped: ${plural(done, 'photo')} prepared here.`; $('pfMsg').textContent = e.message; } finally {
       running = false; endWorkers(); letSleep();
+      post('release', {}).catch(() => {});
+      const here = albums.filter((a) => a.over && a.jobs);
       for (const a of albums) a.now = false;
-      $('pfStart').hidden = false; $('pfStop').hidden = true; $('pfAlbum').hidden = true;
-      // The server looks once more: that also counts albums that share a folder, and remembers the outcome.
-      if (done) for (const a of albums) if (a.on || known(a)) { const near = albums.some((b) => b.on && ((a.folder + '/').toLowerCase().startsWith((b.folder + '/').toLowerCase()) || (b.folder + '/').toLowerCase().startsWith((a.folder + '/').toLowerCase()))); if (near) a.todo = true; }
-      drawAll(); progress(end); checkRest();
+      $('pfStart').hidden = false; $('pfStop').hidden = true;
+      // Albums around or inside the ones done here have changed too.
+      for (const a of albums) if (known(a) && here.some((b) => b !== a && shares(a.folder, b.folder))) a.todo = true;
+      drawAll(); progress(end); beat(); checkRest();
     }
   });
   $('pfStop').addEventListener('click', () => { stopping = true; $('pfStop').disabled = true; $('pfHead').textContent = 'Stopping after the photos in progress…'; });
@@ -237,11 +333,11 @@
   async function load() {
     const r = await call('/api/admin/faces/albums');
     const on = new Set(albums.filter((a) => a.on).map((a) => a.id));
-    total = r.total; albums = r.albums;
+    albums = r.albums;
     $('pfList').textContent = '';
     for (const a of albums) { a.on = on.has(a.id); a.todo = !known(a); a.el = document.createElement('div'); $('pfList').append(a.el); }
     if (!albums.length) $('pfList').innerHTML = '<p class="hint" style="padding:12px;margin:0">No albums yet.</p>';
-    drawAll(); checkRest();
+    drawAll(); take(r); checkRest();
   }
   load().then(() => { $('pfMain').hidden = false; }, (e) => {
     if (e.status === 401) { $('pfLogin').hidden = false; return; }

@@ -50,6 +50,7 @@
     .mk-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
     .mk-total { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; flex-wrap: wrap; }
     #pfAlbum { margin-top: 14px; }
+    .pf-name { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; text-transform: none; letter-spacing: 0; font-size: 13px; } .pf-name input { width: 200px; }
     .mk-log { margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--danger); max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
     .mk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0 0 12px; }
     .mk-stats div { background: var(--panel-2); border-radius: 6px; padding: 10px 12px; }
@@ -78,7 +79,8 @@
       <section class="card">
         <h2>Prepare faces</h2>
         <p class="hint" style="margin:-6px 0 14px">Finds the faces in your photos ahead of time, so <b>Find a person</b> is quick, on phones above all. Run it on a computer, and again when you add photos to an album.
-          It keeps a small picture of each clear face with the site. Only people who may search can load those, and comparing them still happens on the visitor's own device. Your photos are never changed.</p>
+          It keeps a small picture of each clear face with the site. Only people who may search can load those, and comparing them still happens on the visitor's own device. Your photos are never changed.
+          You can run it on several computers at once, with the same albums ticked: each takes an album nobody else is working on.</p>
         <dl class="mk-stats">
           <div><dt>Photos prepared</dt><dd id="pfPhotos">–</dd></div>
           <div><dt>Faces found</dt><dd id="pfFaces">–</dd></div>
@@ -94,12 +96,14 @@
           <button class="btn primary" type="button" id="pfStart" disabled>Start</button>
           <button class="btn danger" type="button" id="pfStop" hidden>Stop</button>
         </div>
+        <label class="pf-name">This computer's name <input type="text" id="pfName" maxlength="40" autocomplete="off"></label>
         <label class="check" style="margin:0 0 12px"><input type="checkbox" id="pfFull"> Look in the full-size originals (finds smaller faces, but takes several times longer)</label>
+        <p class="hint" id="pfOthers" aria-live="polite" style="margin:0 0 10px"></p>
         <div class="mk-list" id="pfList"></div>
         <p class="hint error" id="pfMsg" role="alert"></p>
       </section>
     </div>
   </main>
-  <script src="/prepare.js?v=fc4a133860" onerror="ptpRetry(this)"></script>
+  <script src="/prepare.js?v=013662dcdf" onerror="ptpRetry(this)"></script>
 </body>
 </html>
