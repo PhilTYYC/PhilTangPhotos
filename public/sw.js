@@ -3,12 +3,15 @@
 // share the connection are cut off. A new connection works, so the request is sent again. Sent together, requests keep
 // breaking each other's connection until the tries run out; so after a failure they go in small groups for a while, one
 // group after the other, which gets through by the second try. Devices without the problem never notice any of this.
-// Only this site's own GET/HEAD requests: page addresses, files, previews and data (POSTs are retried by the page).
+// Only this site's own GET/HEAD requests: page addresses, files, previews and data. Other POSTs are retried by the page,
+// but Prepare faces sends all the time next to its downloads, so its POSTs wait in line too. SAFE_TWICE: only addresses
+// where the same request arriving twice does no harm.
 // Nothing is cached except the large face and uniform search files, so they are downloaded once per device.
 'use strict';
 
 const LIBRARY = 'ptp-search-1'; // change the number whenever a file in LIBRARY_PATHS changes
 const LIBRARY_PATHS = /^\/vendor\/(face-api|mediapipe)\//;
+const SAFE_TWICE = /^\/api\/admin\/faces\/(save|claim|beat|release)$/;
 const TRIES = 6, CAREFUL_FOR = 10 * 60 * 1000, SLOT = 15000, GROUP = 6;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -82,8 +85,8 @@ async function fromLibrary(request) {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' && req.method !== 'HEAD') return;
   const url = new URL(req.url);
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !(req.method === 'POST' && !req.keepalive && SAFE_TWICE.test(url.pathname))) return;
   if (url.origin !== self.location.origin) return;
   if (req.method === 'GET' && LIBRARY_PATHS.test(url.pathname) && !req.headers.has('range')) return e.respondWith(fromLibrary(req));
   const stream = req.mode === 'navigate' || req.headers.has('range') || ['video', 'audio'].includes(req.destination) || url.pathname === '/api/dropbox/file';

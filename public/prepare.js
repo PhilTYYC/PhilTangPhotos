@@ -17,7 +17,15 @@
   // ------------------------------------------------------------ talking to the site
   class Stop extends Error {}
   let calmUntil = 0; // Dropbox asked to slow down: everything waits then
+  const PATIENCE = 5 * 60 * 1000; // during a run a lost connection may take this long to come back
+  let lost = 0; // requests waiting for that now
+  const showLost = () => { $('pfLost').hidden = !lost; };
   async function call(url, opts = {}, raw = null) {
+    const since = Date.now();
+    let counted = false;
+    try { return await tryCall(url, opts, raw, since, () => { if (!counted) { counted = true; lost++; showLost(); } }); } finally { if (counted) { lost--; showLost(); } }
+  }
+  async function tryCall(url, opts, raw, since, isLost) {
     for (let i = 0; ; i++) {
       while (Date.now() < calmUntil) await wait(calmUntil - Date.now() + Math.random() * 500);
       let res = null;
@@ -25,8 +33,9 @@
         res = await fetch(url, opts);
         if (res.ok) return raw ? await raw(res) : await res.json();
       } catch {
-        if (i >= 8) throw new Error('Could not reach the server.');
-        await wait(400 * (i + 1) * (0.5 + Math.random()));
+        if (i >= 8 && (!running || stopping || Date.now() - since > PATIENCE)) throw new Error('Could not reach the server.');
+        if (i >= 3) isLost();
+        await wait(Math.min(5000, 400 * (i + 1)) * (0.5 + Math.random()));
         continue;
       }
       const data = await res.json().catch(() => ({}));
@@ -87,9 +96,11 @@
     counts();
   }
   // While running this also keeps this computer's claims alive.
+  let beating = false;
   async function beat() {
-    if (!albums.length || (!running && document.hidden)) return;
-    try { take(running ? await post('beat', { items: albums.filter((a) => a.now).map((a) => ({ id: a.id, done: a.seen || 0, total: a.jobs || 0 })) }) : await call('/api/admin/faces/state')); } catch { /* next time */ }
+    if (beating || !albums.length || (!running && document.hidden)) return;
+    beating = true;
+    try { take(running ? await post('beat', { items: albums.filter((a) => a.now).map((a) => ({ id: a.id, done: a.seen || 0, total: a.jobs || 0 })) }) : await call('/api/admin/faces/state')); } catch { /* next time */ } finally { beating = false; }
   }
   setInterval(beat, 20000);
   window.addEventListener('pagehide', () => { if (running) navigator.sendBeacon('/api/admin/faces/release', new Blob([JSON.stringify({ run: RUN })], { type: 'application/json' })); });
@@ -246,7 +257,7 @@
     const save = async (g) => {
       const items = g.ready, a = g.a; g.ready = []; g.bytes = 0;
       if (!items.length) return;
-      const body = pack(items), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+      const body = pack(items), one = crypto.randomUUID(), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN, pack: one }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
       try {
         let r;
         try { r = await send(); } catch (e) {

@@ -66,18 +66,22 @@ const soon = () => new Date(Date.now() + CLAIM_MS).toISOString();
 
 // Saves a pack. `run`: who has claimed the album. The claim is looked at in the same step as the pack is written down, so
 // two computers can never both save. Without a run (a page opened before there were claims) nobody may have one here.
+// `id`: chosen by the page, so a pack that is sent again because the answer got lost is only kept once.
 // `from`: the pack this one replaces (tidy). Gives null when it wasn't allowed, or the old pack was replaced already.
-async function put(env, dir, photos, { run = '', from = '' } = {}) {
-  const id = crypto.randomUUID(), bytes = writePack(photos), faces = photos.reduce((s, p) => s + p.pics.length, 0), now = new Date().toISOString();
+async function put(env, dir, photos, { run = '', from = '', id = crypto.randomUUID() } = {}) {
+  const saved = () => env.DB.prepare('SELECT faces FROM face_packs WHERE id = ?1').bind(id).first('faces');
+  const before = await saved();
+  if (before !== null) return before;
+  const bytes = writePack(photos), faces = photos.reduce((s, p) => s + p.pics.length, 0), now = new Date().toISOString();
   await env.THUMBS.put(objectKey(id), bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
   const may = from ? 'EXISTS (SELECT 1 FROM face_photos WHERE pack = ?7)' : run ? `EXISTS (SELECT 1 FROM face_claims WHERE owner = ?7 AND ${PLACE})` : `NOT EXISTS (SELECT 1 FROM face_claims WHERE expires > ?7 AND ${PLACE})`;
   const [made] = await env.DB.batch([
-    env.DB.prepare(`INSERT INTO face_packs (id, dir, photos, faces, bytes, created) SELECT ?2, ?1, ?3, ?4, ?5, ?6 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now),
+    env.DB.prepare(`INSERT OR IGNORE INTO face_packs (id, dir, photos, faces, bytes, created) SELECT ?2, ?1, ?3, ?4, ?5, ?6 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now),
     from ? env.DB.prepare('UPDATE face_photos SET pack = ?1 WHERE pack = ?2').bind(id, from)
       : env.DB.prepare("INSERT OR REPLACE INTO face_photos (dir, name, rev, pack) SELECT ?1, json_extract(value, '$.n'), json_extract(value, '$.v'), ?2 FROM json_each(?3) WHERE EXISTS (SELECT 1 FROM face_packs WHERE id = ?2)").bind(dir, id, JSON.stringify(photos.map(({ n, v }) => ({ n, v })))),
     env.DB.prepare('UPDATE face_claims SET expires = ?1 WHERE owner = ?2').bind(soon(), run),
   ]);
-  if (made.meta.changes) return faces;
+  if (made.meta.changes || (await saved()) !== null) return faces;
   await env.THUMBS.delete(objectKey(id));
   return null;
 }
@@ -212,7 +216,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     if (buf.byteLength > PACK_MAX) return c.json({ error: 'Too large.' }, 413);
     const photos = readPack(buf);
     if (!photos.length || new Set(photos.map((p) => p.n)).size !== photos.length) throw bad('Bad pack.');
-    const faces = await put(c.env, under(link, dir), photos, { run: runOf(c.req.query('run')) });
+    const faces = await put(c.env, under(link, dir), photos, { run: runOf(c.req.query('run')), id: runOf(c.req.query('pack')) || undefined });
     if (faces === null) return c.json({ error: 'Another computer is working on this album.', taken: true }, 409);
     return c.json({ photos: photos.length, faces, bytes: buf.byteLength });
   }));
