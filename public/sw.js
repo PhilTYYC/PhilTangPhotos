@@ -4,7 +4,7 @@
 // breaking each other's connection until the tries run out; so after a failure they go in small groups for a while, one
 // group after the other, which gets through by the second try. Devices without the problem never notice any of this.
 // Only this site's own GET/HEAD requests: page addresses, files, previews and data. Other POSTs are retried by the page,
-// but Prepare faces sends all the time next to its downloads, so its POSTs wait in line too. SAFE_TWICE: only addresses
+// but Prepare photo search sends all the time next to its downloads, so its POSTs wait in line too. SAFE_TWICE: only addresses
 // where the same request arriving twice does no harm.
 // Nothing is cached except the large face and uniform search files, so they are downloaded once per device.
 'use strict';

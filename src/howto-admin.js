@@ -39,17 +39,17 @@ export const ADMIN_HOWTO = `
 <li>Press <b>Start</b> and keep the page visible.</li>
 </ol>
 <p>Only missing previews are made, so you can stop and carry on later. <b>Incomplete</b> means some are missing, out of date or left over from a photo that is gone. After adding photos to a finished album, press <b>Re-check all albums</b>.</p>
-<h3>Prepare faces</h3>
-<p>This finds the faces ahead of time, so a search by face is quick, on phones above all.</p>
+<h3>Prepare photo search</h3>
+<p>This finds the faces and uniforms ahead of time, so <b>Find a person or team</b> is quick, on phones above all.</p>
 <ol>
-<li>On a computer, press <b>Prepare faces</b> above the Links table.</li>
+<li>On a computer, press <b>Prepare photo search</b> above the Links table.</li>
 <li>Tick albums, or press <b>Select all unprepared</b>, then press <b>Start</b>. Keep the page visible.</li>
 <li>To go faster, open the page on more computers, give each one a name, tick the same albums and press <b>Start</b>. Each takes an album nobody else is working on.</li>
 </ol>
-<p>While it runs you see some of the photos, with a box around each face, and the latest faces. Untick <b>Show photos and faces</b> to turn that off on this computer.</p>
-<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. When an update finds more faces, tick <b>Also redo photos prepared before this update</b>, choose the albums and press <b>Start</b>. Searches keep working meanwhile. <b>Remove</b> beside an album deletes the faces kept for it. Searches by uniform don't use this.</p>
+<p>While it runs you see some of the photos, with a box around each face and a blue one around each player, and the latest faces. Untick <b>Show photos and faces</b> to turn that off on this computer.</p>
+<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. <b>Faces only</b> means the album was prepared before uniforms were added: run it again, which only adds the uniforms. To do older faces again as well, tick <b>Also redo faces</b>. Searches keep working meanwhile. <b>Remove</b> beside an album deletes the faces and uniforms kept for it.</p>
 <h3>When you add photos to an album</h3>
-<p>New photos appear on the site by themselves. Run <b>Make previews</b> and <b>Prepare faces</b> again for that album.</p>
+<p>New photos appear on the site by themselves. Run <b>Make previews</b> and <b>Prepare photo search</b> again for that album.</p>
 
 <h2>Team tags (Admin)</h2>
 <h3>Tag one photo</h3>

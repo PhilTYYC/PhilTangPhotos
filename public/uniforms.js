@@ -45,7 +45,7 @@
   const probe = newCanvas(60, 60);
   const pg = probe.getContext('2d', { willReadFrequently: true });
   // Describes one person's top. Colours that are as common just beside the person (grass, a gym floor, the wall) count for less.
-  function describe(pic, box) {
+  function describe(pic, box, quick) { // quick: without the main colours
     const tall = Math.max(0, Math.min(1, (box.h / box.w - 1.3) / 1.1)), y0 = 0.38 - 0.2 * tall, y1 = 0.9 - 0.38 * tall; // a whole person, or only the upper half
     const read = (x, y, w, h) => { pg.fillStyle = '#000'; pg.fillRect(0, 0, 60, 60); pg.drawImage(pic, x, y, Math.max(1, w), Math.max(1, h), 0, 0, 60, 60); return pg.getImageData(0, 0, 60, 60).data; };
     const top = box.y + box.h * y0, high = box.h * (y1 - y0), side = box.w * 0.18, beside = new Float32Array(CELLS);
@@ -71,7 +71,17 @@
       add(all, ...c, w); add(y < 30 ? upper : lower, ...c, w);
       seen.set(k, (seen.get(k) || 0) + w);
     }
-    return { d: [pack(soften(all)), pack(soften(upper)), pack(soften(lower))], colours: main(p, seen, px, cell) };
+    return { d: [pack(soften(all)), pack(soften(upper)), pack(soften(lower))], ...(quick ? {} : { colours: main(p, seen, px, cell) }) };
+  }
+  // The same numbers in few bytes, for "Prepare photo search": most are 0, so a row of those becomes 0 and how many (up to
+  // 255). Undone by `expand` in faces.js.
+  function squeeze(d) {
+    const out = [];
+    let zeros = 0;
+    const flush = () => { if (zeros) out.push(0, zeros); zeros = 0; };
+    for (const part of d) for (const v of part) if (v) { flush(); out.push(v); } else if (++zeros === 255) flush();
+    flush();
+    return Uint8Array.from(out);
   }
   // The two or three main colours, to show which uniform was picked.
   function main(p, seen, px, cell) {
@@ -87,7 +97,8 @@
   }
 
   // Every person in a picture: { x, y, w, h (fractions), d, colours }. `areas`: the parts to look at, the whole picture first.
-  async function find(det, pic, areas) {
+  // keep: squeezed instead of d and colours.
+  async function find(det, pic, areas, keep) {
     const W = pic.width, H = pic.height, boxes = [], cut = [];
     for (const [ax, ay, aw, ah] of areas) {
       const k = Math.min(1, 960 / Math.max(aw, ah)), c = newCanvas(Math.round(aw * k), Math.round(ah * k));
@@ -106,7 +117,7 @@
     // Never seen whole: the largest cut-off view of that person will do.
     const inside = (a, z) => Math.max(0, Math.min(a.x + a.w, z.x + z.w) - Math.max(a.x, z.x)) * Math.max(0, Math.min(a.y + a.h, z.y + z.h) - Math.max(a.y, z.y)) / (a.w * a.h);
     for (const b of cut.sort((p, q) => q.w * q.h - p.w * p.h)) if (!boxes.some((z) => inside(b, z) > 0.4)) boxes.push(b);
-    return boxes.map((b) => ({ x: b.x / W, y: b.y / H, w: b.w / W, h: b.h / H, ...describe(pic, b) }));
+    return boxes.map((b) => ({ x: b.x / W, y: b.y / H, w: b.w / W, h: b.h / H, ...(keep ? { top: squeeze(describe(pic, b, true).d) } : describe(pic, b)) }));
   }
   function same(a, b) {
     const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);

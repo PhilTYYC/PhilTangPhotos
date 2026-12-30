@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const PARTS = '?v=587549cfca'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
+  const PARTS = '?v=8eb0ce762d'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
   // A computer has the memory and the connection for full-size photos and many at once; phones and tablets go easier.
   const roomy = matchMedia('(any-pointer: fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) && (navigator.deviceMemory || 8) >= 8;
   const AT_ONCE = roomy ? 25 : 6; // photos on their way or being looked at
@@ -25,7 +25,8 @@
     }
   }
 
-  // ---- faces found ahead of time by the site's owner (src/faceprep.js), in packs: small pictures, only to be compared.
+  // ---- faces and uniforms found ahead of time by the site's owner (src/faceprep.js), in packs: small pictures of the faces,
+  // only to be compared, and the colours of the uniforms.
   async function getPack(q, alive, signal) {
     for (let n = 0; ; n++) {
       try {
@@ -40,6 +41,13 @@
       if (n >= 4 || !alive()) return []; // those photos are searched the slow way
       await wait(800 * (n + 1));
     }
+  }
+
+  // The colours of one uniform, as uniforms.js squeezed them (its `squeeze`): 0 is followed by how many zeros there are.
+  function expand(buf) {
+    const x = new Uint8Array(buf), all = new Uint8Array(3 * 845);
+    for (let i = 0, at = 0; i < x.length && at < all.length;) if (x[i]) all[at++] = x[i++]; else { at += x[i + 1]; i += 2; }
+    return [0, 845, 1690].map((from) => all.subarray(from, from + 845));
   }
 
   // ---- looking: done by a few background workers (find-worker.js), so the page stays quick. Faces are found by the graphics
@@ -152,7 +160,7 @@
     // marks: which of the people in the photo were clicked: true = look for them, false = the other team (uniforms only).
     // looked: people already found per photo, so that changing the examples doesn't mean going through the photos again.
     // Until the page is closed.
-    let mode = 'face', folder = '', listing = null, packs = [], left = 1, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
+    let mode = 'face', folder = '', listing = null, packs = {}, left = 1, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
     const originals = () => app.staff() || app.clean(); // Premium alone: always the copies (the server sees to it too)
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
@@ -182,7 +190,7 @@
       q('[data-list]').hidden = !app.canList();
       const img = q('.fc-photo img'), stage = document.querySelector('#lbStage img');
       img.src = stage?.src || '';
-      listing = null; packs = []; left = 1; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
+      listing = null; packs = {}; left = 1; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
       listPhotos().catch(() => {}); // a search tries again
       await setMode(mode);
     }
@@ -192,14 +200,18 @@
       const l = app.links().find((x) => x.id === item.linkId), it = item, at = folder.toLowerCase();
       return (listing ||= (async () => {
         const query = new URLSearchParams({ id: it.linkId, path: folder });
-        const [r, ready] = await Promise.all([fetch('/api/premium/media?' + query), fetch('/api/premium/faces?' + query).then((x) => (x.ok ? x.json() : []), () => [])]);
+        const prepared = (kind) => fetch(`/api/premium/faces?kind=${kind}&${query}`).then((x) => (x.ok ? x.json() : []), () => []);
+        const [r, face, uniform] = await Promise.all([fetch('/api/premium/media?' + query), prepared('face'), prepared('uniform')]), ready = { face, uniform };
         if (!r.ok) throw new Error('Could not list the photos.');
         const all = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: it.linkId, album: l?.alias || '', albumDate: l?.date || '',
           inside: x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))).toLowerCase() !== at }));
-        const done = new Map(ready.flatMap((p) => p.photos.map(([name, rev]) => [`${p.path}/${name}`, rev])));
-        for (const x of all) x.ready = Boolean(x.rev) && done.get(x.path.toLowerCase()) === x.rev;
+        for (const x of all) x.ready = {};
+        for (const kind of Object.keys(ready)) {
+          const done = new Map(ready[kind].flatMap((p) => p.photos.map(([name, rev]) => [`${p.path}/${name}`, rev])));
+          for (const x of all) x.ready[kind] = Boolean(x.rev) && done.get(x.path.toLowerCase()) === x.rev;
+        }
         if (item === it) {
-          packs = ready; left = all.filter((x) => !x.ready).length; paintClose();
+          packs = ready; left = all.filter((x) => !x.ready.face).length; paintClose();
           const n = all.filter((x) => x.inside).length, own = all.length - n, box = q('[data-deep]');
           box.closest('label').hidden = !n; box.checked = n > 0 && (deep || !own);
           q('[data-inside]').textContent = `Include all the folders inside it (${n.toLocaleString()} more photo${n === 1 ? '' : 's'})`;
@@ -385,7 +397,7 @@
       if (!alive()) return;
       let failed = 0;
       try {
-        const f = await pool(mode);
+        let f = mode === 'face' ? await pool(mode) : null; // uniforms: only when there are photos to look at
         if (!alive()) return;
         const { signal } = cancel = new AbortController();
         const memo = (x, close = look) => `${m.log}|${x.linkId}|${x.path}|${x.rev}|${close}`;
@@ -406,28 +418,28 @@
           return false;
         };
         const remember = (x, got) => { if (looked.size >= 4000) looked.delete(looked.keys().next().value); looked.set(memo(x), got); };
-        // Photos whose faces were found ahead of time go first: only the comparing is left. (Not when a computer is asked to
-        // look closer in the originals: that finds more.)
+        // Photos whose faces or uniforms were found ahead of time go first: only the comparing is left. (Not when asked to look
+        // closer, if that finds more: faces were looked for that way already, but not in the originals.)
         let slow = files;
-        if (mode === 'face' && !(look && roomy && originals())) {
-          const by = new Map(files.filter((x) => x.ready && !known(x)).map((x) => [x.path.toLowerCase(), x])), line = packs.filter((p) => p.photos.some(([n]) => by.has(`${p.path}/${n}`)));
+        if (mode === 'face' ? !(look && roomy && originals()) : !look) {
+          const by = new Map(files.filter((x) => x.ready[mode] && !known(x)).map((x) => [x.path.toLowerCase(), x])), line = (packs[mode] || []).filter((p) => p.photos.some(([n]) => by.has(`${p.path}/${n}`)));
           const after = new Set(), total = by.size;
           const compare = async (group) => {
             const pics = group.flatMap((g) => g.pics);
             let d;
-            for (let n = 0; !d; n++) try { d = pics.length ? (await f.describe(pics)).got : []; } catch { if (n >= 2 || !alive()) return; } // searched the slow way
+            for (let n = 0; !d; n++) try { d = !pics.length ? [] : f ? (await f.describe(pics)).got : pics.map(expand); } catch { if (n >= 2 || !alive()) return; } // searched the slow way
             if (!alive()) return;
             let n = 0, any = false;
             for (const { x, pics: own } of group) { const got = own.map(() => ({ d: d[n++], clear: true })); remember(x, got); after.add(x); any = judge(x, got) || any; done++; }
             if (any) drawResults();
             say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched`);
           };
-          if (total) f.fresh();
+          if (total) f?.fresh();
           if (total) say(`0 of ${files.length.toLocaleString()} photos searched`);
           const jobs = [];
           await Promise.all(Array.from({ length: 3 }, async () => {
             while (line.length && alive()) {
-              const p = line.shift(), got = await getPack({ id: item.linkId, path: p.path, pack: p.id }, alive, signal);
+              const p = line.shift(), got = await getPack({ id: item.linkId, path: p.path, pack: p.id, kind: mode }, alive, signal);
               let group = [], n = 0;
               for (const g of got) {
                 const x = by.get(`${p.path}/${g.name}`);
@@ -443,6 +455,8 @@
           if (!alive()) return;
           slow = files.filter((x) => !after.has(x));
         }
+        if (!f && slow.some((x) => !known(x))) f = await pool(mode);
+        if (!alive()) return;
         const t0 = Date.now(), tell = () => {
           const secs = (Date.now() - t0) / 1000 / Math.max(1, fresh) * (files.length - done);
           say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched${fresh > 9 && done < files.length ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left)` : ''}`);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Prepare faces · Phil Tang Photos</title>
+  <title>Prepare photo search · Phil Tang Photos</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
   <meta name="theme-color" content="#111214">
@@ -53,13 +53,13 @@
     .pf-look { margin: 14px 0 0; }
     .pf-view { margin: 10px 0 14px; } .pf-view .hint { margin: 6px 0 0; overflow-wrap: anywhere; min-height: 1.4em; }
     .pf-view canvas { display: block; width: 100%; height: min(44vh, 380px); object-fit: contain; background: var(--panel-2); border-radius: 6px; }
-    .pf-key { display: flex; flex-wrap: wrap; gap: 4px 16px; } .pf-key i { display: inline-block; width: 11px; height: 11px; border: 2px solid #ffb84d; vertical-align: -1px; margin-right: 4px; } .pf-key i.no { border: 2px dashed #bbb; }
+    .pf-key { display: flex; flex-wrap: wrap; gap: 4px 16px; } .pf-key i { display: inline-block; width: 11px; height: 11px; border: 2px solid #ffb84d; vertical-align: -1px; margin-right: 4px; } .pf-key i.no { border: 2px dashed #bbb; } .pf-key i.who { border-color: #6cf; }
     .pf-faces { display: flex; gap: 6px; height: 60px; margin-top: 10px; overflow: hidden; } .pf-faces img { width: 60px; height: 60px; object-fit: cover; border-radius: 6px; flex: none; }
     .pf-name { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; text-transform: none; letter-spacing: 0; font-size: 13px; } .pf-name input { width: 200px; }
     .mk-log { margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: var(--danger); max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
     .mk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0 0 12px; }
     .mk-stats div { background: var(--panel-2); border-radius: 6px; padding: 10px 12px; }
-    .mk-stats dt { color: var(--muted); font-size: 12px; } .mk-stats dd { margin: 2px 0 0; font-size: 16px; }
+    .mk-stats dt { color: var(--muted); font-size: 12px; } .mk-stats dd { margin: 2px 0 0; font-size: 16px; } .mk-stats small { color: var(--muted); font-size: 12px; }
     @media (max-width: 640px) { .mk-state { max-width: 120px; } }
   </style>
 </head>
@@ -69,7 +69,7 @@
     <nav><a href="/admin">← Back to admin</a></nav>
   </header>
   <main class="mk-wrap">
-    <section class="card" id="pfLogin" hidden><h2>Prepare faces</h2><p>Only admins can use this page. <a href="/admin">Sign in on the admin page</a>, then come back here.</p></section>
+    <section class="card" id="pfLogin" hidden><h2>Prepare photo search</h2><p>Only admins can use this page. <a href="/admin">Sign in on the admin page</a>, then come back here.</p></section>
     <div id="pfMain" hidden>
       <section class="card" id="pfRun" hidden>
         <div class="mk-total"><b id="pfHead" aria-live="polite"></b><span class="hint" style="margin:0" id="pfTime"></span></div>
@@ -82,7 +82,7 @@
         <div class="pf-view" id="pfView" hidden>
           <canvas id="pfPic" role="img" aria-label="A photo that was just looked at"></canvas>
           <p class="hint" id="pfPicName"></p>
-          <p class="hint pf-key"><span><i></i> Kept</span><span><i class="no"></i> Skipped: blurry or turned away</span></p>
+          <p class="hint pf-key"><span><i></i> Face kept</span><span><i class="no"></i> Face skipped: blurry or turned away</span><span><i class="who"></i> Uniform</span></p>
           <div class="pf-faces" id="pfFacesNow" aria-hidden="true"></div>
         </div>
         <p class="hint" id="pfLost" role="status" hidden>The connection dropped. Trying again by itself; nothing is lost.</p>
@@ -90,13 +90,13 @@
         <ul class="mk-log" id="pfLog" hidden></ul>
       </section>
       <section class="card">
-        <h2>Prepare faces</h2>
-        <p class="hint" style="margin:-6px 0 14px">Finds the faces in your photos ahead of time, so <b>Find a person</b> is quick, on phones above all. Run it on a computer, and again when you add photos to an album.
-          It keeps a small picture of each clear face with the site. Only people who may search can load those, and comparing them still happens on the visitor's own device. Your photos are never changed.
+        <h2>Prepare photo search</h2>
+        <p class="hint" style="margin:-6px 0 14px">Finds the faces and uniforms in your photos ahead of time, so <b>Find a person or team</b> is quick, on phones above all. Run it on a computer, and again when you add photos to an album.
+          It keeps a small picture of each clear face, and the colours of each uniform, with the site. Only people who may search can load those, and comparing them still happens on the visitor's own device. Your photos are never changed.
           You can run it on several computers at once, with the same albums ticked: each takes an album nobody else is working on.</p>
         <dl class="mk-stats">
-          <div><dt>Photos prepared</dt><dd id="pfPhotos">–</dd></div>
-          <div><dt>Faces found</dt><dd id="pfFaces">–</dd></div>
+          <div><dt>Faces found</dt><dd><span id="pfFaces">–</span> <small id="pfFacesIn"></small></dd></div>
+          <div><dt>Uniforms found</dt><dd><span id="pfUniforms">–</span> <small id="pfUniformsIn"></small></dd></div>
           <div><dt>Storage used</dt><dd id="pfBytes">–</dd></div>
         </dl>
         <div class="mk-bar">
@@ -111,13 +111,13 @@
         </div>
         <label class="pf-name">This computer's name <input type="text" id="pfName" maxlength="40" autocomplete="off"></label>
         <label class="check" style="margin:0 0 12px"><input type="checkbox" id="pfFull"> Look in the full-size originals (finds smaller faces, but takes several times longer)</label>
-        <label class="check" style="margin:0 0 12px"><input type="checkbox" id="pfRedo"> Also redo photos prepared before this update (keeps more faces that look down or up)</label>
+        <label class="check" style="margin:0 0 12px"><input type="checkbox" id="pfRedo"> Also redo faces found before December 30, 2026 (keeps more that look down or up)</label>
         <p class="hint" id="pfOthers" aria-live="polite" style="margin:0 0 10px"></p>
         <div class="mk-list" id="pfList"></div>
         <p class="hint error" id="pfMsg" role="alert"></p>
       </section>
     </div>
   </main>
-  <script src="/prepare.js?v=9e5924191c" onerror="ptpRetry(this)"></script>
+  <script src="/prepare.js?v=b03ad9bb93" onerror="ptpRetry(this)"></script>
 </body>
 </html>

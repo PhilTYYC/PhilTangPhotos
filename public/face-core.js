@@ -128,7 +128,7 @@
   }
   // Faces are looked for in a copy of the size the finder works at, then each is cut out of the picture itself: a full-size
   // photo costs little more than a small one, and its faces keep all their detail.
-  // keep ("Prepare faces"): gives small pictures of the clear ones (jpg) instead of what they are compared by.
+  // keep ("Prepare photo search"): gives small pictures of the clear ones (jpg) instead of what they are compared by.
   async function facesIn(f, pic, areas, keep = false) {
     const W = pic.width, H = pic.height;
     const out = [], opts = new f.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 60 });
