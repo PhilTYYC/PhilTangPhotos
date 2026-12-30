@@ -1,13 +1,14 @@
 // For the Find window (faces.js), in its background workers (find-worker.js): finds the people in a picture (public/vendor/mediapipe) and describes the colours
-// of what each one wears on their upper body, so that uniforms can be compared. Everything stays in this browser.
+// of what each one wears, so that uniforms can be compared. Everything stays in this browser.
 (() => {
   'use strict';
   const newCanvas = (w, h) => (typeof document === 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
-  let detector = null;
+  let detector = null, cutter = null; // finds people; tells a person from what is around them
   function load() {
     return (detector ||= (async () => {
-      const v = '/vendor/mediapipe/', { ObjectDetector } = await import(v + 'vision_bundle.mjs');
-      return ObjectDetector.createFromOptions({ wasmLoaderPath: v + 'vision_wasm_internal.js', wasmBinaryPath: v + 'vision_wasm_internal.wasm' },
+      const v = '/vendor/mediapipe/', { ObjectDetector, ImageSegmenter } = await import(v + 'vision_bundle.mjs'), wasm = { wasmLoaderPath: v + 'vision_wasm_internal.js', wasmBinaryPath: v + 'vision_wasm_internal.wasm' };
+      cutter = await ImageSegmenter.createFromOptions(wasm, { baseOptions: { modelAssetPath: v + 'selfie.tflite', delegate: 'CPU' }, runningMode: 'IMAGE', outputCategoryMask: false, outputConfidenceMasks: true });
+      return ObjectDetector.createFromOptions(wasm,
         { baseOptions: { modelAssetPath: v + 'efficientdet_lite0.tflite', delegate: 'CPU' }, runningMode: 'IMAGE', scoreThreshold: 0.3, maxResults: 40, categoryAllowlist: ['person'] });
     })().catch((e) => { detector = null; console.error(e); throw new Error('The uniform search could not be loaded. Please try again.'); }));
   }
@@ -71,7 +72,32 @@
       add(all, ...c, w); add(y < 30 ? upper : lower, ...c, w);
       seen.set(k, (seen.get(k) || 0) + w);
     }
-    return { d: [pack(soften(all)), pack(soften(upper)), pack(soften(lower))], ...(quick ? {} : { colours: main(p, seen, px, cell) }) };
+    return { d: [pack(soften(all)), pack(soften(upper)), pack(soften(lower)), clothes(pic, box)], ...(quick ? {} : { colours: main(p, seen, px, cell) }) };
+  }
+  // The colours of only their clothes, for uniforms seen from the side, bent over or on the ground, where much of the box is a
+  // mat, a floor or skin: the person cut out from what is around them, without the skin.
+  const SIDE = 128, small = newCanvas(SIDE, SIDE), sg = small.getContext('2d', { willReadFrequently: true });
+  const around = newCanvas(256, 256), ag = around.getContext('2d', { willReadFrequently: true });
+  const across = Float32Array.from({ length: SIDE }, (_, x) => Math.exp(-(((x - 63.5) / 52) ** 2)));
+  function clothes(pic, box) {
+    const px = box.w * 0.15, py = box.h * 0.08; // a little of what is around them helps the cutting out
+    ag.fillStyle = sg.fillStyle = '#000'; ag.fillRect(0, 0, 256, 256); sg.fillRect(0, 0, SIDE, SIDE);
+    ag.drawImage(pic, box.x - px, box.y - py, box.w + 2 * px, box.h + 2 * py, 0, 0, 256, 256);
+    sg.drawImage(pic, box.x, box.y, box.w, box.h, 0, 0, SIDE, SIDE);
+    const res = cutter.segment(around), conf = res.confidenceMasks.at(-1), mask = conf.getAsFloat32Array(), W = conf.width, H = conf.height, p = sg.getImageData(0, 0, SIDE, SIDE).data;
+    const tall = Math.max(0, Math.min(1, (box.h / box.w - 1.3) / 1.1)), y0 = SIDE * 0.14 * tall, y1 = SIDE * (0.95 - 0.35 * tall); // someone upright: not the head, nor what is below the shorts
+    const bare = new Float32Array(CELLS), hist = new Float32Array(CELLS);
+    let sum = 0;
+    for (let y = 0; y < y1; y++) for (let x = 0; x < SIDE; x++) {
+      const on = Math.max(0, Math.min(1, (mask[Math.min(H - 1, Math.floor((0.08 + (y + 0.5) / SIDE) / 1.16 * H)) * W + Math.min(W - 1, Math.floor((0.15 + (x + 0.5) / SIDE) / 1.3 * W))] - 0.4) / 0.3));
+      if (!on) continue;
+      const i = (y * SIDE + x) * 4, c = lab(p[i], p[i + 1], p[i + 2]), hue = Math.atan2(c[2], c[1]), much = Math.hypot(c[1], c[2]);
+      add(bare, ...c, on);
+      if (y < y0 || (much > 8 && much < 46 && hue > 0.4 && hue < 1.3 && c[0] > 25 && c[0] < 92)) continue; // likely skin
+      add(hist, ...c, on * across[x]); sum += on * across[x];
+    }
+    res.close?.();
+    return pack(soften(sum < 200 ? bare : hist)); // hardly any clothes seen: all of the person
   }
   // The same numbers in few bytes, for "Prepare photo search": most are 0, so a row of those becomes 0 and how many (up to
   // 255). Undone by `expand` in faces.js.

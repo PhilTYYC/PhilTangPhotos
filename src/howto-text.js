@@ -153,11 +153,12 @@ export const DEFAULT_HOWTO = `
 <h3>Find a team by its uniform (Premium)</h3>
 <ol>
 <li>Open a photo of the team, press the magnifying glass button and choose <b>By uniform</b>.</li>
-<li>Press three or more players on the team if you can, front and back: more examples find more, with fewer mistakes. Press a player twice to mark the other team in red, which helps most when both teams wear similar colours.</li>
+<li>Press three or more players on the team if you can, seen from the front, side and back: more examples find more, with fewer mistakes. Press a player twice to mark the other team in red, which helps most when both teams wear similar colours.</li>
 <li>Press <b>Search</b>.</li>
 </ol>
 <p>This compares jersey colours, their shades and the trim. It doesn't read names or numbers, so teams that look alike, referees and fans can appear too. If photos are missing, move the slider towards <b>Somewhat alike</b>.</p>
 <p>To use a uniform again, mark the players, pick the team and the event type, and press <b>Save uniform</b>. The event type starts as the one for the open album, and a team can have a different uniform saved for each, such as football and rugby. Saved uniforms appear under <b>Find person</b> in any album. They stay on that device.</p>
+<p>For wrestling, save the front, the side and the back of the same uniform, as wrestlers are seen from every side, and mark the opponent in red.</p>
 
 <h2>Getting help</h2>
 <h3>Send a message</h3>

@@ -9,8 +9,9 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const size = (n) => { let u = 0; while (n >= 1000 && u < 3) { n /= 1024; u++; } return `${n.toLocaleString(undefined, { maximumFractionDigits: n < 100 && u > 1 ? 1 : 0 })} ${['bytes', 'KB', 'MB', 'GB'][u]}`; };
-  const PARTS = '?v=8eb0ce762d'; // filled in at each deploy (scripts/stamp-assets.mjs)
+  const PARTS = '?v=dd1b4fd0ad'; // filled in at each deploy (scripts/stamp-assets.mjs)
   const FACE_RULE = 2; // goes up when isClear in face-core.js keeps other faces: photos done before that can be done again
+  const UNIFORM_RULE = 2; // goes up when uniforms.js describes uniforms in another way: those done before that are done again (until then they are compared the old way)
   const PACK = 40, PACK_BYTES = 6 * 1024 * 1024, CHECKS = 4;
   // Workers: two for faces keep the graphics chip busy; uniforms are found by the processor.
   const WORKERS = { face: 2, uniform: Math.max(2, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 3))) };
@@ -130,7 +131,7 @@
 
   async function check(a, redo = false) {
     try {
-      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN, uniforms: 1, ...(redo ? { redo: FACE_RULE } : {}) }));
+      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN, uniforms: UNIFORM_RULE, ...(redo ? { redo: FACE_RULE } : {}) }));
       a.photos = r.photos; a.missing = r.faceless; a.bare = r.bare; a.error = '';
       if (a.want) a.on = todo(a) > 0;
       return [...r.missing, ...r.redo]; // { path, lower, rev, f, u: needs faces, uniforms; old: has faces, to be done again }
@@ -317,7 +318,7 @@
     const save = async (g, kind) => {
       const items = g[kind].ready, a = g.a; g[kind] = { ready: [], bytes: 0 };
       if (!items.length) return;
-      const body = pack(items), one = crypto.randomUUID(), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN, pack: one, kind, ...(kind === 'face' ? { rule: FACE_RULE } : {}) }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+      const body = pack(items), one = crypto.randomUUID(), send = () => call('/api/admin/faces/save' + q({ id: a.id, path: g.dir, run: RUN, pack: one, kind, rule: kind === 'face' ? FACE_RULE : UNIFORM_RULE }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
       try {
         let r;
         try { r = await send(); } catch (e) {

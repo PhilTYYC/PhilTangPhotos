@@ -21,7 +21,7 @@ const PACK_MAX = 12 * 1024 * 1024, PHOTOS_MAX = 60;
 // Where each kind is kept, and the smallest and largest size of one face or person.
 const KINDS = {
   face: { packs: 'face_packs', photos: 'face_photos', at: 'faces/', least: 100, most: PACK_MAX, ok: (b) => b[0] === 0xff && b[1] === 0xd8 },
-  uniform: { packs: 'uniform_packs', photos: 'uniform_photos', at: 'uniforms/', least: 6, most: 8000, ok: () => true },
+  uniform: { packs: 'uniform_packs', photos: 'uniform_photos', at: 'uniforms/', least: 6, most: 11000, ok: () => true },
 };
 const ALL = Object.values(KINDS), kindOf = (v) => (v === 'uniform' ? KINDS.uniform : KINDS.face);
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -191,7 +191,8 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
   });
 
   // Looks at an album in Dropbox: which photos have no faces (f) or uniforms (u) prepared yet, or changed since. old: it has
-  // faces, only to be done again. (Pages opened before there were uniforms don't send `uniforms`, and get those for faces.)
+  // faces, only to be done again. `uniforms`: the oldest rule for describing them that will do; those of an older one count as not
+  // there. (Pages opened before there were uniforms don't send it, and get the photos without faces.)
   app.get('/api/admin/faces/check', requireAdmin, requireDropbox, wrap(async (c) => {
     const env = c.env, link = await linkById(c, c.req.query('id')), root = link.folder.toLowerCase(), run = runOf(c.req.query('run'));
     let page = await dbxRpc(env, 'files/list_folder', { path: link.folder, recursive: true, limit: 2000 });
@@ -204,10 +205,10 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     }
     const photos = all.filter((e) => e['.tag'] === 'file' && isImage(e.name) && e.path_lower.startsWith(root + '/') && !isReserved(e.path_lower.slice(root.length)));
     const have = await Promise.all(ALL.map(async (K) => new Map((await env.DB.prepare(`SELECT dir, name, rev, (SELECT rule FROM ${K.packs} p WHERE p.id = pack) AS rule FROM ${K.photos} WHERE ${UNDER}`).bind(root).all()).results.map((r) => [`${r.dir}/${r.name}`, r]))));
-    const rule = Number(c.req.query('redo')) || 0, both = Boolean(c.req.query('uniforms')), missing = [], redo = []; // rule: give the photos whose faces were chosen by an older one too
+    const rule = Number(c.req.query('redo')) || 0, both = Number(c.req.query('uniforms')) || 0, missing = [], redo = []; // rule: give the photos whose faces were chosen by an older one too
     let faceless = 0, bare = 0;
     for (const e of photos) {
-      const [face, uniform] = have.map((m) => { const h = m.get(e.path_lower); if (h?.rev !== e.rev) return null; m.delete(e.path_lower); return h; });
+      const [face, worn] = have.map((m) => { const h = m.get(e.path_lower); if (h?.rev !== e.rev) return null; m.delete(e.path_lower); return h; }), uniform = worn && worn.rule >= both;
       if (!face) faceless++;
       if (!uniform) bare++;
       const u = both && !uniform, f = !face || face.rule < rule;

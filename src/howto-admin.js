@@ -47,7 +47,7 @@ export const ADMIN_HOWTO = `
 <li>To go faster, open the page on more computers, give each one a name, tick the same albums and press <b>Start</b>. Each takes an album nobody else is working on.</li>
 </ol>
 <p>While it runs you see some of the photos, with a box around each face and a blue one around each player, and the latest faces. Untick <b>Show photos and faces</b> to turn that off on this computer.</p>
-<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. <b>Faces only</b> means the album was prepared before uniforms were added: run it again, which only adds the uniforms. To do older faces again as well, tick <b>Also redo faces</b>. Searches keep working meanwhile. <b>Remove</b> beside an album deletes the faces and uniforms kept for it.</p>
+<p>You can stop at any time. What was found is kept, and the next run does only the rest. After adding photos, press <b>Re-check all albums</b> and run it again. <b>Faces only</b> means the uniforms are still to be found, or were found in an older way: run it again, which only does the uniforms. To do older faces again as well, tick <b>Also redo faces</b>. Searches keep working meanwhile. <b>Remove</b> beside an album deletes the faces and uniforms kept for it.</p>
 <h3>When you add photos to an album</h3>
 <p>New photos appear on the site by themselves. Run <b>Make previews</b> and <b>Prepare photo search</b> again for that album.</p>
 

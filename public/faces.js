@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const PARTS = '?v=8eb0ce762d'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
+  const PARTS = '?v=dd1b4fd0ad'; // filled in at each deploy (scripts/stamp-assets.mjs): new workers and their files get a new address
   // A computer has the memory and the connection for full-size photos and many at once; phones and tablets go easier.
   const roomy = matchMedia('(any-pointer: fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) && (navigator.deviceMemory || 8) >= 8;
   const AT_ONCE = roomy ? 25 : 6; // photos on their way or being looked at
@@ -45,9 +45,10 @@
 
   // The colours of one uniform, as uniforms.js squeezed them (its `squeeze`): 0 is followed by how many zeros there are.
   function expand(buf) {
-    const x = new Uint8Array(buf), all = new Uint8Array(3 * 845);
-    for (let i = 0, at = 0; i < x.length && at < all.length;) if (x[i]) all[at++] = x[i++]; else { at += x[i + 1]; i += 2; }
-    return [0, 845, 1690].map((from) => all.subarray(from, from + 845));
+    const x = new Uint8Array(buf), all = new Uint8Array(4 * 845);
+    let at = 0;
+    for (let i = 0; i < x.length && at < all.length;) if (x[i]) all[at++] = x[i++]; else { at += x[i + 1]; i += 2; }
+    return [0, 845, 1690, 2535].filter((from) => from < at).map((from) => all.subarray(from, from + 845)); // three when prepared before there were `clothes`
   }
 
   // ---- looking: done by a few background workers (find-worker.js), so the page stays quick. Faces are found by the graphics
@@ -116,10 +117,13 @@
   // is of each colour; their root is taken once more, so that a little of a colour (white or red trim) counts too, and not
   // only the main one. Measured on 300 players: of a team with other trim 4 to 13 in 100 still match, of one in another shade 6.
   const root = Float32Array.from({ length: 256 }, (_, i) => Math.sqrt(i));
+  // Half of it is the top as it is in the photo (whole, upper and lower half), half only the clothes, cut out from what is
+  // around them: that keeps wrestlers apart, who are half mat and skin. Uniforms saved or prepared before that go by the first half.
+  const apart = (x, y) => { let s = 0, p = 0, q = 0; for (let i = 0; i < x.length; i++) { p += x[i]; q += y[i]; s += root[x[i]] * root[y[i]]; } return Math.sqrt(Math.max(0, 1 - s / (Math.sqrt(p * q) || 1))); };
+  const EVEN = 0.55; // makes both ways give about the same numbers
   function uniformDistance(a, b) {
-    let out = 0;
-    [0.6, 0.2, 0.2].forEach((share, k) => { const x = a[k], y = b[k]; let s = 0, p = 0, q = 0; for (let i = 0; i < x.length; i++) { p += x[i]; q += y[i]; s += root[x[i]] * root[y[i]]; } out += share * Math.sqrt(Math.max(0, 1 - s / (Math.sqrt(p * q) || 1))); });
-    return out;
+    const top = 0.6 * apart(a[0], b[0]) + 0.2 * apart(a[1], b[1]) + 0.2 * apart(a[2], b[2]);
+    return a[3] && b[3] ? EVEN * (top + apart(a[3], b[3])) : top;
   }
 
   // The two ways to search. near: the lowest, highest and starting distance allowed (hundredths). The slider runs the other way: right is more alike.
@@ -317,7 +321,7 @@
       x.d = all.slice(-VIEWS.uniform).map((v) => JSON.parse(v));
       if (!writeSaved()) { saved = readSaved(); using.clear(); return drawBoxes(); }
       drawSaved();
-      app.notice(n ? `${label(x)}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the away jersey, and the back of each, from other photos.` : `Already saved for ${label(x)}.`);
+      app.notice(n ? `${label(x)}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the front, side and back, and the away uniform, from other photos.` : `Already saved for ${label(x)}.`);
     }
     q('.fc-saved').addEventListener('click', (e) => {
       const use = e.target.closest('[data-use]'), forget = e.target.closest('[data-forget]');
