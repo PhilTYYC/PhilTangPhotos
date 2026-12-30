@@ -104,21 +104,25 @@
   function rest() { clearTimeout(resting); resting = setTimeout(() => { for (const k of Object.keys(pools)) { pools[k].then((p) => p.drop(), () => {}); delete pools[k]; } }, 60000); } // gives the memory back
   const faceDistance = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); };
 
-  // Uniforms: 0 = the same colours in the same places, 1 = nothing in common.
+  // Uniforms: 0 = the same colours in the same places, 1 = nothing in common. The numbers are square roots of how much there
+  // is of each colour; their root is taken once more, so that a little of a colour (white or red trim) counts too, and not
+  // only the main one. Measured on 300 players: of a team with other trim 4 to 13 in 100 still match, of one in another shade 6.
+  const root = Float32Array.from({ length: 256 }, (_, i) => Math.sqrt(i));
   function uniformDistance(a, b) {
     let out = 0;
-    [0.6, 0.2, 0.2].forEach((share, k) => { const x = a[k], y = b[k]; let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * y[i]; out += share * Math.sqrt(Math.max(0, 1 - Math.min(1, s / 65025))); });
+    [0.6, 0.2, 0.2].forEach((share, k) => { const x = a[k], y = b[k]; let s = 0, p = 0, q = 0; for (let i = 0; i < x.length; i++) { p += x[i]; q += y[i]; s += root[x[i]] * root[y[i]]; } out += share * Math.sqrt(Math.max(0, 1 - s / (Math.sqrt(p * q) || 1))); });
     return out;
   }
 
   // The two ways to search. near: the lowest, highest and starting distance allowed (hundredths). The slider runs the other way: right is more alike.
+  // byCount: where it starts with one, two, and three or more examples (more of them find more by themselves).
   const MODES = {
     face: { distance: faceDistance, near: [35, 65, 44], log: 'faces',
       looking: 'Looking for faces in this photo…', none: 'No face was found in this photo that is clear enough to compare. Try one where the face is larger and facing the camera.',
       note: 'Results are suggestions and can be wrong, so check them. Faces that are blurry or turned away are skipped. Faces are compared on this device only, and never sent anywhere. Saved faces stay on this device.' },
-    uniform: { distance: uniformDistance, near: [15, 70, 42], log: 'uniforms',
+    uniform: { distance: uniformDistance, near: [14, 40, 28], byCount: [28, 26, 24], log: 'uniforms',
       looking: 'Looking for people in this photo…', none: 'No one was found in this photo. Try one where the players are larger.',
-      note: 'This compares jersey colours, so teams in similar colours, referees and fans can match too, so check the results. Everything is compared on this device only, and saved uniforms stay on it.' },
+      note: 'This compares jersey colours, their shades and the trim, but teams that look alike, referees and fans can still match, so check the results. Everything is compared on this device only, and saved uniforms stay on it.' },
   };
 
   function create(app) {
@@ -213,7 +217,7 @@
       saved = readSaved();
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-      [near.min, near.max] = m.near; near.value = m.near[0] + m.near[1] - m.near[2];
+      [near.min, near.max] = m.near; near.value = m.near[0] + m.near[1] - m.near[2]; moved = false;
       q('[data-small]').textContent = `Look closer${roomy && originals() ? ', in the full-size originals' : ''} (slower${roomy && originals() ? ' and downloads much more' : ''}, finds smaller ${mode === 'face' ? 'faces' : 'players'})`; q('[data-note]').textContent = m.note; paintClose();
       q('.fc-res').hidden = true; q('.fc-unclear').hidden = true; q('.fc-boxes').replaceChildren(); using.clear(); q('.fc-saved').replaceChildren(); drawSaved();
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
@@ -373,6 +377,7 @@
     const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-deep], [data-agree]')) x.disabled = on; drawSaved(); };
     async function search() {
       const alive = start(), m = M(), want = examples(), look = q('[data-close]').checked;
+      if (m.byCount && !moved) q('[data-near]').value = m.near[0] + m.near[1] - m.byCount[Math.min(m.byCount.length, want.filter((x) => x.yes).length) - 1];
       busy = true; seen = 0; found = []; ticked.clear(); err(''); lock(true);
       q('[data-go]').textContent = 'Stop'; q('.fc-res').hidden = false; drawResults(); say('Listing the photos…');
       const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path || folder, ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
@@ -468,6 +473,7 @@
         if (alive()) stop(failed ? `Done; ${failed} could not be loaded. ` : 'Done. ');
       } catch (e) { if (alive()) { stop(''); err(e.message); } }
     }
+    let moved = false; // the slider, by hand
     const limit = () => (M().near[0] + M().near[1] - Number(q('[data-near]').value)) / 100;
     const shown = () => found.filter((x) => x.far <= limit()).sort((a, b) => a.far - b.far);
     const picked = () => shown().filter((x) => ticked.has(x.key));
@@ -521,7 +527,7 @@
     }
     function paintPicked() { const n = picked().length; q('[data-n]').textContent = `${n} ticked`; q('[data-tag]').disabled = !n || !q('[data-team]').value; q('[data-list]').disabled = q('[data-favs]').disabled = !n; }
     q('.fc-grid').addEventListener('change', (e) => { const k = e.target.closest('.fc-tile')?.dataset.key; if (!k) return; if (e.target.checked) ticked.add(k); else ticked.delete(k); paintPicked(); });
-    q('[data-near]').addEventListener('input', () => { drawResults(); if (!busy) say(total()); });
+    q('[data-near]').addEventListener('input', () => { moved = true; drawResults(); if (!busy) say(total()); });
     q('[data-all]').addEventListener('click', () => { for (const x of shown()) ticked.add(x.key); drawResults(); });
     q('[data-none]').addEventListener('click', () => { ticked.clear(); drawResults(); });
     q('[data-team]').addEventListener('change', paintPicked);
