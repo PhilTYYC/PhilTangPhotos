@@ -163,7 +163,7 @@ Up to 25 photos are searched at the same time on a computer, 6 on a phone or tab
 Organizations added under Settings › Organizations you support appear there as well, each with a button to give money (`src/support.js`; tables `support_orgs` and `donations`). It is collected in the site's own Stripe account; the totals per organization are on the admin page.
 Settings › Partners keeps the list for the **Partners** page (logo, name and website), which is in the album list, below Marketplace, once it has a partner. (The code and database say `sponsor`.)
 
-**How to**, under FAQ in the site's list, explains every visitor feature; headings that end in `(Premium)` get a Premium badge, and the list of topics is made from the headings. The words come from `src/howto-text.js` until an admin saves the page on the site, and after that from the saved page. Keep it up to date when a visitor feature changes.
+**How to**, under FAQ in the site's list, explains every visitor feature; headings that end in `(Premium)` get a Premium badge, and the list of topics is made from the headings. The words come from `src/howto-text.js` until an admin saves the page on the site, and after that from the saved page. Keep it up to date when a visitor feature changes. Admins also see topics about running the site below it, from `src/howto-admin.js`: the server sends those only to signed-in admins (`/api/admin/howto`), and they aren't in what **Edit** opens, so they can't be saved into the visitors' page. Update that file when an admin feature changes.
 
 ## Terms of use
 

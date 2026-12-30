@@ -13,6 +13,7 @@ import setupCredits from './credits.js';
 import setupTerms from './terms.js';
 import { sponsorList } from './support.js';
 import { DEFAULT_HOWTO } from './howto-text.js';
+import { ADMIN_HOWTO } from './howto-admin.js';
 import { addWatermark, WM_TILED_VERSION } from './watermark.js';
 const PLAIN_VERSION = 'plain1'; // grid thumbnails: no burned-in watermark (drawn over them in the page)
 import * as previews from './previews.js';
@@ -1756,6 +1757,9 @@ async function readPage(c, key) {
 }
 app.get('/api/about', (c) => readPage(c, 'about'));
 app.get('/api/page/:key', (c) => (PAGE_DOCS[c.req.param('key')] ? readPage(c, c.req.param('key')) : c.json({ error: 'Not found.' }, 404)));
+
+// The admins' part of How to: only for them, and kept apart from the page they edit.
+app.get('/api/admin/howto', requireAdmin, (c) => { c.header('Cache-Control', 'private, no-store'); return c.json({ html: ADMIN_HOWTO }); });
 
 app.put('/api/admin/page/:key', requireAdmin, async (c) => {
   const doc = PAGE_DOCS[c.req.param('key')];

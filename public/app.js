@@ -2232,6 +2232,11 @@
       const d = await res.json();
       if (!aboutOpen || pageKey !== key) return; // moved on while it loaded
       about = d;
+      if (key === 'howto' && isAdmin) { // the admins' topics come apart from the page, so editing it can't put them in it
+        const more = await fetch('/api/admin/howto').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (!aboutOpen || pageKey !== key) return;
+        about.admin = more?.html || '<h2>Running the site (Admin)</h2><p>The admin topics could not load. Reload the page to try again.</p>';
+      }
     } catch { if (aboutOpen && pageKey === key) $('viewer').innerHTML = '<div class="notice"><p>Could not load this page.</p></div>'; return; }
     renderAbout();
   }
@@ -2359,25 +2364,26 @@
       v.innerHTML = bar + '<div class="about-editor" id="aboutEditor"><div class="spinner"></div></div>';
       startEditor(html);
     } else {
-      v.innerHTML = bar + (html.trim()
-        ? `<article class="about-page">${html}</article>`
+      const more = pageKey === 'howto' && isAdmin && about.admin ? cleanAbout(about.admin) : '';
+      v.innerHTML = bar + (html.trim() || more
+        ? `<article class="about-page">${html}${more}</article>`
         : `<div class="notice"><p>${isAdmin ? 'This page is empty. Switch to <b>Edit</b> to write it.' : 'Nothing here yet.'}</p></div>`);
       if (pageKey === 'howto') dressHowTo(v.querySelector('.about-page'));
     }
   }
-  // How to: a Premium badge on headings that end in "(Premium)", and a list of topics at the top, made from the headings.
+  // How to: a badge on headings that end in "(Premium)" or "(Admin)", and a list of topics at the top, made from the headings.
   function dressHowTo(page) {
     if (!page) return;
-    const toc = document.createElement('nav'), badge = ' <span class="prem-badge">Premium</span>';
+    const toc = document.createElement('nav'), badgeOf = (m) => (m ? ` <span class="prem-badge">${/admin/i.test(m[2]) ? 'Admin' : 'Premium'}</span>` : '');
     toc.className = 'howto-toc'; toc.setAttribute('aria-label', 'Topics');
     let part = null;
     for (const h of page.querySelectorAll('h2, h3')) {
-      const m = h.textContent.trim().match(/^(.*?)\s*\(premium\)$/i), name = m ? m[1] : h.textContent.trim();
+      const m = h.textContent.trim().match(/^(.*?)\s*\((premium|admin)\)$/i), name = m ? m[1] : h.textContent.trim();
       if (!name) continue;
-      if (m) h.innerHTML = esc(name) + badge;
+      if (m) h.innerHTML = esc(name) + badgeOf(m);
       h.tabIndex = -1;
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'link-btn'; b.innerHTML = esc(name) + (m ? badge : '');
+      b.type = 'button'; b.className = 'link-btn'; b.innerHTML = esc(name) + badgeOf(m);
       b.addEventListener('click', () => { h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); });
       if (h.tagName === 'H2' || !part) { part = document.createElement('div'); toc.append(part); }
       if (h.tagName === 'H2') { const top = document.createElement('button'); top.type = 'button'; top.className = 'link-btn howto-top'; top.textContent = 'Back to topics'; top.addEventListener('click', () => { toc.scrollIntoView({ block: 'start' }); toc.querySelector('button').focus({ preventScroll: true }); }); h.after(top); b.classList.add('part'); }
