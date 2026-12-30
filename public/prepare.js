@@ -46,12 +46,14 @@
       }
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) throw Object.assign(new Stop('You were signed out. Sign in on the admin page, then start again.'), { status: 401 });
-      if ((res.status === 503 || res.status >= 520) && i < 6) {
+      // 502: something behind the site failed for a moment. Safe to send again: a pack keeps its id, so it is only kept once.
+      if (res.status === 502) tripped(data.detail || data.error || 'no reason given');
+      if ((res.status === 503 || res.status >= 520 || res.status === 502) && i < (res.status === 502 && !opts.method ? 3 : 6)) {
         const ms = (data.wait || 2) * 1000 * (1 + i / 2);
         if (data.wait) calmUntil = Math.max(calmUntil, Date.now() + ms); else await wait(ms);
         continue;
       }
-      throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { status: res.status, taken: data.taken });
+      throw Object.assign(new Error([data.error || `Request failed (${res.status}).`, data.detail].filter(Boolean).join(' ')), { status: res.status, taken: data.taken });
     }
   }
   const post = (what, b) => call(`/api/admin/faces/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ run: RUN, ...b }) });
@@ -263,6 +265,18 @@
 
   // ------------------------------------------------------------ the run
   const problem = (text) => { $('pfLog').hidden = false; if ($('pfLog').children.length < 300) { const li = document.createElement('li'); li.textContent = text; $('pfLog').append(li); } };
+  // What the server said each time it failed, also when the next try worked: one line for each reason, with how often.
+  const trips = new Map();
+  function tripped(why) {
+    if (!running) return;
+    let t = trips.get(why);
+    if (!t) {
+      if (trips.size >= 20) return;
+      trips.set(why, t = { n: 0, li: document.createElement('li') });
+      $('pfLog').hidden = false; $('pfLog').prepend(t.li);
+    }
+    t.n++; t.li.textContent = `The server had a problem ${t.n === 1 ? 'once' : `${t.n} times`} (last at ${new Date().toLocaleTimeString()}): ${why}`;
+  }
   const bar = (id, pct) => { $(id).firstElementChild.style.width = pct + '%'; $(id).setAttribute('aria-valuenow', pct); };
   const span = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? 'less than a minute' : 'about ' + (m < 60 ? plural(m, 'minute') : `${plural(Math.floor(m / 60), 'hour')} ${m % 60} min`); };
   let looked = 0, failed = 0, faces = 0, t0 = 0, done = new Set(); // done: photos something was saved for
@@ -383,7 +397,7 @@
     if (running) return;
     running = true; stopping = false; looked = failed = faces = 0; done = new Set();
     for (const a of albums) a.over = false;
-    $('pfRun').hidden = false; $('pfAlbum').hidden = true; $('pfLog').hidden = true; $('pfLog').textContent = ''; $('pfMsg').textContent = '';
+    $('pfRun').hidden = false; $('pfAlbum').hidden = true; $('pfLog').hidden = true; $('pfLog').textContent = ''; trips.clear(); $('pfMsg').textContent = '';
     $('pfStart').hidden = true; $('pfStop').hidden = false; $('pfStop').disabled = false;
     drawAll(); window.scrollTo({ top: 0 }); stayAwake();
     let end = '';

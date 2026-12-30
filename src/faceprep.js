@@ -69,6 +69,7 @@ async function drop(env, K, ids) {
 }
 const PLACE = "(?1 = folder OR substr(?1, 1, length(folder) + 1) = folder || '/')"; // folder ?1 is a claimed one, or in it
 const SHARES = `(${PLACE} OR substr(folder, 1, length(?1) + 1) = ?1 || '/')`; // or has a claimed one in it
+const at = (step) => (e) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { step }); }; // says which part failed
 const soon = () => new Date(Date.now() + CLAIM_MS).toISOString();
 
 // Saves a pack. `run`: who has claimed the album. The claim is looked at in the same step as the pack is written down, so
@@ -80,14 +81,14 @@ async function put(env, K, dir, photos, { run = '', from = '', rule = 1, id = cr
   const before = await saved();
   if (before !== null) return before;
   const bytes = writePack(photos), faces = photos.reduce((s, p) => s + p.pics.length, 0), now = new Date().toISOString();
-  await env.THUMBS.put(K.at + id, bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
+  await env.THUMBS.put(K.at + id, bytes, { httpMetadata: { contentType: 'application/octet-stream' } }).catch(at('Storage (R2)'));
   const may = from ? `EXISTS (SELECT 1 FROM ${K.photos} WHERE pack = ?7)` : run ? `EXISTS (SELECT 1 FROM face_claims WHERE owner = ?7 AND ${PLACE})` : `NOT EXISTS (SELECT 1 FROM face_claims WHERE expires > ?7 AND ${PLACE})`;
   const [made] = await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO ${K.packs} (id, dir, photos, faces, bytes, created, rule) SELECT ?2, ?1, ?3, ?4, ?5, ?6, ?8 WHERE ${may}`).bind(dir, id, photos.length, faces, bytes.length, now, from || run || now, rule),
     from ? env.DB.prepare(`UPDATE ${K.photos} SET pack = ?1 WHERE pack = ?2`).bind(id, from)
       : env.DB.prepare(`INSERT OR REPLACE INTO ${K.photos} (dir, name, rev, pack) SELECT ?1, json_extract(value, '$.n'), json_extract(value, '$.v'), ?2 FROM json_each(?3) WHERE EXISTS (SELECT 1 FROM ${K.packs} WHERE id = ?2)`).bind(dir, id, JSON.stringify(photos.map(({ n, v }) => ({ n, v })))),
     env.DB.prepare('UPDATE face_claims SET expires = ?1 WHERE owner = ?2').bind(soon(), run),
-  ]);
+  ]).catch(at('Database (D1)'));
   if (made.meta.changes || (await saved()) !== null) return faces;
   await env.THUMBS.delete(K.at + id);
   return null;
@@ -130,8 +131,9 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       if (e.upstream === 429 || e.upstream >= 500) return c.json({ error: 'Dropbox is busy.', wait: Math.min(60, Math.max(1, e.retryAfter || 3)) }, 503);
       if (e.status === 404) return c.json({ error: 'Not found.' }, 404);
       if (e.status === 400) return c.json({ error: 'Bad request.' }, 400);
-      console.error('faces', e.message);
-      return c.json({ error: 'That did not work. Please try again.' }, 502);
+      const detail = `${e.step || 'Site'}: ${String(e.message || e).slice(0, 300)}`;
+      console.error('faces', c.req.path, detail);
+      return c.json({ error: 'That did not work. Please try again.', ...(c.req.path.startsWith('/api/admin/') ? { detail } : {}) }, 502);
     }
   };
   const under = (link, p) => inFolder(link, p).toLowerCase();
