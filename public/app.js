@@ -1875,6 +1875,10 @@
     openLightbox(i);
   };
 
+  // Zoomed in or not: decides what one finger on a photo does (styles.css).
+  const isZoomed = () => Boolean(window.visualViewport) && visualViewport.scale > 1.01;
+  window.visualViewport?.addEventListener('resize', () => document.documentElement.classList.toggle('zoomed', isZoomed()));
+
   // Swipe left / right on touch screens. The photo follows the finger, then slides out or snaps back.
   (() => {
     const stage = $('lbStage');
@@ -1889,7 +1893,7 @@
     };
     stage.addEventListener('touchstart', (e) => {
       // Ignore pinch-zoom and swipes while the page is zoomed in.
-      if (e.touches.length !== 1 || mediaItems.length < 2 || (visualViewport && visualViewport.scale > 1.01)) { tracking = false; return; }
+      if (e.touches.length !== 1 || mediaItems.length < 2 || isZoomed()) { tracking = false; return; }
       if (e.target.closest('.lb-nav, .avi-controls')) { tracking = false; return; }
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; t0 = Date.now();
       tracking = true; horizontal = null;

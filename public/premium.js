@@ -666,7 +666,7 @@
     }
     // Swipe left / right on touch screens.
     let sx = null, sy = 0;
-    stage.addEventListener('touchstart', (e) => { sx = e.touches.length === 1 ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
+    stage.addEventListener('touchstart', (e) => { sx = e.touches.length === 1 && !(window.visualViewport?.scale > 1.01) ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
     stage.addEventListener('touchend', (e) => {
       if (sx === null) return;
       const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;

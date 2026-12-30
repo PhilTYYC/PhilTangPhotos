@@ -216,6 +216,8 @@ details[open] > summary .caret { transform: rotate(90deg); }
   display: flex; align-items: center; justify-content: center;
   padding: 0 var(--pad-x) var(--pad-b);
 }
+/* Zoomed in with two fingers (app.js): one finger moves around in every direction, instead of swiping to the next photo. */
+.zoomed .lightbox .lb-stage, .zoomed .ss { touch-action: auto; }
 .lightbox .lb-stage img, .lightbox .lb-stage video {
   display: block; width: auto; height: auto; object-fit: contain; border-radius: 4px;
   max-width: calc(100vw - 2 * var(--pad-x));
@@ -316,6 +318,9 @@ details[open] > summary .caret { transform: rotate(90deg); }
   }
   .pane-bar #paneBarText { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .pane-bar-caret { color: var(--accent); }
+  /* The album's own menu stays too, just under the bar with its name. */
+  .viewer-bar:not(.about-mode) { position: sticky; top: calc(2rem + 1px); z-index: 10; background: var(--bg); }
+  .tile { scroll-margin-top: 170px; }
 
   /* Pulling down draws the pane out (app.js) instead of the browser's pull-to-refresh. */
   html, body { overscroll-behavior-y: none; }
@@ -425,6 +430,7 @@ body.gated .layout { filter: blur(6px); pointer-events: none; user-select: none;
 @media (max-width: 760px) and (orientation: portrait) {
   html, body { height: auto; min-height: 100%; } /* let the page be as tall as its content so the header can stay pinned all the way down */
   .site-header { position: sticky; top: 0; z-index: 30; }
+  .viewer-bar:not(.about-mode) { top: calc(var(--header-h) + 2rem + 1px); }
   .left { top: var(--header-h); max-height: calc(85vh - var(--header-h)); max-height: calc(85dvh - var(--header-h)); }
   /* Collapsed Filters row: a slim 2rem bar. */
   .filters.closed { padding: 0 16px; align-content: center; gap: 0; }
