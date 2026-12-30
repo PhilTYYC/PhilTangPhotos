@@ -184,15 +184,57 @@
   const endWorkers = () => { for (const w of [...workers]) w.end(); };
   const find = (blob) => { while (workers.length < WORKERS) newWorker(); return workers.reduce((a, b) => (b.jobs.size < a.jobs.size ? b : a)).ask({ blob, close: true, keep: true }); };
 
+  // ------------------------------------------------------------ the live view: some of the photos just done, and the latest faces
+  // One photo a second at most, small, and only from what is in memory already, so the looking never waits for it.
+  const EVERY = 1000, FACES = 18;
+  let showing = true, painting = false, painted = 0, latest = []; // latest: small JPEGs
+  try { showing = localStorage.getItem('ptp_pf_show') !== '0'; } catch { /* storage off */ }
+  $('pfShow').checked = showing;
+  function clearView() {
+    $('pfView').hidden = true; latest = []; $('pfPic').width = $('pfPic').height = 1; $('pfPicName').textContent = '';
+    for (const i of [...$('pfFacesNow').children]) { URL.revokeObjectURL(i.src); i.remove(); }
+  }
+  $('pfShow').addEventListener('change', (e) => {
+    showing = e.target.checked;
+    try { localStorage.setItem('ptp_pf_show', showing ? '1' : '0'); } catch { /* storage off */ }
+    if (!showing) clearView();
+  });
+  async function show(a, p, blob, got) {
+    if (!showing || !running || document.hidden) return;
+    for (const x of got) if (x.jpg) latest.unshift(x.jpg);
+    latest.length = Math.min(latest.length, FACES);
+    if (painting || performance.now() - painted < EVERY) return;
+    painting = true; painted = performance.now();
+    let pic = null;
+    try {
+      pic = await createImageBitmap(blob, { resizeHeight: 640, resizeQuality: 'low' });
+      if (!showing || !running) return;
+      const c = $('pfPic'), g = c.getContext('2d'), W = c.width = pic.width, H = c.height = pic.height;
+      g.drawImage(pic, 0, 0);
+      for (const x of got) { // drawn on a dark line too, to stand out on any photo
+        const r = [x.x * W, x.y * H, x.w * W, x.h * H];
+        g.setLineDash([]); g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeRect(...r);
+        g.setLineDash(x.jpg ? [] : [6, 5]); g.lineWidth = x.jpg ? 3 : 2; g.strokeStyle = x.jpg ? '#ffb84d' : '#ddd'; g.strokeRect(...r);
+      }
+      const n = got.filter((x) => x.jpg).length;
+      $('pfPicName').textContent = `${a.alias} › ${p.path.replace(/^\//, '')} · ${n ? plural(n, 'face') : 'no clear faces'}`;
+      const box = $('pfFacesNow');
+      for (const i of [...box.children]) URL.revokeObjectURL(i.src);
+      box.replaceChildren(...latest.map((x) => Object.assign(new Image(), { alt: '', src: URL.createObjectURL(new Blob([x], { type: 'image/jpeg' })) })));
+      $('pfView').hidden = false;
+    } catch { /* only a view: the next photo comes in a second */ } finally { pic?.close(); painting = false; }
+  }
+
   async function facesOf(a, p, full) {
     const get = (big) => call('/api/admin/maker/source' + q({ id: a.id, path: p.path, ...(big ? { full: 1 } : {}) }), {}, (r) => r.blob());
-    let r;
+    let r, blob;
     try {
-      r = await find(await get(full));
-      if (r.unreadable && full) r = await find(await get(false));
+      r = await find(blob = await get(full));
+      if (r.unreadable && full) r = await find(blob = await get(false));
     } catch (e) { if (e.status === 422) r = { unreadable: true }; else throw e; }
     // A picture nothing can open: noted as one without faces, so it isn't tried again and again.
     if (r.unreadable) { problem(`${a.alias}${p.path}: this picture could not be opened, so it was skipped.`); return []; }
+    show(a, p, blob, r.got);
     return r.got.filter((x) => x.jpg).map((x) => new Uint8Array(x.jpg));
   }
   function pack(items) {
@@ -328,7 +370,7 @@
       end = `${stopping ? 'Stopped' : 'Finished'}: ${plural(done, 'photo')} prepared here, ${plural(faces, 'face')} found${failed ? `, ${failed} failed` : ''}.`;
       if (!done && !failed && !stopping) end = 'Nothing left to do: the selected albums are prepared.';
     } catch (e) { end = `Stopped: ${plural(done, 'photo')} prepared here.`; $('pfMsg').textContent = e.message; } finally {
-      running = false; endWorkers(); letSleep();
+      running = false; endWorkers(); letSleep(); clearView();
       post('release', {}).catch(() => {});
       const here = albums.filter((a) => a.over && a.jobs);
       for (const a of albums) a.now = false;
