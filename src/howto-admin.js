@@ -5,7 +5,7 @@ export const ADMIN_HOWTO = `
 <h2>Running the site (Admin)</h2>
 <p>Only admins see the topics from here down. Visitors and power users don't. <b>Edit</b> at the top changes the visitors' topics only.</p>
 <h3>Open the admin page</h3>
-<p>Go to <a href="/admin">philtangphotos.ca/admin</a> and sign in with your email and password. As an admin you can also press the gear at the top right of the site. The arrow beside a section's title folds it away. <b>Settings</b> at the bottom is always closed when you arrive, so nothing in it changes by accident.</p>
+<p>Go to <a href="/admin">philtangphotos.ca/admin</a> and sign in with your email and password. From the site, press the gear at the top right, then <b>Open the admin page</b>. The arrow beside a section's title folds it away. <b>Settings</b> at the bottom is always closed when you arrive, so nothing in it changes by accident.</p>
 <h3>What admins can do in the gallery</h3>
 <ul>
 <li>Open every album, locked ones included, and download anything without using downloads.</li>
@@ -13,11 +13,14 @@ export const ADMIN_HOWTO = `
 <li>Browse without being counted in the visitors' activity.</li>
 </ul>
 
+<h3>Use the older site</h3>
+<p>The site as it was before the new screens is still at <a href="/classic">philtangphotos.ca/classic</a>, with the same albums and accounts. Nothing on the new site links to it, but anyone with the address can use it.</p>
+
 <h2>Albums (Admin)</h2>
 <h3>Add an album</h3>
 <ol>
 <li>Under <b>Add a Dropbox link</b>, press <b>Browse…</b> and choose the folder. Folders already used by an album are hidden until you tick <b>Show hidden folders</b>.</li>
-<li>Fill in the alias (the name visitors see), date, event type, league, location and city. Event category and teams are optional.</li>
+<li>Fill in the alias (the name visitors see), date, event type, league, location and city. Event category and teams are optional. Each event type is a tile on the main screen, so pick an existing one where you can. An album without one goes under <b>Other</b>.</li>
 <li>For teams, type a name and press Enter, or press one of the suggested teams.</li>
 <li>Press <b>Add link</b>.</li>
 </ol>
@@ -117,7 +120,7 @@ export const ADMIN_HOWTO = `
 <p>Under <b>Organizations you support</b>, add a name, website, logo and description, and set the amounts to choose from. They appear in the Marketplace with a button to give money.</p>
 <p>The money arrives in your own Stripe account. The totals per organization and the latest donations are listed there, before Stripe's fees. Paying each organization its share is up to you.</p>
 <h3>List your partners</h3>
-<p>Under <b>Partners</b>, add organizations that support you, with a logo and website. The arrows change the order. The Partners page appears once there is at least one.</p>
+<p>Under <b>Partners</b>, add organizations that support you, with a logo and website. The arrows change the order. The Partners page appears in the bar at the bottom of the site once there is at least one.</p>
 
 <h2>Emails and pages (Admin)</h2>
 <h3>Send news</h3>
@@ -128,11 +131,11 @@ export const ADMIN_HOWTO = `
 </ol>
 <p>Emails go out a few at a time, up to a daily limit, so a long list can take a while. <b>Stop</b> cancels those that haven't gone out. Only people who asked for news get it.</p>
 <h3>Edit About me, FAQ and How to</h3>
-<p>Open the page on the site (FAQ and How to are tabs of <b>Help</b>) and switch from <b>View</b> to <b>Edit</b> at the top. Write, add pictures, then press <b>Save</b>. In How to, end a heading with <b>(Premium)</b> to give it the badge. The list of topics is made from the headings.</p>
+<p>Open the page from the bar at the bottom of the site (FAQ and How to are tabs of <b>Help</b>) and switch from <b>View</b> to <b>Edit</b> at the top. Write, add pictures, then press <b>Save</b>. In How to, end a heading with <b>(Premium)</b> to give it the badge. The list of topics is made from the headings.</p>
 <h3>Change the terms of use</h3>
-<p>Edit the <b>Terms of use</b> page the same way. Tick <b>Visitors must agree before downloading</b> to ask everyone once. When you save a change, you choose whether everyone has to agree again.</p>
+<p>On the site, press the gear, then <b>Read the terms of use</b>, and edit that page the same way. Tick <b>Visitors must agree before downloading</b> to ask everyone once. When you save a change, you choose whether everyone has to agree again.</p>
 <h3>Show your social media</h3>
-<p>Fill in <b>Social media</b> in Settings. The accounts appear below the albums. Leave one blank to hide it.</p>
+<p>Fill in <b>Social media</b> in Settings. The accounts appear in the bar at the bottom of the site. Leave one blank to hide it.</p>
 <h3>Name file types</h3>
 <p><b>File types</b> in Settings gives names to file extensions for the File type filter. Give several extensions the same name to group them.</p>
 
