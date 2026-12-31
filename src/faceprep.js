@@ -94,11 +94,13 @@ async function put(env, K, dir, photos, { run = '', from = '', rule = 1, id = cr
   return null;
 }
 // Packs holding faces of photos that are gone or were prepared again: made anew without them.
-const tidy = async (env, under) => { for (const K of ALL) await tidyKind(env, K, under); };
-async function tidyKind(env, K, under) {
+// Stops after 8 seconds, so that the answer to the page doesn't take long.
+const tidy = async (env, under) => { const until = Date.now() + 8000; for (const K of ALL) await tidyKind(env, K, under, until); };
+async function tidyKind(env, K, under, until) {
   const { results } = await env.DB.prepare(`SELECT id, dir, photos, rule, (SELECT COUNT(*) FROM ${K.photos} f WHERE f.pack = p.id) AS used FROM ${K.packs} p WHERE ${UNDER}`).bind(under).all();
   const stale = results.filter((p) => p.used < p.photos), gone = stale.filter((p) => !p.used).map((p) => p.id);
   for (const p of stale.filter((x) => x.used).slice(0, 40)) { // the rest at the next look
+    if (Date.now() > until) break;
     const obj = await env.THUMBS.get(K.at + p.id);
     if (obj) {
       const { results: rows } = await env.DB.prepare(`SELECT name FROM ${K.photos} WHERE pack = ?1`).bind(p.id).all(), keep = new Set(rows.map((r) => r.name));
@@ -136,6 +138,16 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       return c.json({ error: 'That did not work. Please try again.', ...(c.req.path.startsWith('/api/admin/') ? { detail } : {}) }, 502);
     }
   };
+  const albumPhotos = (entries, root) => entries.filter((e) => e['.tag'] === 'file' && isImage(e.name) && e.path_lower.startsWith(root + '/') && !isReserved(e.path_lower.slice(root.length)));
+  const busyElsewhere = (env, root, run) => env.DB.prepare(`SELECT 1 FROM face_claims WHERE ${SHARES} AND owner <> ?2 AND expires > ?3`).bind(root, run, new Date().toISOString()).first();
+  async function forget(env, K, rows) { // what is kept of these photos ({ dir, name }); tidy then makes their packs smaller
+    for (let i = 0; i < rows.length; i += 500) await env.DB.prepare(`DELETE FROM ${K.photos} WHERE (dir, name) IN (SELECT json_extract(value, '$.dir'), json_extract(value, '$.name') FROM json_each(?1))`).bind(JSON.stringify(rows.slice(i, i + 500).map(({ dir, name }) => ({ dir, name })))).run();
+  }
+  async function noteCheck(env, link, photos, faceless, bare) {
+    const checked = new Date().toISOString();
+    await env.DB.prepare('INSERT OR REPLACE INTO face_checks (link_id, folder, photos, missing, bare, checked) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(link.id, link.folder, photos, faceless, bare, checked).run();
+    return checked;
+  }
   const under = (link, p) => inFolder(link, p).toLowerCase();
 
   // ---------------------------------------------------------------- the admin's page
@@ -192,7 +204,44 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
     }) });
   });
 
-  // Looks at an album in Dropbox: which photos have no faces (f) or uniforms (u) prepared yet, or changed since. old: it has
+  // Looks at an album in Dropbox, in short steps: one request for an album of 20,000 photos takes so long that connections
+  // break, and it would have to start from the beginning. Each step is one page of Dropbox's list, and gives all its photos as
+  // [path in lower case, rev, the rule its faces were chosen by, that of its uniforms] (0: not there, or changed since),
+  // and the `cursor` of the next step. Those that need something, by the same `redo` and `uniforms` as check below, are in `todo` too.
+  app.get('/api/admin/faces/list', requireAdmin, requireDropbox, wrap(async (c) => {
+    const link = await linkById(c, c.req.query('id')), root = link.folder.toLowerCase(), cursor = c.req.query('cursor');
+    const page = cursor ? await dbxRpc(c.env, 'files/list_folder/continue', { cursor }) : await dbxRpc(c.env, 'files/list_folder', { path: link.folder, recursive: true, limit: 2000 });
+    const photos = albumPhotos(page.entries, root), keys = JSON.stringify(photos.map((e) => { const at = e.path_lower.lastIndexOf('/'); return [e.path_lower.slice(0, at), e.path_lower.slice(at + 1), e.rev]; }));
+    const have = !photos.length ? [new Map(), new Map()] : (await c.env.DB.batch(ALL.map((K) => c.env.DB.prepare(`SELECT f.dir, f.name, (SELECT rule FROM ${K.packs} p WHERE p.id = f.pack) AS rule FROM json_each(?1) j CROSS JOIN ${K.photos} f
+      WHERE f.dir = json_extract(j.value, '$[0]') AND f.name = json_extract(j.value, '$[1]') AND f.rev = json_extract(j.value, '$[2]')`).bind(keys)))).map((r) => new Map(r.results.map((x) => [`${x.dir}/${x.name}`, x.rule || 1])));
+    const rule = Number(c.req.query('redo')) || 0, both = Number(c.req.query('uniforms')) || 0, all = [], todo = [];
+    for (const e of photos) {
+      const [face, worn] = have.map((m) => m.get(e.path_lower) || 0), lower = e.path_lower.slice(root.length), f = !face || face < rule, u = worn < both;
+      all.push([lower, e.rev, face, worn]);
+      if (f || u) todo.push({ path: e.path_display.slice(link.folder.length), lower, rev: e.rev, size: e.size, f, u, old: Boolean(face) });
+    }
+    return c.json({ all, todo, cursor: page.has_more ? page.cursor : '' });
+  }));
+  // The last step: notes what was found, and takes out what is kept of photos that are gone or changed. The page says how many photos it
+  // saw with faces and with uniforms; only when more than that are kept here does it have to send which (`seen`: [path, rev]).
+  app.post('/api/admin/faces/listed', requireAdmin, wrap(async (c) => {
+    const env = c.env, b = await c.req.json().catch(() => ({})), link = await linkById(c, b.id), root = link.folder.toLowerCase(), run = runOf(b.run);
+    const n = (v) => Math.max(0, Math.floor(Number(v)) || 0);
+    if (!Array.isArray(b.kept) || b.kept.length !== 2) throw bad('No counts.');
+    const busy = await busyElsewhere(env, root, run);
+    if (!busy) {
+      const kept = await env.DB.batch(ALL.map((K) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${K.photos} WHERE ${UNDER}`).bind(root)));
+      if (kept.some((r, i) => r.results[0].n > n(b.kept[i]))) {
+        if (!Array.isArray(b.seen)) return c.json({ send: true });
+        const seen = new Set(b.seen.map(([p, rev]) => `${root}${p}|${rev}`));
+        for (const K of ALL) await forget(env, K, (await env.DB.prepare(`SELECT dir, name, rev FROM ${K.photos} WHERE ${UNDER}`).bind(root).all()).results.filter((r) => !seen.has(`${r.dir}/${r.name}|${r.rev}`)));
+      }
+      await tidy(env, root);
+    }
+    return c.json({ checked: await noteCheck(env, link, n(b.photos), n(b.faceless), n(b.bare)) });
+  }));
+
+  // The same in one request, for pages opened before there were steps. Looks at an album in Dropbox: which photos have no faces (f) or uniforms (u) prepared yet, or changed since. old: it has
   // faces, only to be done again. `uniforms`: the oldest rule for describing them that will do; those of an older one count as not
   // there. (Pages opened before there were uniforms don't send it, and get the photos without faces.)
   app.get('/api/admin/faces/check', requireAdmin, requireDropbox, wrap(async (c) => {
@@ -205,7 +254,7 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       page = await dbxRpc(env, 'files/list_folder/continue', { cursor: page.cursor });
       all.push(...page.entries);
     }
-    const photos = all.filter((e) => e['.tag'] === 'file' && isImage(e.name) && e.path_lower.startsWith(root + '/') && !isReserved(e.path_lower.slice(root.length)));
+    const photos = albumPhotos(all, root);
     const have = await Promise.all(ALL.map(async (K) => new Map((await env.DB.prepare(`SELECT dir, name, rev, (SELECT rule FROM ${K.packs} p WHERE p.id = pack) AS rule FROM ${K.photos} WHERE ${UNDER}`).bind(root).all()).results.map((r) => [`${r.dir}/${r.name}`, r]))));
     const rule = Number(c.req.query('redo')) || 0, both = Number(c.req.query('uniforms')) || 0, missing = [], redo = []; // rule: give the photos whose faces were chosen by an older one too
     let faceless = 0, bare = 0;
@@ -217,14 +266,10 @@ export default function setupFaces(app, { requireAdmin, requireDropbox, requireS
       if (f || u) (face && !u ? redo : missing).push({ path: e.path_display.slice(link.folder.length), lower: e.path_lower.slice(root.length), rev: e.rev, size: e.size, ...(both ? { f, u, old: Boolean(face) } : {}) });
     }
     // While another computer works there it is only looked at, not tidied.
-    const busy = await env.DB.prepare(`SELECT 1 FROM face_claims WHERE ${SHARES} AND owner <> ?2 AND expires > ?3`).bind(root, run, new Date().toISOString()).first();
-    for (const [n, K] of ALL.entries()) {
-      const gone = busy ? [] : [...have[n].values()].map(({ dir, name }) => ({ dir, name }));
-      for (let i = 0; i < gone.length; i += 500) await env.DB.prepare(`DELETE FROM ${K.photos} WHERE (dir, name) IN (SELECT json_extract(value, '$.dir'), json_extract(value, '$.name') FROM json_each(?1))`).bind(JSON.stringify(gone.slice(i, i + 500))).run();
-    }
+    const busy = await busyElsewhere(env, root, run);
+    for (const [n, K] of ALL.entries()) await forget(env, K, busy ? [] : [...have[n].values()]);
     if (!busy) await tidy(env, root);
-    const checked = new Date().toISOString();
-    await env.DB.prepare('INSERT OR REPLACE INTO face_checks (link_id, folder, photos, missing, bare, checked) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(link.id, link.folder, photos.length, faceless, bare, checked).run();
+    const checked = await noteCheck(env, link, photos.length, faceless, bare);
     return c.json({ photos: photos.length, missing, redo, faceless, bare, checked });
   }));
 

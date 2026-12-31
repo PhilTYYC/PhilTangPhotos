@@ -133,10 +133,21 @@
 
   async function check(a, redo = false) {
     try {
-      const r = await call('/api/admin/faces/check' + q({ id: a.id, run: RUN, uniforms: UNIFORM_RULE, ...(redo ? { redo: FACE_RULE } : {}) }));
-      a.photos = r.photos; a.missing = r.faceless; a.bare = r.bare; a.error = '';
+      // In steps of up to 2,000 files, so a lost connection never costs more than one step.
+      const seen = new Map(), work = new Map();
+      for (let cursor = ''; ;) {
+        const r = await call('/api/admin/faces/list' + q({ id: a.id, uniforms: UNIFORM_RULE, ...(redo ? { redo: FACE_RULE } : {}), ...(cursor ? { cursor } : {}) }));
+        for (const x of r.all) { seen.set(x[0], x); work.delete(x[0]); }
+        for (const p of r.todo) work.set(p.lower, p);
+        if (!(cursor = r.cursor)) break;
+      }
+      const all = [...seen.values()], n = (ok) => all.filter(ok).length;
+      const found = { id: a.id, photos: all.length, faceless: n((x) => !x[2]), bare: n((x) => x[3] < UNIFORM_RULE), kept: [n((x) => x[2]), n((x) => x[3])] };
+      if ((await post('listed', found)).send) await post('listed', { ...found, seen: all.map((x) => [x[0], x[1]]) });
+      a.photos = found.photos; a.missing = found.faceless; a.bare = found.bare; a.error = '';
       if (a.want) a.on = todo(a) > 0;
-      return [...r.missing, ...r.redo]; // { path, lower, rev, f, u: needs faces, uniforms; old: has faces, to be done again }
+      const jobs = [...work.values()], again = (p) => p.old && !p.u; // those that have faces already, last
+      return [...jobs.filter((p) => !again(p)), ...jobs.filter(again)]; // { path, lower, rev, f, u: needs faces, uniforms; old: has faces, to be done again }
     } catch (e) {
       if (e instanceof Stop) throw e;
       a.error = e.status === 404 ? 'The folder is not in your Dropbox.' : e.message;

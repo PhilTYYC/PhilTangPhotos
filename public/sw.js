@@ -11,7 +11,7 @@
 
 const LIBRARY = 'ptp-search-1'; // change the number whenever a file in LIBRARY_PATHS changes
 const LIBRARY_PATHS = /^\/vendor\/(face-api|mediapipe)\//;
-const SAFE_TWICE = /^\/api\/admin\/faces\/(save|claim|beat|release)$/;
+const SAFE_TWICE = /^\/api\/admin\/faces\/(save|claim|beat|release|listed)$/;
 const TRIES = 6, CAREFUL_FOR = 10 * 60 * 1000, SLOT = 15000, GROUP = 6;
 
 self.addEventListener('install', () => self.skipWaiting());
