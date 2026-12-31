@@ -73,15 +73,10 @@
       });
       return out.sort(kit.byDate);
     }
-    async function recapFiles(src, from, to, say) {
-      let files = [], failed = 0;
-      if (src === 'fav') files = app.favorites();
-      else if (src.startsWith('list:')) files = await app.listFiles(src.slice(5));
-      else {
-        const team = src.slice(5), low = team.toLowerCase();
-        files = await app.teamFiles(team).catch(() => { failed++; return []; });
-        // Albums of one or two teams have no tags: every photo in them counts as this team's.
-        const albums = app.links().filter((l) => { const t = app.albumRealTeams(l); return t.length && t.length <= 2 && t.some((x) => x.toLowerCase() === low) && !(l.locked && !l.unlocked) && inRange(l.date, from, to); });
+    // fits(link): the album is in the chosen months, event type and categories. -> { files, albums: how many albums fit }
+    async function recapFiles(src, fits, want, say) {
+      let files = [], failed = 0, all = 0;
+      const load = async (albums) => {
         const queue = [...albums]; let done = 0;
         await Promise.all([0, 1, 2].map(async () => {
           while (queue.length) {
@@ -90,56 +85,91 @@
             say(`Loading ${++done} of ${plural(albums.length, 'album')}…`);
           }
         }));
+      };
+      const open = app.links().filter((l) => fits(l) && !(l.locked && !l.unlocked));
+      if (src === 'fav') files = app.favorites();
+      else if (src.startsWith('list:')) files = await app.listFiles(src.slice(5));
+      else if (src === 'all') { // could be hundreds of albums: as many as the show can use, spread over the season
+        const byDate = open.sort((a, b) => (a.date || '').localeCompare(b.date || '')), n = Math.min(byDate.length, Math.round(want / 2));
+        all = byDate.length;
+        await load(Array.from({ length: n }, (_, i) => byDate[Math.floor((i + 0.5) * byDate.length / n)]));
+      } else {
+        const team = src.slice(5), low = team.toLowerCase();
+        files = await app.teamFiles(team).catch(() => { failed++; return []; });
+        // Albums of one or two teams have no tags: every photo in them counts as this team's.
+        await load(open.filter((l) => { const t = app.albumRealTeams(l); return t.length && t.length <= 2 && t.some((x) => x.toLowerCase() === low); }));
       }
       if (failed) notice('Some albums could not be loaded and are left out of the recap.');
-      const once = new Map();
-      for (const f of files) if (!f.locked && inRange(f.albumDate, from, to)) { const k = `${f.linkId}|${f.path.toLowerCase()}`; if (!once.has(k) || f.modified) once.set(k, f); }
-      return [...once.values()];
+      const once = new Map(), byId = new Map(app.links().map((l) => [l.id, l]));
+      for (const f of files) if (!f.locked && fits(byId.get(f.linkId) || { date: f.albumDate })) { const k = `${f.linkId}|${f.path.toLowerCase()}`; if (!once.has(k) || f.modified) once.set(k, f); }
+      return { files: [...once.values()], all };
     }
     const inRange = (date, from, to) => { const m = (date || '').slice(0, 7); return (!from || (m && m >= from)) && (!to || (m && m <= to)); };
     function openRecap() {
       recap ||= (() => {
         const w = dialog('Season recap', `<p>A highlight show made for you: photos from across the season, in order, with titles.</p>
           <div class="st-grid"><label class="st-full">Photos of<select data-src></select></label>
+          <label>Event type<select data-type></select></label><label>Category<button type="button" class="ms-btn" data-cat></button></label>
           <label>From<select data-from></select></label><label>To<select data-to></select></label>
           <label>Length<select data-n><option value="20">Short (20 photos)</option><option value="40" selected>Medium (40 photos)</option><option value="80">Long (80 photos)</option></select></label>
           <label>Seconds per photo<input type="number" min="1" max="120" data-secs></label>
           <label class="st-full">Title<input type="text" maxlength="80" data-title></label></div>
           <label class="check"><input type="checkbox" data-vid> Include a few videos (they play to the end)</label>`,
         '<button class="btn primary" type="button" data-go>Play recap</button>');
-        w.titled = false;
+        w.titled = false; w.cats = [];
         w.q('[data-title]').addEventListener('input', () => { w.titled = Boolean(w.q('[data-title]').value.trim()); });
         for (const k of ['src', 'from', 'to']) w.q(`[data-${k}]`).addEventListener('change', () => suggest(w));
+        w.q('[data-type]').addEventListener('change', () => { drawCats(w); suggest(w); });
+        w.q('[data-cat]').addEventListener('click', () => app.openMulti({ anchor: () => w.q('[data-cat]'), title: 'Category', options: catOptions(w), values: w.cats, onChange: (v) => { w.cats = v; drawCats(w); suggest(w); } }));
         w.q('[data-go]').addEventListener('click', () => playRecap(w));
         return w;
       })();
       const w = recap, teams = new Map();
       for (const t of [...app.teamNames(), ...app.links().flatMap(app.albumRealTeams)]) if (!teams.has(t.toLowerCase())) teams.set(t.toLowerCase(), t);
       const keep = w.q('[data-src]').value, page = app.pageFilters();
-      w.q('[data-src]').innerHTML = `<option value="fav">★ Favorites</option>${app.lists().map((l) => `<option value="list:${esc(l.id)}">☰ ${esc(l.full)}</option>`).join('')}
+      w.q('[data-src]').innerHTML = `<option value="all">All teams</option><option value="fav">★ Favorites</option>${app.lists().map((l) => `<option value="list:${esc(l.id)}">☰ ${esc(l.full)}</option>`).join('')}
         <optgroup label="Teams">${[...teams.values()].sort(app.collator.compare).map((t) => `<option value="team:${esc(t)}">${esc(t)}</option>`).join('')}</optgroup>`;
       const first = page.team?.length ? [...w.q('[data-src]').options].find((o) => o.value.toLowerCase() === `team:${page.team[0]}`.toLowerCase())?.value : '';
-      w.q('[data-src]').value = first || keep || 'fav';
+      w.q('[data-src]').value = first || keep || (app.favorites().length ? 'fav' : 'all');
       if (w.q('[data-src]').selectedIndex < 0) w.q('[data-src]').value = 'fav';
       const months = [...new Set(app.links().map((l) => (l.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
       for (const [k, blank] of [['from', 'Earliest'], ['to', 'Latest']]) { const s = w.q(`[data-${k}]`), v = s.value; s.innerHTML = `<option value="">${blank}</option>${months.map((m) => `<option value="${m}">${esc(app.monthLabel(m))}</option>`).join('')}`; s.value = months.includes(v) ? v : ''; }
+      const types = countOf(app.links(), 'eventType'), type = page.eventType || w.q('[data-type]').value;
+      w.q('[data-type]').innerHTML = `<option value="">All event types</option>${types.map((o) => `<option value="${esc(o.value)}">${esc(o.value)} (${o.note})</option>`).join('')}`;
+      w.q('[data-type]').value = types.some((o) => o.value === type) ? type : '';
+      if (page.eventSubType?.length) w.cats = [...page.eventSubType];
+      drawCats(w);
       w.q('[data-secs]').value = kit.prefs.secs;
       w.q('[data-go]').disabled = false; w.q('[data-go]').textContent = 'Play recap';
       suggest(w); w.open();
     }
+    // An event type's or category's albums: [{ value, note: how many }]
+    function countOf(links, key) {
+      const n = new Map();
+      for (const l of links) for (const v of app.valuesOf(l, key)) n.set(v, (n.get(v) || 0) + 1);
+      return [...n.keys()].sort(app.collator.compare).map((value) => ({ value, note: n.get(value) }));
+    }
+    const catOptions = (w) => { const type = w.q('[data-type]').value; return countOf(app.links().filter((l) => !type || l.eventType === type), 'eventSubType'); };
+    function drawCats(w) { // only what the event type has
+      const has = catOptions(w);
+      w.cats = w.cats.filter((v) => has.some((o) => o.value === v));
+      app.paintMulti(w.q('[data-cat]'), 'Category', w.cats, 'All categories');
+      w.q('[data-cat]').disabled = !has.length;
+    }
     function suggest(w) {
       if (w.titled) return;
-      const s = w.q('[data-src]').selectedOptions[0], name = s.value === 'fav' ? 'My season' : s.textContent.replace(/^☰ /, '');
-      w.q('[data-title]').value = name;
+      const s = w.q('[data-src]').selectedOptions[0], name = s.value === 'all' ? '' : s.value === 'fav' ? 'My season' : s.textContent.replace(/^☰ /, '');
+      w.q('[data-title]').value = [name, w.q('[data-type]').value, w.cats.join(', ')].filter(Boolean).join(' · ').slice(0, 80) || 'Season recap';
     }
     async function playRecap(w) {
-      const src = w.q('[data-src]').value, from = w.q('[data-from]').value, to = w.q('[data-to]').value, go = w.q('[data-go]');
+      const src = w.q('[data-src]').value, from = w.q('[data-from]').value, to = w.q('[data-to]').value, type = w.q('[data-type]').value, cats = [...w.cats], go = w.q('[data-go]');
       const alive = w.start(), title = w.q('[data-title]').value.trim() || 'Season recap', want = Number(w.q('[data-n]').value), vids = w.q('[data-vid]').checked;
       kit.prefs.secs = kit.goodSecs(w.q('[data-secs]').value); kit.savePrefs();
       if (from && to && from > to) return w.err('The first month is after the last one.');
       go.disabled = true; go.textContent = 'Making it…'; w.err('');
       try {
-        const files = await recapFiles(src, from, to, (t) => { if (alive()) w.say(t); });
+        const fits = (l) => inRange(l.date, from, to) && (!type || l.eventType === type) && (!cats.length || cats.includes(l.eventSubType));
+        const { files, all } = await recapFiles(src, fits, want, (t) => { if (alive()) w.say(t); });
         if (!alive()) return;
         const favs = new Set(app.favorites().map((f) => `${f.linkId}|${f.path}`));
         const photos = pickHighlights(files.filter((f) => f.kind === 'image'), want, favs);
@@ -156,7 +186,7 @@
           if (k !== last && months.size > 1 && months.size <= 14) slides.push(albums.size <= 10 ? { kind: 'card', title: f.album, text: f.albumDate ? app.fmtDate(f.albumDate) : '' } : { kind: 'card', title: nice(f.albumDate) || 'More', text: '' });
           last = k; slides.push(f);
         }
-        slides.push({ kind: 'card', title: 'What a season!', text: `${plural(albums.size, 'album')} · ${plural(files.length, 'photo and video').replace('photo and videos', 'photos and videos')}` });
+        slides.push({ kind: 'card', title: 'What a season!', text: all > albums.size ? plural(all, 'album') : `${plural(albums.size, 'album')} · ${plural(files.length, 'photo and video').replace('photo and videos', 'photos and videos')}` });
         w.close();
         kit.play(title, slides, {}, true);
       } catch (e) { if (alive()) w.err(e.message); } finally { if (go.isConnected) { go.disabled = false; go.textContent = 'Play recap'; w.say(''); } }

@@ -37,36 +37,34 @@
   const filters = Object.fromEntries(['q', 'from', 'to', 'fileType', ...Object.keys(FACETS)].map((k) => [k, noFilter(k)]));
   const selects = Object.fromEntries(Object.entries(FACETS).map(([k, f]) => [k, f.sel]));
   let current = null;     // { link, path }
-  // An album opened from the new start page (/?ui=new#a=…): no filters and list beside it; the button bar and the breadcrumbs,
-  // which lead back to /new, stay at the top. Remembered in the tab, as paying leaves the site and comes back without ui=new.
-  const newUi = (() => {
-    const sp = new URLSearchParams(location.search), on = sp.get('ui') === 'new';
-    try {
-      if (!on && /^#a=/.test(sp.get('r') || '') && sessionStorage.getItem('ptp_new_ui')) return true;
-      if (on) sessionStorage.setItem('ptp_new_ui', '1'); else sessionStorage.removeItem('ptp_new_ui');
-    } catch { /* private mode */ }
-    return on;
-  })();
-  const PAGE = newUi ? '/?ui=new' : '/';
+  // This page is at three addresses. /view: albums and pages opened from the start page (new.js), without the filters and list
+  // beside them; the button bar and the breadcrumbs, which lead back to the start page, stay at the top. /classic: the older
+  // site, all in one page. And / for those who haven't signed in: once they have, the start page is there instead (src/index.js).
+  const HOME = location.pathname === '/', newUi = location.pathname === '/view', PAGE = newUi ? '/view' : HOME ? '/' : '/classic';
+  try { if (PAGE === '/classic') sessionStorage.setItem('ptp_ui', 'classic'); else if (newUi) sessionStorage.removeItem('ptp_ui'); } catch { /* private mode */ } // where to come back to after paying
+  document.querySelector('.site-header h1 a').href = newUi ? '/' : PAGE;
   if (newUi) {
     document.documentElement.classList.add('from-new');
     const top = document.createElement('div');
     top.className = 'new-top'; $('viewerBar').before(top); top.append($('viewerBar'), $('crumbs'));
-    document.querySelector('.site-header h1 a').href = '/new';
-    const gear = $('settingsLink'); gear.href = '/new#settings'; gear.title = 'Settings'; gear.setAttribute('aria-label', 'Settings');
+    $('helpOpen').remove(); // Help is in the bar at the bottom
+    const gear = $('settingsLink'); gear.href = '/#settings'; gear.title = 'Settings'; gear.setAttribute('aria-label', 'Settings');
   }
   let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
   let pageKey = '';       // which one
   const PAGES = {
     about: { title: 'About me', icon: '👤', placeholder: 'Write about yourself…' },
-    faq: { title: 'Frequently asked questions', short: 'FAQ', icon: '❓', placeholder: 'Write your questions and answers…' },
-    howto: { title: 'How to use the site', short: 'How to', icon: '💡', placeholder: 'Write how to use the site…' },
+    faq: { title: 'Help', icon: '❓', placeholder: 'Write your questions and answers…' },
+    howto: { title: 'Help',  placeholder: 'Write how to use the site…' },
+    contact: { title: 'Help', paint: () => paintHelp('', helpCard()) },
     market: { title: 'Marketplace', icon: '🛒', paint: () => paintMarket() }, // drawn from the prices in the settings, not written by hand
     partners: { title: 'Partners', icon: '🤝', paint: () => paintSponsors() }, // in the list once an admin has added one
+    premium: { title: 'Premium', paint: () => paintPremium() }, // /classic has its parts in the list instead
     terms: { title: 'Terms of use', icon: '📄', placeholder: 'Write the terms of use…' }, // visitors see it once it is switched on
   };
+  const HELP_TABS = { faq: 'FAQ', howto: 'How to', contact: 'Send a message' }; // the tabs of the Help page, in alphabetical order
   let termsState = { on: false, needed: false };
-  const pageFromHash = () => { const k = location.hash.slice(1).replace(/^sponsors$/, 'partners'); return PAGES[k] ? k : ''; };
+  const pageFromHash = () => { const k = location.hash.slice(1).replace(/^sponsors$/, 'partners'); return k === 'help' ? 'faq' : /^(slideshow|recap)$/.test(k) ? 'premium' : PAGES[k] ? k : ''; };
   let isAdmin = false;
   let premium = false;    // Premium or Unlimited ticked (or an admin): slide shows and the photo editor
   let clean = false;      // Unlimited ticked (or an admin): no watermarks. Premium alone keeps them.
@@ -235,8 +233,8 @@
     $('filterCount').textContent = active ? String(active) : '';
     const list = $('linkList');
     // The About me and FAQ pages: always the last nodes of the tree.
-    const aboutNode = Object.entries(PAGES).filter(([k]) => (k !== 'terms' || termsState.on || isAdmin) && (k !== 'partners' || config.sponsors?.length)).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && pageKey === k}">
-        <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.short || p.title)}</div></button></li>`).join('');
+    const aboutNode = Object.entries(PAGES).filter(([k]) => (k === 'faq' || !HELP_TABS[k]) && k !== 'premium' && (k !== 'terms' || termsState.on || isAdmin) && (k !== 'partners' || config.sponsors?.length)).map(([k, p], i) => `<li class="${i ? 'page-node' : 'about-node page-node'}"><button type="button" class="album about-link" data-page="${k}" aria-current="${aboutOpen && (pageKey === k || (k === 'faq' && Boolean(HELP_TABS[pageKey])))}">
+        <div class="alias"><span aria-hidden="true">${p.icon}</span> ${esc(p.title)}</div></button></li>`).join('');
     // Visitors without Premium: what it is. (With it, its own entries are there instead.)
     const premNode = premium ? '' : '<li class="page-node"><button type="button" class="album" data-premium-info><div class="alias"><span aria-hidden="true">💎</span> Premium</div></button></li>';
     // Instagram / Facebook (set in admin): icon and name, linking to the account, below the pages.
@@ -492,17 +490,19 @@
     });
     if (newUi) newCrumbs(html); else crumbs.innerHTML = html;
   }
-  // Opened from /new: a Back button (one step up), then the way there: all events, the list the album was picked from, the album.
+  // On /view: a Back button (one step up), then the way there: all events, the list the album was picked from, the album.
   function newCrumbs(html) {
-    const link = current?.link, steps = ['<a href="/new">All events</a>'];
-    if (link?.id) {
+    const link = current?.link, steps = ['<a href="/">All events</a>'];
+    window.PtpBar?.mark(link?.fav && !link.team ? 'saved' : '');
+    if (link?.fav && !link.team) steps.push('<a href="/#saved">Favorites</a>');
+    else if (link?.id || link?.team) {
       let from = null;
       try { from = JSON.parse(sessionStorage.getItem('ptp_new_from')); } catch { /* private mode, or opened from a link */ }
-      const h = new URLSearchParams(from?.id === link.id ? from.hash.slice(1) : ''), type = String(link.eventType || '').trim() || 'Other';
-      steps.push(h.size && !h.get('event') ? `<a href="/new${esc(from.hash)}">Search results</a>` : `<a href="/new${esc(h.size ? from.hash : '#' + new URLSearchParams({ event: type }))}">${esc(h.get('event') || type)}</a>`);
+      const h = new URLSearchParams(from?.id === (link.id || `team:${link.team}`) ? from.hash.slice(1) : ''), type = String(link.eventType || '').trim() || 'Other';
+      if (link.id || h.size) steps.push(h.size && !h.get('event') ? `<a href="/${esc(from.hash)}">Search results</a>` : `<a href="/${esc(h.size ? from.hash : '#' + new URLSearchParams({ event: type }))}">${esc(h.get('event') || type)}</a>`);
     }
     const crumbs = $('crumbs');
-    crumbs.innerHTML = `<button type="button" class="crumb-back" aria-label="Back one level" title="Back one level"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><div class="crumb-way">${[...steps, html].join('<span class="sep">/</span>')}</div>`;
+    crumbs.innerHTML = `<button type="button" class="crumb-back" aria-label="Back one level" title="Back one level"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><div class="crumb-way">${[...steps, ...(plainFav() ? [] : [html])].join('<span class="sep">/</span>')}</div>`;
     crumbs.hidden = false;
     const way = crumbs.lastElementChild; way.scrollLeft = way.scrollWidth; // a long way: the end of it shows
   }
@@ -640,6 +640,7 @@
     const folders = entries.filter((e) => e.type === 'folder');
     const allFiles = entries.filter((e) => e.type === 'file');
     const files = allFiles.filter(typeFits);
+    paintTypeBtn(allFiles);
     mediaItems = files.filter((f) => f.kind === 'image' || f.kind === 'video');
     if (!entries.length) {
       viewer.innerHTML = hiddenNote + '<div class="notice"><p>This folder is empty.</p></div>';
@@ -1092,6 +1093,10 @@
   function checkShares() {
     if (sharesAsked || !links.length) return;
     sharesAsked = true;
+    if (newUi) try { // the start page asks as well (new.js)
+      if (sessionStorage.getItem('ptp_shares_asked')) return;
+      sessionStorage.setItem('ptp_shares_asked', '1');
+    } catch { /* private mode */ }
     listsReady.then(() => sharing()?.check());
   }
   $('listShare').addEventListener('click', () => { const link = current?.link; if (link?.list) sharing()?.openSend({ id: link.list, name: link.alias, subs: allSubs(link.list).length }); });
@@ -1109,7 +1114,7 @@
     const link = current?.link;
     const subs = link?.list ? allSubs(link.list).length : 0;
     if (!link?.list || !confirm(`Delete the ${link.parent ? 'sub ' : ''}collection “${link.alias}”${subs ? ` and the ${subs === 1 ? 'sub collection' : `${subs} sub collections`} in it` : ''}? The photos themselves stay in their albums.`)) return;
-    try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); if (link.parent) openList(link.parent, true); else openFavorites(true); } catch (err) { alert(err.message); }
+    try { await sendJson(`/api/collections/${encodeURIComponent(link.list)}`, 'DELETE'); await loadLists(); if (link.parent) openList(link.parent, true); else if (newUi) location.href = '/#saved'; else openFavorites(true); } catch (err) { alert(err.message); }
   });
   $('lbList').addEventListener('click', (e) => {
     const item = mediaItems[lbIndex], btn = e.currentTarget;
@@ -1275,6 +1280,7 @@
     const y = scrollY;
     const source = inList() ? listNow : inTeamView() ? teamList : favList;
     const shown = source.filter((f) => !f.locked && typeFits(f));
+    paintTypeBtn(source.filter((f) => !f.locked));
     const items = shown.map((f) => ({ ...f, key: `${f.linkId}|${f.path}` }));
     favRef = new Map(items.map((f) => [f.key, f]));
     const groups = new Map();
@@ -1885,14 +1891,14 @@
   }
   $('lbShare').addEventListener('click', async () => {
     const item = mediaItems[lbIndex];
-    let url = location.href;
+    let url = `${location.origin}/view${location.hash}`;
     if (inFav() && item) { // share the photo in its own album
       const f = favRef.get(item.path);
       const q = new URLSearchParams({ a: f.linkId });
       const folder = f.path.slice(0, f.path.lastIndexOf('/'));
       if (folder) q.set('p', folder);
       q.set('f', f.path);
-      url = `${location.origin}${location.pathname}#${q}`;
+      url = `${location.origin}/view#${q}`;
     }
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       try { await navigator.share({ title: item ? item.name : document.title, url }); } catch { /* cancelled */ }
@@ -2057,14 +2063,15 @@
     else guardDownload(file.dataset.file).then((ok) => { if (ok) { window.open(apiUrl('file', { path: file.dataset.file }), '_blank', 'noopener'); setTimeout(refreshCredits, 2500); } });
   });
 
-  if (newUi) document.addEventListener('click', (e) => { // the bar at the bottom (new-bar.js)
+  if (newUi) document.addEventListener('click', (e) => { // the bar at the bottom (new-bar.js); Favorites is a screen of the start page, so its link just opens
     const a = e.target.closest('.new-bar [data-page]');
-    if (!a || !links.length || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!a || !PAGES[a.dataset.page] || !links.length || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     if (!aboutOpen || pageKey !== a.dataset.page) openAbout(true, a.dataset.page);
   });
   $('crumbs').addEventListener('click', (e) => {
-    if (e.target.closest('.crumb-back')) { [...$('crumbs').querySelectorAll('.crumb-way > :is(a, button)')].pop()?.click(); return; }
+    if (e.target.closest('[data-page-top]')) { $('viewer').scrollTop = 0; window.scrollTo(0, 0); return; }
+    if (e.target.closest('.crumb-back')) { [...$('crumbs').querySelectorAll('.crumb-way > :is(a, button:not([data-page-top]))')].pop()?.click(); return; }
     if (e.target.closest('a')) { try { sessionStorage.setItem('ptp_new_return', '1'); } catch { /* private mode */ } return; } // the list opens where it was
     const up = e.target.closest('button[data-list-up]');
     if (up) { openList(up.dataset.listUp, true); return; }
@@ -2104,6 +2111,21 @@
     filters.fileType = filters.fileType.filter((t) => names.includes(t));
     paintMulti($('fFileType'), 'File type', filters.fileType, 'All file types');
   }
+  // The new site has no filter panel beside an album: a button above the files, when there is more than one type of them.
+  let typesHere = new Map();
+  function paintTypeBtn(files) {
+    typesHere = new Map();
+    for (const f of files) typesHere.set(typeOf(f), (typesHere.get(typeOf(f)) || 0) + 1);
+    const on = filters.fileType, b = $('typeBtn');
+    b.hidden = !newUi || (typesHere.size < 2 && !on.length);
+    b.classList.toggle('on', on.length > 0);
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.querySelector('.lbl').textContent = on.length ? `File type: ${on.join(', ')}` : 'File type';
+  }
+  $('typeBtn').addEventListener('click', () => openMulti({
+    anchor: () => $('typeBtn'), title: 'File type', options: typeNames().filter((t) => typesHere.has(t) || filters.fileType.includes(t)).map((value) => ({ value, note: typesHere.get(value) || 0 })), values: filters.fileType,
+    onChange: (v) => { filters.fileType = v; renderFileTypes(); redrawView(); noteFilters(); },
+  }));
   function redrawView() {
     if (!lastRender) return;
     if (lastRender.fav) renderFavorites(); else renderEntries(lastRender.entries, lastRender.info);
@@ -2253,6 +2275,7 @@
   }
   async function openAbout(push = false, key = 'about') {
     if (!aboutCanLeave()) return;
+    const tab = Boolean(aboutOpen && HELP_TABS[key] && $('helpPanel')); // only another tab of the same page
     if (lbIndex >= 0) closeLightbox();
     closeEditor();
     loadToken++; // ignore a folder still loading
@@ -2267,11 +2290,15 @@
     $('viewerBar').hidden = false;
     $('viewerBar').classList.add('about-mode');
     $('viewerTitle').textContent = PAGES[key].title;
-    if (newUi) { newCrumbs(`<span>${esc(PAGES[key].title)}</span>`); window.PtpBar?.mark(key); } else $('crumbs').hidden = true;
-    $('viewer').innerHTML = '<div class="spinner"></div>';
+    if (newUi) { newCrumbs(`<span>${esc(PAGES[key].title)}</span>${HELP_TABS[key] ? `<span class="sep">/</span><button type="button" data-page-top title="Back to the top">${HELP_TABS[key]}</button>` : ''}`); window.PtpBar?.mark(HELP_TABS[key] ? 'faq' : key); } else $('crumbs').hidden = true;
+    if (tab) { // what is there stays until the other text has loaded; it can't be edited meanwhile
+      markHelpTab();
+      $('helpPanel').setAttribute('aria-busy', 'true');
+      for (const b of $('viewer').querySelectorAll('.about-admin button')) b.disabled = true;
+    } else $('viewer').innerHTML = '<div class="spinner"></div>';
     updatePaneBar();
     setFiltersOpen(false, false);
-    if (isPhone.matches) { setPaneCollapsed(true); scrollToViewer(); }
+    if (isPhone.matches && !tab) { setPaneCollapsed(true); scrollToViewer(); }
     if (PAGES[key].paint) return PAGES[key].paint();
     try {
       const res = await fetch('/api/page/' + key);
@@ -2284,7 +2311,7 @@
         if (!aboutOpen || pageKey !== key) return;
         about.admin = more?.html || '<h2>Running the site (Admin)</h2><p>The admin topics could not load. Reload the page to try again.</p>';
       }
-    } catch { if (aboutOpen && pageKey === key) $('viewer').innerHTML = '<div class="notice"><p>Could not load this page.</p></div>'; return; }
+    } catch { if (aboutOpen && pageKey === key) { const sorry = '<div class="notice"><p>Could not load this page.</p></div>'; if (HELP_TABS[key]) paintHelp('', sorry); else $('viewer').innerHTML = sorry; } return; }
     renderAbout();
   }
 
@@ -2397,7 +2424,7 @@
     closeEditor();
     const v = $('viewer');
     const bar = isAdmin ? `<div class="about-admin" role="toolbar" aria-label="Page mode">
-        <span class="about-admin-label">Admin</span>
+        <span class="about-admin-label">Admin${HELP_TABS[pageKey] ? ` · ${HELP_TABS[pageKey]}` : ''}</span>
         <div class="seg" role="group" aria-label="Mode">
           <button type="button" data-about-mode="view" aria-pressed="${aboutMode === 'view'}">View</button>
           <button type="button" data-about-mode="edit" aria-pressed="${aboutMode === 'edit'}">Edit</button>
@@ -2412,12 +2439,36 @@
       startEditor(html);
     } else {
       const more = pageKey === 'howto' && isAdmin && about.admin ? cleanAbout(about.admin) : '';
-      v.innerHTML = bar + (html.trim() || more
+      const text = (html.trim() || more
         ? `<article class="about-page">${html}${more}</article>`
         : `<div class="notice"><p>${isAdmin ? 'This page is empty. Switch to <b>Edit</b> to write it.' : 'Nothing here yet.'}</p></div>`);
+      if (HELP_TABS[pageKey]) paintHelp(bar, text); else v.innerHTML = bar + text;
       if (pageKey === 'howto') dressHowTo(v.querySelector('.about-page'));
     }
   }
+  // The Help page: its tabs, and the text or form of the one that is open.
+  function paintHelp(bar, text) {
+    const v = $('viewer');
+    if ($('helpPanel')) {
+      v.querySelector('.about-admin')?.remove();
+      v.insertAdjacentHTML('afterbegin', bar);
+    } else {
+      v.innerHTML = bar + `<div class="help-tabs" role="tablist" aria-label="Help topics">${Object.entries(HELP_TABS).map(([k, name]) => `<button type="button" role="tab" id="helpTab-${k}" data-help-tab="${k}" aria-controls="helpPanel">${name}</button>`).join('')}</div>
+        <div id="helpPanel" role="tabpanel"></div>`;
+    }
+    $('helpPanel').innerHTML = text;
+    $('helpPanel').removeAttribute('aria-busy');
+    markHelpTab();
+  }
+  function markHelpTab() {
+    for (const b of $('viewer').querySelectorAll('[data-help-tab]')) { const on = b.dataset.helpTab === pageKey; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+    $('helpPanel').setAttribute('aria-labelledby', `helpTab-${pageKey}`);
+  }
+  $('viewer').addEventListener('click', (e) => { const b = e.target.closest('[data-help-tab]'); if (b && b.dataset.helpTab !== pageKey) openAbout(false, b.dataset.helpTab); });
+  $('viewer').addEventListener('keydown', (e) => { // arrow keys move between the tabs
+    const b = /^Arrow(Left|Right)$/.test(e.key) && e.target.closest?.('[data-help-tab]');
+    if (b) { e.preventDefault(); const all = [...b.parentElement.children], other = all[(all.indexOf(b) + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length]; other.focus(); other.click(); }
+  });
   // How to: a badge on headings that end in "(Premium)" or "(Admin)", and a list of topics at the top, made from the headings.
   function dressHowTo(page) {
     if (!page) return;
@@ -2548,7 +2599,14 @@
 
   // ------------------------------------------------------------ boot
   async function loadSite() {
-    if (new URLSearchParams(location.search).get('next') === 'new') return location.replace('/new'); // came from /new to sign in
+    if (new URLSearchParams(location.search).get('next') === 'home') return location.replace('/'); // came from the start page to sign in
+    if (HOME) { // signed in: the server now has the start page at this address (it passes on what the rest of the address asks for)
+      // Not a reload: after a link in an email or on another site, browsers leave the sign-in cookie out of that too.
+      const u = new URL(location.href);
+      if (u.searchParams.has('in')) u.pathname = '/classic'; // it had this page again
+      u.searchParams.set('in', '1');
+      return location.replace(u);
+    }
     try {
       const [cfgRes, linksRes] = await Promise.all([fetch('/api/config'), fetch('/api/links')]);
       if (linksRes.status === 401) return showGate();
@@ -2564,8 +2622,9 @@
     fillMonths();
     refresh();
     const settings = alertsFromHash();
-    if (!settings) openFromHash();
-    if (!current && !aboutOpen) { if (newUi && settings) $('viewer').innerHTML = ''; else if (newUi) return location.replace('/new'); paintLatest(); updatePaneBar(); }
+    const opening = settings ? null : openFromHash();
+    if (newUi && location.hash.startsWith('#list=')) await opening; // a collection opens once the list of them is there
+    if (!current && !aboutOpen) { if (newUi && settings) $('viewer').innerHTML = ''; else if (newUi) return location.replace('/'); paintLatest(); updatePaneBar(); }
     checkShares();
     finishPayReturn();
   }
@@ -2595,7 +2654,12 @@
       return;
     }
     const pk = pageFromHash();
-    if (pk) { if (!aboutOpen || pageKey !== pk) openAbout(false, pk); return; }
+    if (pk) {
+      const tool = /^#(slideshow|recap)$/.exec(location.hash)?.[1]; // the Premium page, with one of its windows open
+      if (!aboutOpen || pageKey !== pk) openAbout(false, pk);
+      if (tool && pageKey === pk) { history.replaceState(null, '', '#' + pk); premiumTool(tool); }
+      return;
+    }
     const h = new URLSearchParams(location.hash.slice(1));
     const link = links.find((l) => l.id === h.get('a'));
     if (!link) return showHome();
@@ -2635,7 +2699,7 @@
     img.src = '/api/dropbox/thumb?' + new URLSearchParams({ id, path: cover.path, size: 'w256h256', v: cover.rev, p: '1' }); // the grid's smallest size, so no image transformation
   }
   function showHome() {
-    if (newUi && (current || aboutOpen)) return location.replace('/new');
+    if (newUi && (current || aboutOpen)) return location.replace('/');
     if (lbIndex >= 0) closeLightbox();
     if (aboutOpen) { leaveAbout(); $('viewerBar').hidden = true; $('viewer').innerHTML = homeHtml; paintLatest(); renderList(); updatePaneBar(); return; }
     if (!current) return;
@@ -2919,6 +2983,7 @@
     chip.title = m === 'credits' ? 'Buy more downloads' : sub ? subText(sub) : m === 'domain' ? `Unlimited for @${credits.domain} emails` : '';
     if (lbIndex >= 0) updateDownloadHint(mediaItems[lbIndex].path);
     if (aboutOpen && pageKey === 'market') paintMarket();
+    if (aboutOpen && pageKey === 'premium') paintPremium();
   }
   // Ask the server whether this file would use a credit; if none left, offer to buy.
   // Always asked (not only when the page thinks downloads cost something): charging may have been
@@ -3145,6 +3210,24 @@
   }
   const closeBuy = () => { $('buyModal').hidden = true; };
   // ---- What Premium includes, for visitors without it: from the list, an open photo and the window to buy downloads
+  // The Premium page of the new site: the slide shows made from many albums, or what Premium is.
+  const premiumTool = (which) => { if (which === 'recap') premiumUi?.openRecap?.(); else premiumUi?.openCustom(); };
+  function paintPremium() {
+    const list = document.querySelector('#premModal .prem-list').outerHTML, plans = credits.plans?.length;
+    const how = '<button class="link-btn" type="button" data-prem-how>How each one works</button>';
+    $('viewer').innerHTML = `<div class="about-page market">${premiumUi ? `<h2>Custom slide show</h2><p>Tick any mix of albums, collections, teams and favorites, and play them as one show.</p><p><button class="btn primary" type="button" data-tool="slideshow">Choose what to play</button></p>
+      <h2>Season recap</h2><p>A highlight show of a team, your favorites or a collection, with photos from across the season and title cards.</p><p><button class="btn primary" type="button" data-tool="recap">Make a season recap</button></p>
+      <h2>What Premium includes</h2>${list}<p>The other tools are in the albums and on each open photo. ${how}</p>`
+      : `<h2>What Premium includes</h2>${list}<p class="hint">${plans ? 'An Unlimited subscription includes all of this, and removes the watermark from the photos you view on the site.' : "Photos you view on the site still show the watermark. The original files you download don't."}</p>
+      <p><button class="btn primary" type="button" data-prem-ask>${plans ? 'Get Unlimited' : 'Ask about Premium'}</button></p><p>${how}</p>`}</div>`;
+  }
+  $('viewer').addEventListener('click', (e) => {
+    if (!aboutOpen || pageKey !== 'premium') return;
+    const tool = e.target.closest('[data-tool]');
+    if (tool) premiumTool(tool.dataset.tool);
+    else if (e.target.closest('[data-prem-how]')) openAbout(true, 'howto');
+    else if (e.target.closest('[data-prem-ask]')) { if (credits.plans?.length) openBuy(''); else askPremium(); }
+  });
   function openPremium() {
     closeBuy();
     if (credits.plans?.length) $('premNote').textContent = 'An Unlimited subscription includes all of this, and removes the watermark from the photos you view on the site.';
@@ -3169,9 +3252,9 @@
   });
   function askPremium() {
     if (lbIndex >= 0) closeLightbox();
-    if (!$('helpSubject').value) $('helpSubject').value = 'Premium';
-    openHelp();
-    $('helpMessage').focus();
+    helpDraft.subject ||= 'Premium';
+    if ($('helpSubject')) $('helpSubject').value = helpDraft.subject;
+    openHelp('helpMessage');
   }
   $('premHow').addEventListener('click', () => { closePremium(); if (lbIndex >= 0) closeLightbox(); openAbout(true, 'howto'); });
   $('buyClose').addEventListener('click', closeBuy);
@@ -3181,11 +3264,12 @@
 
   // Back from Stripe: /?paid=<session id>&r=<where they were>
   const payReturn = (() => {
-    const sp = new URLSearchParams(location.search);
-    if (sp.has('subscription')) { history.replaceState(null, '', '/' + location.hash); return { manage: true }; } // back from Stripe's customer page
+    if (HOME) return null; // not signed in yet
+    const sp = new URLSearchParams(location.search), there = newUi ? '#market' : ''; // on /view something has to be open
+    if (sp.has('subscription')) { history.replaceState(null, '', PAGE + (location.hash || there)); return { manage: true }; } // back from Stripe's customer page
     if (!sp.has('paid')) return null;
     const out = { id: sp.get('paid') };
-    history.replaceState(null, '', PAGE + (sp.get('r') || location.hash || ''));
+    history.replaceState(null, '', PAGE + (sp.get('r') || location.hash || there));
     return out;
   })();
   async function finishPayReturn() {
@@ -3209,14 +3293,14 @@
   function openAlerts() {
     alertsUi ||= window.PtpAlerts?.create({ esc, notice, sendJson, valuesOf, FACETS, openMulti, paintMulti,
       links: () => links, teams: () => teamsInfo.teams, me: () => $('visitorEmail').textContent || 'your email address',
-      closed: () => { if (newUi && !current && !aboutOpen) location.replace('/new#settings'); } }); // opened from there
+      closed: () => { if (newUi && !current && !aboutOpen) location.replace('/#settings'); } }); // opened from there
     alertsUi?.open();
   }
   function setupSettings(me) {
     ownSettings = Boolean(me.verified && me.email && !me.staff && !me.admin);
-    if (!ownSettings || newUi) return; // /new has a settings page, which links to these
+    if (!ownSettings || newUi) return; // the start page has a settings page, which links to these
     const a = $('settingsLink');
-    a.href = '/#alerts'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
+    a.href = '/classic#alerts'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
     a.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (links.length) openAlerts(); });
   }
   // From the link in an alert email.
@@ -3230,43 +3314,49 @@
   function setVisitor(email) {
     $('visitorEmail').textContent = email || '';
     $('visitorBox').hidden = !email;
-    $('helpOpen').hidden = !email;
+    if ($('helpOpen')) $('helpOpen').hidden = !email;
   }
 
-  // ------------------------------------------------------------ help form (emails the site owner)
-  function openHelp() {
-    $('helpFrom').textContent = $('visitorEmail').textContent;
-    $('helpError').textContent = '';
-    $('helpModal').hidden = false;
-    $('helpSubject').focus();
+  // ------------------------------------------------------------ the help form (emails the site owner)
+  // It is a tab of the Help page. What was typed stays while the site is open.
+  const helpDraft = { subject: '', message: '' };
+  function openHelp(focus = 'helpSubject') {
+    if (pageKey !== 'contact' || !aboutOpen) openAbout(true, 'contact').then(() => $(focus)?.focus()); else $(focus)?.focus();
   }
-  const closeHelp = () => { $('helpModal').hidden = true; };
-  $('helpOpen').addEventListener('click', openHelp);
-  $('helpClose').addEventListener('click', closeHelp);
-  $('helpModal').addEventListener('click', (e) => { if (e.target === $('helpModal')) closeHelp(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('helpModal').hidden) closeHelp(); });
-  $('helpForm').addEventListener('submit', async (e) => {
+  function helpCard() {
+    const me = $('visitorEmail').textContent;
+    return me ? `<section class="help-card" aria-labelledby="helpTitle"><h2 id="helpTitle">Send a message</h2>
+      <p>We'll reply to <strong>${esc(me)}</strong>.</p>
+      <form id="helpForm"><label for="helpSubject">Subject</label><input type="text" id="helpSubject" maxlength="150" required value="${esc(helpDraft.subject)}">
+        <label for="helpMessage">Message</label><textarea id="helpMessage" rows="5" maxlength="5000" required>${esc(helpDraft.message)}</textarea>
+        <button class="btn primary" type="submit" id="helpSend">Send</button></form>
+      <div class="error" id="helpError" role="alert"></div></section>` : '<div class="notice"><p>Sign in with your email to send a message.</p></div>';
+  }
+  $('helpOpen')?.addEventListener('click', () => { if (!aboutOpen || !HELP_TABS[pageKey]) openAbout(true, 'faq'); });
+  $('viewer').addEventListener('input', (e) => { if (e.target.id === 'helpSubject') helpDraft.subject = e.target.value; else if (e.target.id === 'helpMessage') helpDraft.message = e.target.value; });
+  $('viewer').addEventListener('submit', async (e) => {
+    if (e.target.id !== 'helpForm') return;
     e.preventDefault();
-    const btn = $('helpSend');
-    $('helpError').textContent = '';
+    const form = e.target, btn = form.querySelector('button'), error = form.nextElementSibling;
+    error.textContent = '';
     btn.disabled = true; btn.textContent = 'Sending…';
     try {
-      const r = await fetch('/api/help', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject: $('helpSubject').value, message: $('helpMessage').value }) });
+      const r = await fetch('/api/help', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(helpDraft) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Your message could not be sent. Please try again.');
-      $('helpForm').reset();
-      closeHelp();
+      helpDraft.subject = helpDraft.message = '';
+      form.reset(); for (const x of form.querySelectorAll('input, textarea')) x.value = '';
+      document.activeElement?.blur(); // puts a phone's keyboard away
       notice("Thanks! Your message was sent. We'll reply by email.");
     } catch (err) {
-      $('helpError').textContent = err.message;
+      error.textContent = err.message;
     } finally {
       btn.disabled = false; btn.textContent = 'Send';
     }
   });
   $('visitorLogout').addEventListener('click', async () => {
     await Promise.all([fetch('/api/visitor/logout', { method: 'POST' }), fetch('/api/user/logout', { method: 'POST' })]);
-    try { sessionStorage.removeItem('ptp_role_skip'); } catch { /* private mode */ }
+    try { sessionStorage.removeItem('ptp_role_skip'); sessionStorage.removeItem('ptp_shares_asked'); } catch { /* private mode */ }
     location.hash = '';
     location.reload();
   });

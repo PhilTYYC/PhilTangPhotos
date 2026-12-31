@@ -140,8 +140,8 @@ async function requireTagger(c, next) {
   return c.json({ error: 'Only power users and admins can tag teams.' }, 403);
 }
 
-// Every API request: settings (one D1 read) and who is asking.
-app.use('/api/*', async (c, next) => {
+// Every API request, and the main page: settings (one D1 read) and who is asking.
+for (const path of ['/', '/api/*']) app.use(path, async (c, next) => {
   currentSign = signFor(c.env);
   const settings = await loadSettings(c.env);
   c.set('settings', settings);
@@ -1809,9 +1809,23 @@ app.get('/api/about/images/:name', async (c) => {
   return new Response(obj.body, { headers: { 'Content-Type': obj.httpMetadata?.contentType || 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' } });
 });
 
+// ---------------------------------------------------------------- the main page
+// Signed in: the start page (index.html). Everyone else, search engines too: classic.html, which introduces the site and
+// confirms the email. Albums and pages opened from the start page are at /view, the older one-page site at /classic: both classic.html.
+const htmlFile = (c, path) => c.env.ASSETS.fetch(new Request(new URL(path, c.req.url), c.req.raw));
+async function mainPage(c, signedIn) {
+  const file = await htmlFile(c, signedIn ? '/' : '/classic'), r = new Response(file.body, file);
+  r.headers.set('Cache-Control', 'private, no-cache');
+  return r;
+}
+app.get('/', (c) => mainPage(c, c.get('isAdmin') || c.get('visitor')));
+app.get('/view', (c) => htmlFile(c, '/classic'));
+app.get('/new', (c) => c.redirect('/')); // where the start page was tried out
+
 app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
 app.onError((err, c) => {
   console.error(err);
+  if (c.req.path === '/') return mainPage(c, false);
   return c.json({ error: 'Something went wrong.' }, 500);
 });
 

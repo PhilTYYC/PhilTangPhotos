@@ -15,18 +15,20 @@ export const DEFAULT_HOWTO = `
 <p>Your downloads, favorites and collections belong to your email address, not to the device. Sign in with the same address on your phone and computer to see them on both.</p>
 
 <h2>Finding photos</h2>
+<h3>Choose your events</h3>
+<p>The first time, pick the events you like, such as rugby or wrestling. Those come first on the main screen, in large tiles. You can narrow them to the categories or teams you follow. To change them later, press the settings button (the gear) at the top right.</p>
 <h3>Browse the albums</h3>
-<p>Albums are listed by year. Press a year or group to open it, then press an album. Folders inside an album open the same way, and the path above the photos takes you back.</p>
-<p>On a phone, the list is folded away so you can see the page. Tap the thin bar at the top, <b>Browse albums</b> on the first screen, to open it. It folds away again when you open an album.</p>
-<h3>See the latest albums</h3>
-<p>The first screen shows the three newest albums, by event date. Press one to open it. Press the site name at the top to come back to that screen.</p>
-<h3>Filter the list</h3>
-<p>Open <b>Filters</b> above the list. You can search by name, place or event, choose a date range, and pick an event type, category, league, team, location or city. Category, team, location and file type let you tick more than one. <b>Clear all</b> shows every album again.</p>
-<p><b>File type</b> shows only photos, videos or other kinds of file inside the album you open.</p>
-<h3>See all the photos of one team</h3>
-<p>Pick a team in the filters. <b>Tagged photos</b> for that team appears below the albums, with photos from every album that have been tagged with it.</p>
+<p>Press an event to see its albums, newest first, then press an album. Folders inside an album open the same way. The path above the photos takes you back, and so does your browser's Back button. Press the site name at the top to come back to the main screen.</p>
+<h3>Search</h3>
+<p>Type in the search bar at the top. Every word has to match, in the name, team, place, event or category: <b>saracens mens calgary</b>. Use <b>or</b> for a choice: <b>saracens men or women calgary</b>.</p>
+<h3>Filter the albums</h3>
+<p>Press the filter button beside the search bar to choose a date range, event, category, team, league, location or city. You can tick more than one.</p>
+<h3>See all photos of one team</h3>
+<p>Search for the team, or tick it in the filters. When photos have been tagged with that team, <b>Tagged photos</b> appears above the albums. It shows them together, from every album.</p>
+<h3>Show only photos or only videos</h3>
+<p>Open the album and press <b>File type</b> above the photos (the funnel button on a phone). It appears when the album has more than one type of file.</p>
 <h3>Open a locked album</h3>
-<p>An album with a lock needs a password. Type it once and the album stays open on that device. If you don't have the password, ask your team or school, or use the Help button.</p>
+<p>An album with a lock needs a password. Type it once and the album stays open on that device. If you don't have the password, ask your team or school, or send a message from the <b>Help</b> page.</p>
 
 <h2>Looking at photos and videos</h2>
 <h3>Open a photo or video</h3>
@@ -43,7 +45,7 @@ export const DEFAULT_HOWTO = `
 <h3>How downloads are counted</h3>
 <p>The number at the top shows how many downloads you have left. Each photo or video uses one. Downloading the same file again is free.</p>
 <h3>Buy more downloads</h3>
-<p>Press <b>Marketplace</b> below the albums to see everything you can buy, or press the number of downloads at the top. Then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
+<p>Press <b>Marketplace</b> at the bottom to see everything you can buy, or press the number of downloads at the top. Then choose a pack. You pay by card, Apple Pay or Google Pay on Stripe's secure page, and the downloads are added when you come back.</p>
 <p>Premium members have unlimited downloads. If the top says <b>Unlimited downloads</b>, you don't need to buy any.</p>
 
 <h3>Support an organization</h3>
@@ -53,10 +55,10 @@ export const DEFAULT_HOWTO = `
 <h2>Favorites and collections</h2>
 <p>A collection is your own named set of photos and videos, such as "Grad video". It can hold files from many albums. The photos also stay in their albums.</p>
 <h3>Favorites, your built-in collection</h3>
-<p>Everyone has a <b>Favorites</b> collection. It is always first, right below the albums, and it can't be renamed or deleted. The quickest way to add to it is the star on any photo or video. Press the star again to take the photo out.</p>
+<p>Everyone has a <b>Favorites</b> collection. It is always first on the <b>Favorites</b> screen, which opens from the star at the bottom left, and it can't be renamed or deleted. The quickest way to add to it is the star on any photo or video. Press the star again to take the photo out.</p>
 <p>Favorites can't be shared or hold sub collections. To share what is in it, open Favorites, press <b>Select</b> and <b>Select all</b>, press <b>Collection…</b>, choose <b>New collection…</b>, then share that one.</p>
 <h3>Make a collection</h3>
-<p>Press <b>New collection</b> below the albums and give it a name. You can also make one while adding a photo.</p>
+<p>Open <b>Favorites</b> at the bottom, press <b>Add new collection</b> and give it a name. You can also make one while adding a photo.</p>
 <h3>Add one photo</h3>
 <p>Press the list button beside the star, then tick one or more collections. Favorites is at the top of the list. Untick one to take the photo out.</p>
 <h3>Add many photos at once</h3>
@@ -82,7 +84,7 @@ export const DEFAULT_HOWTO = `
 <h2>Emails about new albums and news</h2>
 <h3>Subscribe</h3>
 <ol>
-<li>Press the settings button (the gear) at the top right.</li>
+<li>Press the settings button (the gear) at the top right, then <b>Email subscriptions</b>.</li>
 <li>For general announcements, tick <b>Email me news and announcements</b>.</li>
 <li>For new albums, choose event types, categories, leagues or teams, then press <b>Subscribe</b>. If you choose nothing, you hear about every new album.</li>
 </ol>
@@ -91,7 +93,7 @@ export const DEFAULT_HOWTO = `
 <p>Open the same window and press <b>Change</b> or <b>Remove</b>. Every email also has a link that turns them off.</p>
 
 <h2>Premium features</h2>
-<p>Premium gives you unlimited downloads and everything in this section. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, press <b>Premium</b> below the albums, then <b>Ask about Premium</b>.</p>
+<p>Premium gives you unlimited downloads and everything in this section. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, press <b>What is Premium?</b> at the end of the main screen.</p>
 <ul>
 <li>Premium alone keeps the watermark on the photos shown on the site, and in slide shows. With your own Unlimited account the watermark is gone there too.</li>
 <li>Unlimited downloads that come with a school or organization email cover downloads only, not Premium features.</li>
@@ -105,9 +107,9 @@ export const DEFAULT_HOWTO = `
 </ol>
 <p>Folders inside the open one are included. Videos always play to the end. On a computer, the space bar pauses, the arrow keys move, and F fills the screen.</p>
 <h3>Make a custom slide show (Premium)</h3>
-<p>Press <b>Custom slide show</b> below the albums. Tick any mix of albums, collections, teams and favorites, then start it. The filters help you find albums, and what you ticked stays ticked.</p>
+<p>Press <b>Custom slide show</b> on the main screen. Tick any mix of albums, collections, teams and favorites, then start it. The filters help you find albums, and what you ticked stays ticked.</p>
 <h3>Play a season recap (Premium)</h3>
-<p>Press <b>Season recap</b> below the albums. Choose a team, your favorites or a collection, the months, and a length of 20, 40 or 80 photos. The site picks photos from across the season and adds title cards. You can change the title and include a few videos.</p>
+<p>Press <b>Season recap</b> on the main screen. Choose a team, your favorites, a collection or <b>All teams</b>. Narrow it to an event type, one or more categories, and the months if you like, then pick a length of 20, 40 or 80 photos. The site picks photos from across the season and adds title cards. You can change the title and include a few videos.</p>
 <h3>Edit a photo (Premium)</h3>
 <p>Open a photo and press <b>Edit and download</b> (the sliders button). You can:</p>
 <ul>
@@ -163,7 +165,7 @@ export const DEFAULT_HOWTO = `
 
 <h2>Getting help</h2>
 <h3>Send a message</h3>
-<p>Press the question mark at the top, write your message and press <b>Send</b>. The reply comes to the email address you signed in with.</p>
+<p>Open <b>Help</b>, pick the <b>Send a message</b> tab, write your message and press <b>Send</b>. The reply comes to the email address you signed in with.</p>
 <h3>If photos don't load</h3>
 <p>Reload the page, or wait a moment and try again. If it keeps happening, try another browser or device, then send a message that says which album it is.</p>
 <h3>Ask for a photo to be taken down</h3>

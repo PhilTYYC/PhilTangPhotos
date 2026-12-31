@@ -535,7 +535,7 @@
           const folder = x.path.slice(0, x.path.lastIndexOf('/')), h = new URLSearchParams({ a: x.linkId, ...(folder ? { p: folder } : {}), f: x.path });
           n = document.createElement('div'); n.className = 'fc-tile'; n.dataset.key = x.key;
           n.innerHTML = `<label><span class="thumb"><img alt="" loading="lazy" draggable="false"></span><input type="checkbox" aria-label="Select ${esc(x.name)}"></label>
-            <a href="/#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
+            <a href="${location.pathname === '/classic' ? '/classic' : '/view'}#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
           setPic(n, x);
         }
         n.querySelector('input').checked = ticked.has(x.key);

@@ -3,28 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Phil Tang Photos · Sports Photography by Philip Tang, Calgary</title>
-  <!-- For search engines and link previews. If the Instagram/Facebook accounts in admin change, update sameAs below too. -->
+  <title>Phil Tang Photos</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#111214">
   <meta name="description" content="Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.">
   <link rel="canonical" href="https://philtangphotos.ca/">
-  <meta name="author" content="Philip Tang">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Phil Tang Photos">
-  <meta property="og:title" content="Phil Tang Photos · Sports Photography in Calgary">
-  <meta property="og:description" content="Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.">
-  <meta property="og:url" content="https://philtangphotos.ca/">
-  <meta property="og:image" content="https://philtangphotos.ca/og-image.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Phil Tang Photos: sports photography, Calgary, Alberta">
-  <meta property="og:locale" content="en_CA">
-  <meta name="twitter:card" content="summary_large_image">
-  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://philtangphotos.ca/#site", "url": "https://philtangphotos.ca/", "name": "Phil Tang Photos", "alternateName": ["PhilTangPhotos", "Philip Tang Photography"], "publisher": {"@id": "https://philtangphotos.ca/#phil"}, "inLanguage": "en-CA"}, {"@type": "Person", "@id": "https://philtangphotos.ca/#phil", "name": "Philip Tang", "alternateName": "Phil Tang", "jobTitle": "Sports photographer", "url": "https://philtangphotos.ca/", "address": {"@type": "PostalAddress", "addressLocality": "Calgary", "addressRegion": "AB", "addressCountry": "CA"}, "knowsAbout": ["Sports photography", "Rugby", "Football", "Wrestling", "Basketball", "Soccer", "Volleyball", "Event photography"], "sameAs": ["https://www.instagram.com/phil_tang_photos"]}, {"@type": "ProfessionalService", "@id": "https://philtangphotos.ca/#business", "name": "Phil Tang Photos", "url": "https://philtangphotos.ca/", "image": "https://philtangphotos.ca/og-image.png", "description": "Sports photography by Philip (Phil) Tang in Calgary, Alberta: rugby, football, wrestling, basketball, soccer, volleyball and more, from high school and club games and events.", "founder": {"@id": "https://philtangphotos.ca/#phil"}, "areaServed": [{"@type": "City", "name": "Calgary"}, {"@type": "AdministrativeArea", "name": "Alberta"}], "address": {"@type": "PostalAddress", "addressLocality": "Calgary", "addressRegion": "AB", "addressCountry": "CA"}, "sameAs": ["https://www.instagram.com/phil_tang_photos"]}]}</script>
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <script>
+  // Albums, collections and pages are at /view. Links from before that (in emails, bookmarks and messages) start with /#,
+  // and Stripe comes back here too: pass them on.
+  window.ptpForward = function () {
+    var q = location.search, h = location.hash, to = '';
+    if (/^\?in=1$/.test(q)) { history.replaceState(null, '', '/' + h); q = ''; } // just signed in
+    if (/[?&](paid|subscription)=/.test(q)) { try { to = sessionStorage.getItem('ptp_ui') === 'classic' ? '/classic' : '/view'; } catch (e) { to = '/view'; } to += q + h; }
+    else if (/^#((a|list)=|team=[^&]*&f=|(favorites|alerts|about|faq|help|howto|contact|market|partners|sponsors|terms|premium|slideshow|recap)$)/.test(h)) to = '/view' + h;
+    if (to) location.replace(to);
+    return Boolean(to);
+  };
+  window.ptpForward();
+  </script>
   <script>
   // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
   // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
@@ -47,311 +46,22 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <script>if (/[?&]ui=new\b/.test(location.search)) document.documentElement.classList.add('from-new');</script>
-  <link rel="stylesheet" href="/styles.css?v=fc7796d22c" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=18823b522e" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/new.css?v=c7c2114792" onerror="ptpRetry(this)">
 </head>
-<body>
+<body class="nu">
   <header class="site-header">
     <h1><a href="/">Phil Tang <span>Photos</span></a></h1>
-    <nav>
-      <span id="visitorBox" class="visitor" hidden>
+    <nav><span id="visitorBox" class="visitor" hidden>
         <span class="visitor-line"><span id="visitorEmail"></span> · <button class="link-btn" id="visitorLogout" type="button">Not you?</button></span>
-        <button id="creditsChip" class="credits-chip" type="button" hidden></button>
-      </span>
-      <button id="helpOpen" class="settings-link help-link" type="button" aria-label="Help" title="Help" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4.1"/><path d="M12 17.6h.01"/></svg></button>
-      <a href="/admin" id="settingsLink" class="settings-link" aria-label="Admin settings" title="Admin settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
-    </nav>
+        <a id="creditsChip" class="credits-chip" href="/view#market" hidden></a>
+      </span><a class="settings-link" id="settingsLink" href="#settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a></nav>
   </header>
-
-  <main class="layout">
-    <!-- bottom-left: filters + links -->
-    <aside class="left" id="leftPane">
-      <!-- phones: when the pane is hidden, this thin bar shows the selected album; tap to show the pane again -->
-      <button class="pane-bar" id="paneBar" type="button" aria-controls="leftPane" aria-expanded="false">
-        <span class="pane-bar-caret" aria-hidden="true">▾</span><span id="paneBarText"></span>
-      </button>
-      <section class="filters" id="filtersPanel" aria-label="Filters">
-        <div class="filters-head">
-          <button class="filters-toggle" id="filtersToggle" type="button" aria-controls="filtersBody" aria-expanded="true">
-            <span class="caret" aria-hidden="true"></span><span class="label">Filters</span><span class="filter-count" id="filterCount"></span>
-          </button>
-          <span class="filters-actions">
-            <button class="link-btn" id="clearFilters" type="button" disabled>Clear all</button>
-            <button class="link-btn mobile-only" id="hidePane" type="button" aria-controls="leftPane" aria-expanded="true" hidden>Hide ▴</button>
-          </span>
-        </div>
-        <div class="filters-body" id="filtersBody">
-        <div class="row">
-          <label for="fSearch">Search</label>
-          <input type="text" id="fSearch" placeholder="Name, place, event…">
-        </div>
-        <div class="row">
-          <label for="fFrom">Date range</label>
-          <div class="month-range">
-            <select id="fFrom" aria-label="From month"></select>
-            <span>to</span>
-            <select id="fTo" aria-label="To month"></select>
-          </div>
-        </div>
-        <div class="row">
-          <label for="fEventType">Event type</label>
-          <select id="fEventType"></select>
-        </div>
-        <div class="row">
-          <label for="fEventSubType">Event category</label>
-          <button type="button" class="ms-btn" id="fEventSubType"></button>
-        </div>
-        <div class="row">
-          <label for="fLeague">League</label>
-          <select id="fLeague"></select>
-        </div>
-        <div class="row">
-          <label for="fTeam">Team</label>
-          <button type="button" class="ms-btn" id="fTeam"></button>
-        </div>
-        <div class="row">
-          <label for="fLocation">Location</label>
-          <button type="button" class="ms-btn" id="fLocation"></button>
-        </div>
-        <div class="row">
-          <label for="fCity">City</label>
-          <select id="fCity"></select>
-        </div>
-        <div class="row">
-          <label for="fFileType">File type</label>
-          <button type="button" class="ms-btn" id="fFileType" title="Show only these kinds of file in the album you open"></button>
-        </div>
-        </div>
-      </section>
-      <div class="count" id="count"></div>
-      <ul class="link-list" id="linkList"></ul>
-    </aside>
-
-    <!-- bottom-right: Dropbox viewer -->
-    <section class="right" aria-label="Viewer">
-      <div class="viewer-bar" id="viewerBar" hidden>
-        <h2 id="viewerTitle"></h2>
-        <div class="spacer"></div>
-        <label class="hide-tagged-opt" id="hideTaggedWrap" title="Hide photos that already have team tags, to see what's left to tag" hidden><input type="checkbox" id="hideTagged"><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4h9a1 1 0 0 1 1 1v9M17 17l-3.6 3.6a1.5 1.5 0 0 1-2.1 0l-7.9-7.9a1.5 1.5 0 0 1 0-2.1L7 7"/><path d="M3 3l18 18"/></svg> <span class="lbl">Hide tagged</span> <span class="hide-tagged-n" id="hideTaggedN"></span></label>
-        <button type="button" class="btn" id="listShare" title="Share this collection with someone" hidden><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg><span class="lbl">Share</span></button>
-        <button type="button" class="btn" id="listRename" title="Rename this collection" hidden><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg><span class="lbl">Rename</span></button>
-        <button type="button" class="btn danger" id="listDelete" title="Delete this collection" hidden><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg><span class="lbl">Delete</span></button>
-        <button type="button" class="btn face-btn" id="faceBtn" title="Find a person or team in this album" hidden><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5"/><circle cx="10.5" cy="8.3" r="2"/><path d="M6.8 14a3.8 3.8 0 0 1 7.4 0"/></svg><span class="lbl">Find person</span></button>
-        <button type="button" class="btn slide-btn" id="slideBtn" title="Play these photos and videos as a slide show"><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M10 7.8v5.4l4.5-2.7zM8 21h8"/></svg><span class="lbl">Slide show</span></button>
-        <button type="button" class="btn select-btn" id="selectBtn" aria-pressed="false" title="Select several files at once" hidden><svg class="ic off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10M8.5 11l3.5 3.5L21 5.5"/></svg><svg class="ic on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="lbl">Select</span></button>
-        <label class="per-row" title="Pictures per row">Per row <select id="perRow"><option value="">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
-      </div>
-      <nav class="crumbs" id="crumbs" hidden></nav>
-      <div class="viewer-body" id="viewer">
-        <div class="placeholder"><div><div class="big">PHOTOS</div><p>Pick an album to view it here.</p>
-          <!-- Also what search engines read: the albums themselves only load after sign-in. -->
-          <section class="site-intro" aria-label="About this site">
-            <h2>Sports photography by Philip Tang</h2>
-            <p>Phil Tang Photos is the work of Calgary photographer Philip (Phil) Tang: high school and club sports across Calgary
-              and Alberta, including rugby, football, wrestling, basketball, soccer, volleyball, field hockey, lacrosse, track and field,
-              cross country and hockey, plus school bands, banquets and other events.</p>
-            <p>Players, families, schools and teams can browse the albums, save favorites, tag their teams and download photos.</p>
-          </section>
-        </div></div>
-      </div>
-    </section>
-  </main>
-
-  <!-- admin: several files selected in an album -->
-  <div class="bulk-bar" id="bulkBar" role="toolbar" aria-label="Selected files" hidden>
-    <span class="bulk-count" id="bulkCount">0 selected</span>
-    <button type="button" class="link-btn" id="bulkAll">Select all</button>
-    <button type="button" class="link-btn" id="bulkNone">Clear</button>
-    <span class="spacer"></span>
-    <button type="button" class="btn" id="bulkColl" aria-haspopup="dialog" hidden>Collection…</button>
-    <button type="button" class="btn" id="bulkRemove" hidden>Remove from collection</button>
-    <button type="button" class="btn" id="bulkLook" title="Use one look on every selected photo" hidden>Apply look…</button>
-    <button type="button" class="btn" id="bulkCal" title="Make a printable calendar from the selected photos" hidden>Calendar…</button>
-    <button type="button" class="btn primary" id="bulkTeams" aria-haspopup="dialog" disabled>Teams…</button>
-    <button type="button" class="btn" id="bulkDone">Done</button>
-    <div class="tag-picker bulk-picker" id="bulkPicker" role="dialog" aria-label="Teams for the selected files" hidden>
-      <input type="text" id="bulkSearch" placeholder="Search teams" autocomplete="off" spellcheck="false" aria-label="Search teams">
-      <div class="tp-err" id="bulkErr" role="alert" hidden></div>
-      <div class="tp-list" id="bulkList" role="group" aria-label="Teams"></div>
-      <div class="tp-foot"><span id="bulkHint">Tick a team to add it to every selected file; untick to remove it.</span></div>
-    </div>
-  </div>
-
-  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Preview">
-    <div class="lb-bar">
-      <span class="lb-name" id="lbName"></span>
-      <span class="lb-meta"><span id="lbPos"></span><span class="lb-size" id="lbSize"></span></span>
-      <button class="btn icon-btn lb-fav" id="lbFav" type="button" aria-pressed="false" aria-label="Add to favorites" title="Add to favorites"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg></button>
-      <button class="btn icon-btn" id="lbList" type="button" aria-label="Add to a collection" title="Add to a collection" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h7M4 18h7M17 12v8M13 16h8"/></svg></button>
-      <button class="btn icon-btn" id="lbShare" type="button" aria-label="Share link" title="Share link"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg></button>
-      <button class="btn icon-btn" id="lbFace" type="button" aria-label="Find a person or team" title="Find this person or team in other photos" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5"/><circle cx="10.5" cy="8.3" r="2"/><path d="M6.8 14a3.8 3.8 0 0 1 7.4 0"/></svg></button>
-      <button class="btn icon-btn" id="lbMake" type="button" aria-label="Make a phone wallpaper" title="Make a phone wallpaper" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></button>
-      <button class="btn lb-prem" id="lbPrem" type="button" aria-label="Edit, slide shows and more with Premium" title="Edit, slide shows and more with Premium" hidden><span aria-hidden="true">💎</span><span class="lb-prem-text">Edit with Premium</span></button>
-      <button class="btn icon-btn" id="lbEdit" type="button" aria-label="Edit and download" title="Edit and download" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
-      <a class="btn icon-btn" id="lbDownload" aria-label="Download" title="Download"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></a>
-      <button class="btn icon-btn" id="lbClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
-    </div>
-    <div class="lb-stage" id="lbStage">
-      <button class="lb-nav lb-prev" id="lbPrev" type="button" aria-label="Previous">‹</button>
-      <button class="lb-nav lb-next" id="lbNext" type="button" aria-label="Next">›</button>
-      <div class="lb-toast" id="lbToast" role="status" aria-live="polite"></div>
-    </div>
-    <!-- team tags for the photo on screen -->
-    <div class="lb-tags" id="lbTags" aria-label="Teams in this photo"></div>
-    <div class="tag-picker" id="tagPicker" role="dialog" aria-label="Teams in this photo" hidden>
-      <input type="text" id="tagSearch" placeholder="Search teams" autocomplete="off" spellcheck="false" aria-label="Search teams">
-      <div class="tp-err" id="tagErr" role="alert" hidden></div>
-      <div class="tp-list" id="tagList" role="group" aria-label="Teams"></div>
-      <div class="tp-foot"><span id="tagCount"></span><button type="button" class="btn small" id="tagDone">Done</button></div>
-    </div>
-  </div>
-
-  <!-- email gate: shown until the visitor verifies their email -->
-  <div class="gate" id="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle" hidden>
-    <div class="gate-card">
-      <div class="gate-brand">Phil Tang <span>Photos</span></div>
-      <div id="gateEmailStep">
-        <h2 id="gateTitle">Enter your email to view the photos</h2>
-        <p id="gateIntro">We'll send you a 6-digit code to confirm it's you. You'll only need to do this once on this device.</p>
-        <form id="gateEmailForm">
-          <label for="gateEmail">Email</label>
-          <input type="email" id="gateEmail" autocomplete="email" required maxlength="254" placeholder="you@example.com">
-          <button class="btn primary" type="submit" id="gateSend">Send code</button>
-        </form>
-      </div>
-      <div id="gateCodeStep" hidden>
-        <h2>Check your email</h2>
-        <p>We sent a code to <strong id="gateSentTo"></strong>. It expires in 10 minutes.</p>
-        <form id="gateCodeForm">
-          <label for="gateCode">6-digit code</label>
-          <input type="text" id="gateCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="••••••">
-          <button class="btn primary" type="submit" id="gateVerify">View photos</button>
-        </form>
-        <p class="gate-junk">Didn't get it? It can take a minute. Check your <b>Junk</b> or <b>Spam</b> folder, then try sending it again.</p>
-        <div class="gate-links">
-          <button class="link-btn" type="button" id="gateResend">Resend code</button>
-          <button class="link-btn" type="button" id="gateChange">Use a different email</button>
-        </div>
-      </div>
-      <!-- power users and listed admins: choose a password after confirming their email -->
-      <div id="gatePwStep" hidden>
-        <h2>Choose a password</h2>
-        <p>You'll sign in with <strong id="gatePwEmail"></strong> and this password to use your <span id="gatePwRole"></span> tools.</p>
-        <form id="gatePwForm">
-          <input type="email" id="gatePwUser" autocomplete="username" hidden>
-          <label for="gatePw">Password</label>
-          <div class="pw-field"><input type="password" id="gatePw" autocomplete="new-password" required maxlength="200"><button type="button" class="pw-eye" data-eye="gatePw" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div>
-          <ul class="pw-rules" id="gatePwRules" aria-live="polite">
-            <li data-rule="len">At least 12 characters</li>
-            <li data-rule="mix">Three of: lowercase, capitals, numbers, symbols</li>
-            <li data-rule="name">Doesn't contain your email name</li>
-            <li data-rule="common">No common words, sequences or long repeats</li>
-          </ul>
-          <label for="gatePw2">Type it again</label>
-          <div class="pw-field"><input type="password" id="gatePw2" autocomplete="new-password" required maxlength="200"><button type="button" class="pw-eye" data-eye="gatePw2" aria-label="Show password" aria-pressed="false" title="Show password"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.5 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg></button></div>
-          <div class="pw-match" id="gatePwMatch" aria-live="polite"></div>
-          <button class="btn primary" type="submit" id="gatePwSave" disabled>Save password</button>
-        </form>
-      </div>
-      <div id="gateBlockedStep" hidden>
-        <h2>Access turned off</h2>
-        <p id="gateBlockedMsg"></p>
-      </div>
-      <div class="error" id="gateError" role="alert"></div>
-      <div class="gate-links gate-skip" id="gateSkipRow" hidden><button class="link-btn" type="button" id="gateSkip">Not now, just browse the photos</button></div>
-    </div>
-  </div>
-
-  <div class="gate buy" id="buyModal" role="dialog" aria-modal="true" aria-labelledby="buyTitle" hidden>
-    <div class="gate-card">
-      <button class="buy-close" id="buyClose" type="button" aria-label="Close" title="Close">×</button>
-      <div class="gate-brand">Phil Tang <span>Photos</span></div>
-      <h2 id="buyTitle">Buy downloads</h2>
-      <p id="buyIntro">Each download is the full-resolution original. Downloading a file you've already got again is free.</p>
-      <div id="buyPlan" hidden></div>
-      <div class="buy-packs" id="buyPacks"></div>
-      <p class="buy-prem" id="buyPrem" hidden>Premium members have unlimited downloads. <button class="link-btn" type="button" id="buyPremMore">See what Premium includes</button></p>
-      <p class="hint" id="buyNote"></p>
-      <div class="error" id="buyError" role="alert"></div>
-    </div>
-  </div>
-  <!-- supporting an organization from the Marketplace -->
-  <div class="gate buy" id="supportModal" role="dialog" aria-modal="true" aria-labelledby="supportTitle" hidden>
-    <div class="gate-card">
-      <button class="buy-close" id="supportClose" type="button" aria-label="Close" title="Close">×</button>
-      <div class="gate-brand">Phil Tang <span>Photos</span></div>
-      <h2 id="supportTitle"></h2>
-      <p>Choose an amount, or enter your own.</p>
-      <form id="supportForm" novalidate>
-        <div class="support-amounts" id="supportAmounts" role="group" aria-label="Amount"></div>
-        <label for="supportOwn">Your own amount <span id="supportCur"></span></label>
-        <input type="text" inputmode="decimal" id="supportOwn" maxlength="9" autocomplete="off" placeholder="Other amount">
-        <button class="btn primary" type="submit" id="supportGo" disabled>Continue to payment</button>
-      </form>
-      <div class="error" id="supportError" role="alert"></div>
-      <p class="hint" id="supportNote"></p>
-    </div>
-  </div>
-  <!-- what Premium is, for visitors without it -->
-  <div class="gate buy" id="premModal" role="dialog" aria-modal="true" aria-labelledby="premTitle" hidden>
-    <div class="gate-card">
-      <button class="buy-close" id="premClose" type="button" aria-label="Close" title="Close">×</button>
-      <div class="gate-brand">Phil Tang <span>Photos</span></div>
-      <h2 id="premTitle">What Premium includes</h2>
-      <ul class="prem-list">
-        <li><b>Unlimited downloads</b>, with no packs to buy</li>
-        <li><b>Photo editor:</b> crop, filters, light and colour, auto adjust, background blur</li>
-        <li><b>Slide shows</b> from any mix of albums, and season recaps</li>
-        <li><b>Find a person or team</b> across an album, by face or uniform</li>
-        <li><b>Phone wallpapers</b> and <b>printable calendars</b></li>
-        <li><b>Video clips</b> in slow motion, and photos from a video</li>
-      </ul>
-      <p class="hint" id="premNote">Photos you view on the site still show the watermark. The original files you download don't.</p>
-      <button class="btn primary" type="button" id="premAsk">Ask about Premium</button>
-      <button class="link-btn" type="button" id="premHow">How each one works</button>
-    </div>
-  </div>
-  <!-- terms of use: asked once before downloading -->
-  <div class="gate buy terms" id="termsModal" role="dialog" aria-modal="true" aria-labelledby="termsTitle" hidden>
-    <div class="gate-card">
-      <button class="buy-close" id="termsClose" type="button" aria-label="Close" title="Close">×</button>
-      <h2 id="termsTitle">Terms of use</h2>
-      <p>Please read and agree to these terms to download. You only need to do this once; it counts on all your devices.</p>
-      <div class="terms-text about-page" id="termsText" tabindex="0" role="region" aria-label="Terms of use"></div>
-      <form id="termsForm">
-        <label class="check"><input type="checkbox" id="termsBox"> <span>I have read and agree to the terms of use. I am 18 or older, or my parent or guardian has read them and agrees for me.</span></label>
-        <div class="error" id="termsError" role="alert"></div>
-        <div class="terms-foot"><button class="btn" type="button" id="termsNo">Not now</button><button class="btn primary" type="submit" id="termsYes" disabled>Agree and continue</button></div>
-      </form>
-    </div>
-  </div>
-  <!-- help: a visitor writes to the site owner -->
-  <div class="gate buy help" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
-    <div class="gate-card">
-      <button class="buy-close" id="helpClose" type="button" aria-label="Close" title="Close">×</button>
-      <div class="gate-brand">Phil Tang <span>Photos</span></div>
-      <h2 id="helpTitle">Need help?</h2>
-      <p>Send a message and we'll reply to <strong id="helpFrom"></strong>.</p>
-      <form id="helpForm">
-        <label for="helpSubject">Subject</label>
-        <input type="text" id="helpSubject" maxlength="150" required>
-        <label for="helpMessage">Message</label>
-        <textarea id="helpMessage" rows="7" maxlength="5000" required></textarea>
-        <button class="btn primary" type="submit" id="helpSend">Send</button>
-      </form>
-      <div class="error" id="helpError" role="alert"></div>
-    </div>
-  </div>
+  <main class="nu-main" id="main" tabindex="-1"><p class="nu-note" role="status">Loading albums…</p></main>
+  <noscript>This page needs JavaScript.</noscript>
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
-
-  <script src="/avi.js?v=3ad3375c45" onerror="ptpRetry(this)"></script>
-  <script src="/studio.js?v=821ac49b2e" onerror="ptpRetry(this)"></script>
-  <script src="/faces.js?v=a1be008194" onerror="ptpRetry(this)"></script>
-  <script src="/share.js?v=e7c704e281" onerror="ptpRetry(this)"></script>
-  <script src="/alerts.js?v=efe4f3378a" onerror="ptpRetry(this)"></script>
-  <script src="/signature.js?v=73733d8ff5" onerror="ptpRetry(this)"></script>
-  <script src="/premium.js?v=4f71162148" onerror="ptpRetry(this)"></script>
-  <script src="/new-bar.js?v=31e2d9aa88" onerror="ptpRetry(this)"></script>
-  <script src="/app.js?v=fda4dfdc48" onerror="ptpRetry(this)"></script>
+  <script src="/share.js?v=02440f4439" onerror="ptpRetry(this)"></script>
+  <script src="/new-bar.js?v=40ba12ac66" onerror="ptpRetry(this)"></script>
+  <script src="/new.js?v=99d9c43f99" onerror="ptpRetry(this)"></script>
 </body>
 </html>

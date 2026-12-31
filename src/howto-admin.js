@@ -128,7 +128,7 @@ export const ADMIN_HOWTO = `
 </ol>
 <p>Emails go out a few at a time, up to a daily limit, so a long list can take a while. <b>Stop</b> cancels those that haven't gone out. Only people who asked for news get it.</p>
 <h3>Edit About me, FAQ and How to</h3>
-<p>Open the page on the site and switch from <b>View</b> to <b>Edit</b> at the top. Write, add pictures, then press <b>Save</b>. In How to, end a heading with <b>(Premium)</b> to give it the badge. The list of topics is made from the headings.</p>
+<p>Open the page on the site (FAQ and How to are tabs of <b>Help</b>) and switch from <b>View</b> to <b>Edit</b> at the top. Write, add pictures, then press <b>Save</b>. In How to, end a heading with <b>(Premium)</b> to give it the badge. The list of topics is made from the headings.</p>
 <h3>Change the terms of use</h3>
 <p>Edit the <b>Terms of use</b> page the same way. Tick <b>Visitors must agree before downloading</b> to ask everyone once. When you save a change, you choose whether everyone has to agree again.</p>
 <h3>Show your social media</h3>

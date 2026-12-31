@@ -1,7 +1,7 @@
-/* The trial start page at /new. Colours, header and buttons come from styles.css. */
+/* The start page (index.html). Colours, header and buttons come from styles.css. */
 html:has(body.nu), body.nu { height: auto; min-height: 100%; }
 body.nu .site-header { position: static; } /* on phones it would cover the search bar, which is pinned instead */
-body.nu .site-header nav { gap: 14px; }
+body.nu .site-header nav { gap: 6px; }
 .nu-main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 72px; outline: none; }
 .nu-main h2 { margin: 0 0 14px; font-size: 20px; font-weight: 600; }
 .nu-main h3 { margin: 28px 0 12px; font-size: 15px; font-weight: 600; color: var(--muted); }
@@ -16,6 +16,16 @@ body.nu .site-header nav { gap: 14px; }
 .nu-filter span { position: absolute; top: -6px; right: -6px; min-width: 20px; padding: 1px 5px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
 .nu-filter span:empty { display: none; }
 .nu-count { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+/* main screen: Premium's slide shows; results: a team's tagged photos */
+.nu-prem { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
+.nu-prem .btn, .nu-sec > .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.nu-prem + .nu-sec { margin-top: 24px; }
+.nu-tagged { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.nu-tagged a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); text-decoration: none; }
+.nu-tagged a:hover { border-color: var(--accent); }
+.nu-tagged small { color: var(--muted); }
+.nu .credits-chip { text-decoration: none; }
 
 /* filters: a panel on the right */
 .nu-panel { position: fixed; inset: 0 0 0 auto; width: min(420px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--panel); color: var(--text); overscroll-behavior: contain; }
@@ -55,6 +65,7 @@ html:has(.nu-panel[open]) { overflow: hidden; }
 .nu-album .nu-text small { font-size: 12.5px; }
 
 .nu-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 12px 0 4px; }
+.nu-head + :is(.nu-events, .nu-tip) { margin-top: 16px; }
 .nu-head h2 { margin: 0; font-size: 24px; }
 .nu-back { display: inline-block; padding: 8px 0; font-size: 14px; }
 .nu-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -62,6 +73,16 @@ html:has(.nu-panel[open]) { overflow: hidden; }
 .nu-seg button[aria-pressed=true] { background: var(--panel-2); color: var(--text); font-weight: 600; }
 
 .nu .settings-link[aria-current] { color: var(--accent); }
+.nu-new { padding: 0; font: inherit; text-align: left; cursor: pointer; border-style: dashed; background: transparent; }
+.nu-new .nu-pic { width: 100%; background: transparent; font-size: 40px; }
+.nu-new:hover .nu-pic { color: var(--accent); }
+.nu-name { width: min(400px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
+.nu-name::backdrop { background: rgba(0,0,0,.6); }
+.nu-name h2 { margin: 0 0 14px; font-size: 20px; }
+.nu-name input { width: 100%; min-height: 44px; margin-top: 6px; font-size: 16px; }
+.nu-name .error { margin: 10px 0 0; color: var(--danger); font-size: 14px; }
+.nu-name .error:empty { display: none; }
+.nu-name-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 .nu-set { border-top: 1px solid var(--line); padding: 22px 0; }
 .nu-set h3 { margin: 0 0 8px; font-size: 18px; color: var(--text); }
 .nu-set .btn { display: inline-flex; align-items: center; text-decoration: none; }

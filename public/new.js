@@ -1,4 +1,4 @@
-// The trial start page at /new: visitors pick the events they like, and those come first as large tiles. A tile opens its
+// The start page: visitors pick the events they like, and those come first as large tiles. A tile opens its
 // albums, newest first; an album itself opens on the classic site. The picks are kept on this device.
 (() => {
   'use strict';
@@ -12,7 +12,7 @@
   const write = (store, key, v) => { try { window[store].setItem(key, JSON.stringify(v)); } catch { /* private mode: only for this visit */ } };
 
   // ---- albums. An event is an album's event type (Rugby); a category ("Boys- U18" is "Boys - U18") and teams narrow it down.
-  let links = [], config = {}, clean = false, me = {};
+  let links = [], config = {}, clean = false, me = {}, terms = false, premium = false, tagged = []; // tagged: teams with tagged photos, [{ team, n, words }]
   const eventOf = (l) => String(l.eventType || '').trim() || 'Other';
   const catOf = (l) => String(l.eventSubType || '').trim().replace(/\s+-\s*|\s*-\s+/g, ' - ');
   const teamsOf = (l) => [...new Set((l.teams || []).map((t) => String(t).trim()).filter((t) => t && !/^all\s*teams?$/i.test(t)))];
@@ -62,10 +62,18 @@
     covers.set(id, c); write('sessionStorage', 'ptp_new_covers', Object.fromEntries(covers));
     return c;
   }
+  // Favorites ('fav') and collections: the first few photos in each that can be shown.
+  async function savedPhotos(list) {
+    const files = list === 'fav' ? favorites : await getJson('/api/collections/' + encodeURIComponent(list));
+    return files.filter((f) => f.kind === 'image' && !f.locked && f.path).slice(0, 3).map((f) => ({ id: f.linkId, path: f.path, rev: f.rev }));
+  }
+  async function* choices(box) { // the first of these albums or collections that has a photo
+    if (box.dataset.lists) { for (const l of box.dataset.lists.split(' ')) yield* await savedPhotos(l).catch(() => []); return; }
+    for (const id of box.dataset.cover.split(' ')) { const c = await coverOf(id).catch(() => null); if (c?.path) yield { ...c, id }; }
+  }
   async function paint(box) {
-    for (const id of box.dataset.cover.split(' ')) { // the first of these albums that has a photo
-      const c = await coverOf(id).catch(() => null);
-      if (!c?.path) continue;
+    for await (const c of choices(box)) {
+      const { id } = c;
       const size = box.dataset.size, img = new Image();
       img.alt = ''; img.decoding = 'async';
       const ok = await new Promise((done) => {
@@ -92,7 +100,7 @@
       ${what.length ? `<small>${esc(what.slice(0, 3).join(', '))}${what.length > 3 ? ` and ${what.length - 3} more` : ''}</small>` : ''}
       <small>${albums(list.length)}${list[0]?.date ? ` · newest ${esc(fmtDate(list[0].date))}` : ''}</small></span></a>`;
   }
-  const albumCard = (l, withEvent) => `<li><a class="nu-album" href="/?ui=new#a=${encodeURIComponent(l.id)}" data-album="${esc(l.id)}">${pic([l], 'w256h256')}<span class="nu-text">
+  const albumCard = (l, withEvent) => `<li><a class="nu-album" href="/view#a=${encodeURIComponent(l.id)}" data-album="${esc(l.id)}">${pic([l], 'w256h256')}<span class="nu-text">
     <b>${l.locked ? `<span title="Needs a password">${l.unlocked ? '🔓' : '🔒'}</span> ` : ''}${esc(l.alias)}</b>
     <small>${esc([fmtDate(l.date), withEvent && eventOf(l), catOf(l)].filter(Boolean).join(' · '))}</small>${l.location ? `<small>${esc(l.location)}</small>` : ''}</span></a></li>`;
   const byMonth = (list, withEvent) => {
@@ -106,7 +114,7 @@
     watchPics();
     document.title = (title ? title + ' · ' : '') + 'Phil Tang Photos';
   }
-  const watchPics = () => { for (const box of main.querySelectorAll('[data-cover]')) if (!box.firstElementChild) near.observe(box); };
+  const watchPics = () => { for (const box of main.querySelectorAll('[data-cover], [data-lists]')) if (!box.firstElementChild) near.observe(box); };
 
   // ---- what is on the screen, all of it in the address: { event, all, q, from, to, and a list for each of FILTERS }
   const FILTERS = {
@@ -178,6 +186,10 @@
     }
     return LISTS.every((k) => k === skip || !s[k].length || FILTERS[k].of(l).some((v) => s[k].includes(v)));
   }
+  // Photos of one team from every album, as they were tagged. Offered when that team is ticked or searched for.
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const taggedFor = (s) => (s.team.length ? tagged.filter((t) => s.team.some((v) => same(v, t.team))) : s.q ? tagged.filter((t) => found(t.words, s.q)) : []);
+  const taggedLinks = (list) => (list.length ? `<ul class="nu-tagged">${list.slice(0, 6).map((t) => `<li><a href="/view#${esc(new URLSearchParams({ team: t.team }))}" data-album="${esc('team:' + t.team)}"><span aria-hidden="true">🏷</span><span>Tagged photos · <b>${esc(t.team)}</b></span><small>${t.n.toLocaleString()}</small></a></li>`).join('')}</ul>` : '');
   // The albums this screen is about, before searching and filtering.
   const within = (s) => (!s.event ? links : !s.all && refined(picks, s.event) ? picked(picks, s.event) : inEvent(s.event));
 
@@ -199,14 +211,18 @@
     document.getElementById('filterN').textContent = n || '';
     document.getElementById('filterBtn').setAttribute('aria-label', n ? `Filters, ${n} in use` : 'Filters');
     if (s.event || narrowed) {
-      const list = narrowed ? base.filter((l) => matches(l, s)) : base;
-      box.innerHTML = `<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>
-        ${list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}. Every word has to match; write “or” for a choice, such as: Saracens, men or women, Calgary.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
+      const list = narrowed ? base.filter((l) => matches(l, s)) : base, tags = taggedFor(s);
+      box.innerHTML = `<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>${taggedLinks(tags)}
+        ${!list.length && tags.length ? '' : list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}. Every word has to match; write “or” for a choice, such as: Saracens, men or women, Calgary.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
     } else {
       const mine = picks?.events || [], rest = eventNames().filter((e) => !mine.includes(e));
-      box.innerHTML = (mine.length ? `<section class="nu-sec"><h2>Your events</h2><div class="nu-events">${mine.map((e) => eventTile(e, true)).join('')}</div></section>`
+      const latest = links.filter((l) => l.date).slice(0, 4);
+      box.innerHTML = (premium ? '<p class="nu-prem"><a class="btn" href="/view#slideshow"><span aria-hidden="true">▶</span> Custom slide show</a><a class="btn" href="/view#recap"><span aria-hidden="true">✦</span> Season recap</a></p>' : '')
+        + (mine.length ? `<section class="nu-sec"><h2>Your events</h2><div class="nu-events">${mine.map((e) => eventTile(e, true)).join('')}</div></section>`
         : '<section class="nu-sec"><p class="nu-note">Pick your favourite events and they will show first, in large tiles.</p><a class="btn primary" href="#choose">Choose my events</a></section>')
-        + (rest.length ? `<section class="nu-sec"><h2>${mine.length ? 'More events' : 'All events'}</h2><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></section>` : '');
+        + (latest.length ? `<section class="nu-sec"><h2>Latest albums</h2><ul class="nu-albums nu-latest">${latest.map((l) => albumCard(l, true)).join('')}</ul></section>` : '')
+        + (rest.length ? `<section class="nu-sec"><h2>${mine.length ? 'More events' : 'All events'}</h2><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></section>` : '')
+        + (premium ? '' : '<section class="nu-sec"><h2>Premium</h2><p class="nu-note">Unlimited downloads, a photo editor, slide shows, and finding a person or team in an album.</p><a class="btn" href="/view#premium">What is Premium?</a></section>');
     }
     near.disconnect(); waiting.length = 0; watchPics();
   }
@@ -258,6 +274,7 @@
     for (const box of panel.querySelectorAll('[data-list]')) {
       const k = box.dataset.list, counts = countBy(base.filter((l) => matches(l, now, k)), FILTERS[k].of);
       for (const v of now[k]) if (!counts.has(v)) counts.set(v, 0); // a ticked one stays, to untick it
+      if (k === 'team' && !now.event) for (const t of tagged) if (!t.inAlbums && ![...counts.keys()].some((v) => same(v, t.team) && counts.get(v))) counts.set(now.team.find((v) => same(v, t.team)) || t.team, 'tagged photos');
       box.hidden = !counts.size;
       box.querySelector('summary').innerHTML = `${FILTERS[k].label}<small>${now[k].length ? `${now[k].length} chosen` : counts.size}</small>`;
       box.querySelector('.nu-opts').innerHTML = [...counts.keys()].sort(collator.compare).map((v) => option(k, v, counts.get(v), now[k].includes(v))).join('');
@@ -265,7 +282,7 @@
       findIn(box);
     }
     const n = base.filter((l) => matches(l, now)).length;
-    panel.querySelector('.primary').textContent = n ? `Show ${albums(n)}` : 'No albums match';
+    panel.querySelector('.primary').textContent = n ? `Show ${albums(n)}` : taggedFor(now).length ? 'Show tagged photos' : 'No albums match';
     panel.querySelector('[data-clear]').disabled = !filterCount(now);
   }
   function findIn(box) {
@@ -335,6 +352,93 @@
     if (location.hash) location.hash = ''; else route(false);
   }
 
+  // ---- favorites and collections, on one screen. Each opens on the album screen (app.js), which also renames, shares and deletes.
+  let favorites = [];
+  async function getJson(url, body) {
+    const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
+    return d;
+  }
+  const count = (n, what) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
+  async function saved(back, quiet = false) { // quiet: it is showing already, only bring it up to date
+    const y = scrollY;
+    const title = '<a class="nu-back" href="#">← All events</a><div class="nu-head"><h2>Favorites</h2></div>', still = () => at === '#saved' && location.hash === '#saved';
+    if (!quiet) show(`${title}<p class="nu-note" role="status">Loading…</p>`, { title: 'Favorites' });
+    let lists, shares;
+    try {
+      [favorites, lists, shares] = await Promise.all([getJson('/api/favorites'), getJson('/api/collections'), getJson('/api/shares').catch(() => ({ incoming: [] }))]);
+    } catch (err) { if (still() && !quiet) main.querySelector('[role=status]').textContent = err.message; return; }
+    if (!still()) return;
+    const inside = (id) => lists.filter((l) => l.parent === id).flatMap((l) => [l, ...inside(l.id)]);
+    const tile = (href, ids, icon, name, about) => `<a class="nu-event" href="${href}"><span class="nu-pic" aria-hidden="true"${ids.length ? ` data-lists="${esc(ids.join(' '))}" data-size="w256h256"` : ''}>${icon}</span><span class="nu-text"><b>${esc(name)}</b><small>${esc(about)}</small></span></a>`;
+    const asked = shares.incoming.length;
+    show(`${title}
+      ${asked ? `<p class="nu-tip"><span>${asked === 1 ? 'Someone shared a collection' : `${asked} collections were shared`} with you. <button type="button" class="link-btn" data-shares>Accept or decline</button></span></p>` : ''}
+      <div class="nu-events more">${tile('/view#favorites', favorites.length ? ['fav'] : [], '★', 'Favorites', favorites.length ? count(favorites.length, 'file') : 'Select the star on a photo to add it here')}
+      ${lists.filter((l) => !l.parent).map((l) => { const subs = inside(l.id), full = [l, ...subs].filter((x) => x.n).map((x) => x.id); return tile('/view#list=' + encodeURIComponent(l.id), full, '☰', l.name, count(l.n, 'file') + (subs.length ? ` · ${count(subs.length, 'sub collection')}` : '')); }).join('')}
+      <button type="button" class="nu-event nu-new" aria-haspopup="dialog"><span class="nu-pic" aria-hidden="true">＋</span><span class="nu-text"><b>Add new collection</b></span></button></div>`, { title: 'Favorites' });
+    scrollTo(0, quiet ? y : back ? spots[at] || 0 : 0);
+    main.querySelector('.nu-new').addEventListener('click', askName);
+    main.querySelector('[data-shares]')?.addEventListener('click', () => sharing()?.check());
+  }
+  // ---- collections offered by others, and their answers to what was shared (share.js): asked once per visit, on whatever is open first
+  let shareUi = null, toastT;
+  const notice = (text) => { const t = document.getElementById('noticeToast'); t.textContent = text; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 4500); };
+  const sendJson = async (url, method, body) => {
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(d.error || 'That did not work. Please try again.'), { status: r.status });
+    return d;
+  };
+  const sharing = () => (shareUi ||= window.PtpShare?.create({ esc, notice, sendJson, loadLists: async () => {}, openList: (id) => { location.href = '/view#list=' + encodeURIComponent(id); },
+    closed: () => { if (at === '#saved') saved(true, true); } }));
+  function checkShares() {
+    if (read('sessionStorage', 'ptp_shares_asked')) return;
+    write('sessionStorage', 'ptp_shares_asked', 1); // app.js looks at this too
+    sharing()?.check();
+  }
+
+  // ---- who is signed in, and their downloads, at the top as on the album screens
+  function account(cr) {
+    const by = (id) => document.getElementById(id), chip = by('creditsChip'), m = cr.mode, sub = cr.subscription;
+    by('visitorEmail').textContent = me.email || ''; by('visitorBox').hidden = !me.email;
+    chip.hidden = !['credits', 'unlimited', 'domain'].includes(m);
+    chip.classList.toggle('free', m !== 'credits'); chip.classList.toggle('empty', m === 'credits' && !cr.balance);
+    chip.textContent = m === 'credits' ? count(cr.balance || 0, 'download') + ' left' : 'Unlimited downloads';
+    chip.title = m === 'credits' ? 'Buy more downloads' : sub ? 'Your subscription' : 'Marketplace';
+  }
+  document.getElementById('visitorLogout').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const done = await Promise.all(['/api/visitor/logout', '/api/user/logout'].map((u) => fetch(u, { method: 'POST' })));
+      if (!done.every((r) => r.ok)) throw new Error();
+    } catch { e.target.disabled = false; return notice('Could not sign out. Check your connection and try again.'); }
+    try { for (const k of ['ptp_role_skip', 'ptp_shares_asked', 'ptp_new_from', 'ptp_new_return']) sessionStorage.removeItem(k); } catch { /* private mode */ }
+    history.replaceState(null, '', '/');
+    location.reload();
+  });
+
+  // The small window that asks for a new collection's name.
+  const naming = document.createElement('dialog');
+  naming.className = 'nu-name'; naming.setAttribute('aria-labelledby', 'nameTitle');
+  document.body.append(naming);
+  function askName() {
+    naming.innerHTML = `<form><h2 id="nameTitle">New collection</h2><label for="nameBox">Name, for example “Grad video”</label><input type="text" id="nameBox" maxlength="60" required autocomplete="off"><p class="error" role="alert"></p>
+      <div class="nu-name-foot"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Create</button></div></form>`;
+    naming.showModal();
+    naming.querySelector('input').focus();
+  }
+  naming.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) naming.close(); });
+  naming.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const box = naming.querySelector('input'), btn = naming.querySelector('[type=submit]'), error = naming.querySelector('.error'), name = box.value.trim();
+    if (!name) { box.value = ''; error.textContent = 'Type a name.'; return; }
+    btn.disabled = true; error.textContent = '';
+    try { await getJson('/api/collections', { name, parent: '' }); box.blur(); naming.close(); if (at === '#saved') saved(true, true); }
+    catch (err) { error.textContent = err.message; btn.disabled = false; }
+  });
+  addEventListener('pageshow', (e) => { if (e.persisted && at === '#saved') saved(true, true); }); // back from a collection that may have changed
+
   // ---- settings: the visitor's events, and what else they can set elsewhere on the site
   function settings() {
     const events = picks?.events || [];
@@ -344,8 +448,9 @@
         ? `<p class="nu-note">These show first on the main screen.</p><ul class="nu-mine">${events.map((ev) => `<li><b>${esc(ev)}</b><small>${esc([...picks.cats[ev], ...picks.teams[ev]].join(', ') || 'Everything')}</small></li>`).join('')}</ul>`
         : '<p class="nu-note">You haven’t chosen any. The events you choose show first on the main screen, in large tiles.</p>'}
         <a class="btn primary" href="#choose">${events.length ? 'Change my events' : 'Choose my events'}</a></section>
-      ${own ? '<section class="nu-set"><h3>Email subscriptions</h3><p class="nu-note">Get an email about news, or when new albums you may like are added.</p><a class="btn" href="/?ui=new#alerts">Email subscriptions</a></section>' : ''}
-      ${me.staff || me.admin ? '<section class="nu-set"><h3>Site administration</h3><p class="nu-note">Albums, visitors and everything else about running the site.</p><a class="btn" href="/admin">Open the admin page</a></section>' : ''}</div>`, { title: 'Settings' });
+      ${own ? '<section class="nu-set"><h3>Email subscriptions</h3><p class="nu-note">Get an email about news, or when new albums you may like are added.</p><a class="btn" href="/view#alerts">Email subscriptions</a></section>' : ''}
+      ${me.staff || me.admin ? '<section class="nu-set"><h3>Site administration</h3><p class="nu-note">Albums, visitors and everything else about running the site.</p><a class="btn" href="/admin">Open the admin page</a></section>' : ''}
+      ${terms || me.admin ? '<section class="nu-set"><h3>Terms of use</h3><p class="nu-note">What you agree to when you use the site and its photos.</p><a class="btn" href="/view#terms">Read the terms of use</a></section>' : ''}</div>`, { title: 'Settings' });
   }
 
   // ---- what the address asks for. Each address remembers how far down it was scrolled.
@@ -357,32 +462,39 @@
   function route(back) {
     clearTimeout(scrolled); clearTimeout(typing);
     if (panel.open) panel.close();
+    if (naming.open) naming.close();
     const h = new URLSearchParams(location.hash.slice(1)), step = location.hash.slice(1);
     if (step === 'settings') gear.setAttribute('aria-current', 'page'); else gear.removeAttribute('aria-current');
+    window.PtpBar?.mark(step === 'saved' ? 'saved' : '');
     if (step === 'choose' && at !== '#refine') { cancelTo = at === '#settings' ? at : ''; draft = null; }
     if (step === 'choose' || (!picks && !step)) chooseEvents();
     else if (step === 'refine') refine();
     else if (step === 'settings') settings();
-    else { draft = null; screen(stateOf(h)); }
+    else if (step !== 'saved') { draft = null; screen(stateOf(h)); }
     at = location.hash;
+    if (step === 'saved') saved(back);
     scrollTo(0, back ? spots[at] || 0 : 0);
   }
   // A click on a link starts at the top; Back and Forward return to where the page was.
   let clicked = false;
   addEventListener('click', (e) => { clicked = Boolean(e.target.closest?.('a, button')); setTimeout(() => { clicked = false; }, 400); }, true);
-  addEventListener('hashchange', () => { route(!clicked); main.focus({ preventScroll: true }); });
+  addEventListener('hashchange', () => { if (window.ptpForward()) return; route(!clicked); main.focus({ preventScroll: true }); });
 
   (async () => {
     try {
       me = await fetch('/api/visitor/me').then((r) => r.json());
-      if (me.blocked) return location.replace('/');
-      if (!me.verified) return location.replace('/?next=new'); // the classic site confirms the email, then comes back
-      const [cfg, list, cr] = await Promise.all(['/api/config', '/api/links', '/api/credits/me'].map((u) => fetch(u)));
-      if (list.status === 401 || list.status === 403) return location.replace('/');
+      let skipped = false; try { skipped = sessionStorage.getItem('ptp_role_skip') === '1'; } catch { /* private mode */ }
+      // app.js says they are blocked, confirms the email or asks new staff to choose a password, then comes back.
+      if (me.blocked || !me.verified || (me.roleSetup && !skipped)) return location.replace('/view?next=home');
+      const [cfg, list, cr, tm] = await Promise.all(['/api/config', '/api/links', '/api/credits/me', '/api/teams'].map((u) => fetch(u)));
+      if (list.status === 401 || list.status === 403) return location.replace('/view?next=home');
       if (!cfg.ok || !list.ok) throw new Error();
       config = await cfg.json(); links = await list.json();
       window.PtpBar?.paint(config);
-      clean = cr.ok && Boolean((await cr.json()).unmarked); // Unlimited and staff: no watermarks
+      const mine = cr.ok ? await cr.json() : {}; terms = Boolean(mine.terms?.on); clean = Boolean(mine.unmarked); premium = Boolean(mine.premium); // clean: Unlimited and staff, no watermarks
+      account(mine);
+      const inAlbums = new Set(links.flatMap(teamsOf).map((t) => t.toLowerCase())), counts = (tm.ok && (await tm.json()).counts) || {};
+      tagged = Object.entries(counts).map(([team, n]) => ({ team, n, inAlbums: inAlbums.has(team.toLowerCase()), words: { alias: team, eventType: team } })).sort((a, b) => b.n - a.n || collator.compare(a.team, b.team));
       links.sort((a, b) => (b.date || '').localeCompare(a.date || '') || collator.compare(a.alias, b.alias));
       picks = tidy(read('localStorage', KEY));
     } catch {
@@ -393,5 +505,6 @@
     if (!links.length) { main.innerHTML = '<p class="nu-note">There are no albums to show yet.</p>'; return; }
     const back = read('sessionStorage', 'ptp_new_return'); write('sessionStorage', 'ptp_new_return', 0); // came by an album's breadcrumbs
     route(Boolean(back) || performance.getEntriesByType('navigation')[0]?.type !== 'navigate');
+    checkShares();
   })();
 })();

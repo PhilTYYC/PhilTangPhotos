@@ -3,7 +3,7 @@
 // Run before every deploy (npm run deploy does it).
 import fs from 'fs';
 import crypto from 'crypto';
-const files = ['public/index.html', 'public/admin.html', 'public/previews.html', 'public/prepare.html', 'public/new.html'];
+const files = ['public/index.html', 'public/admin.html', 'public/previews.html', 'public/prepare.html', 'public/classic.html'];
 const hash = (p) => crypto.createHash('sha256').update(fs.readFileSync('public' + p)).digest('hex').slice(0, 10);
 // The search's background workers are started by faces.js and prepare.js, so their fingerprint goes in there.
 const parts = crypto.createHash('sha256').update(['find-worker', 'face-core', 'uniforms'].map((n) => fs.readFileSync(`public/${n}.js`)).join('\n')).digest('hex').slice(0, 10);

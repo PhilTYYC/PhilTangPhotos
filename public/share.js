@@ -124,7 +124,7 @@ window.PtpShare = { create(app) {
         <p class="so-note">Accept adds your own copy to your collections. Close this window to decide later.</p>` : '')
       + (got.answers.length ? `<ul class="sh-list sh-answers">${got.answers.map((s) => `<li><span class="sh-what"><b>${esc(s.name)}</b><small class="sh-${esc(s.state)}">${esc(s.to)} ${s.state === 'accepted' ? 'accepted it' : 'declined it'}</small></span></li>`).join('')}</ul>` : '');
     // An answer counts as seen once this window is closed.
-    box.open(() => { if (got.answers.length) sendJson('/api/shares/seen', 'POST', { ids: got.answers.map((s) => s.id) }).catch(() => {}); });
+    box.open(() => { if (got.answers.length) sendJson('/api/shares/seen', 'POST', { ids: got.answers.map((s) => s.id) }).catch(() => {}); app.closed?.(); });
     box.q('[data-x]').focus();
   }
   return { openSend, check };

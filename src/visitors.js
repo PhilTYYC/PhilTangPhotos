@@ -109,7 +109,7 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
 
   // Identify every request (admin or verified visitor).
   // A blocked visitor keeps their cookie but is treated as having no access (and is not tracked).
-  app.use('/api/*', async (c, next) => {
+  for (const path of ['/', '/api/*']) app.use(path, async (c, next) => {
     // A signed-in power user or listed admin counts as that verified visitor.
     let visitor = c.get('userEmail') || tokens.read(readCookie(c, VISITOR_COOKIE));
     if (visitor && !c.get('isAdmin')) {

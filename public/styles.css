@@ -410,8 +410,21 @@ body.gated .layout { filter: blur(6px); pointer-events: none; user-select: none;
 }
 .help-link { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
 .help-link:hover { color: var(--text); }
-.gate.help form textarea { resize: vertical; min-height: 120px; font: inherit; color: inherit; }
-.gate.help form label { margin-top: 4px; }
+/* the form at the top of the Help page */
+.help-card { max-width: 760px; margin: 0 auto 32px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.help-card h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+.help-card p { margin: 0 0 14px; color: var(--muted); overflow-wrap: anywhere; } .help-card strong { color: var(--text); }
+.help-card form { display: grid; gap: 8px; }
+.help-card label { margin-top: 4px; }
+.help-card input[type=text], .help-card textarea { font: inherit; font-size: 16px; color: inherit; }
+.help-card textarea { resize: vertical; min-height: 120px; }
+.help-card .btn { justify-self: start; margin-top: 6px; padding: 10px 22px; }
+.help-tabs { max-width: 760px; margin: 0 auto 22px; display: flex; gap: 4px; border-bottom: 1px solid var(--line); scroll-margin-top: 80px; }
+.help-tabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 16px; font-weight: 600; padding: 12px 18px; margin-bottom: -1px; border-bottom: 2px solid transparent; cursor: pointer; }
+.help-tabs button:hover { color: var(--text); }
+.help-tabs button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
+#helpPanel[aria-busy=true] { opacity: .5; }
+.help-card .error { color: var(--danger); margin-top: 10px; } .help-card .error:empty { display: none; }
 
 /* Phones held sideways: files in one full-width column, each photo shown whole (no cropping). */
 @media (orientation: landscape) and (max-height: 500px) {
@@ -936,7 +949,8 @@ span.power-box { cursor: default; }
 #activityFilters #afEmail { min-width: 150px; }
 
 /* ---------- unlimited visitors: slide shows and the photo editor (public/premium.js) */
-.slide-btn, .viewer-bar.about-mode .slide-btn { display: none; }
+.slide-btn, .viewer-bar.about-mode .slide-btn, .viewer-bar.about-mode .type-btn { display: none; }
+.type-btn { max-width: 260px; } .type-btn .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .type-btn.on { border-color: var(--accent); color: var(--accent); }
 body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .viewer-bar .ic { display: none; flex: none; } .viewer-bar .slide-btn .ic { display: block; width: 16px; height: 16px; }
 .show-dlg .gate-card { display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
@@ -1202,9 +1216,9 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .howto-toc > div { break-inside: avoid; padding-bottom: 12px; } .howto-toc .link-btn { display: block; width: 100%; text-align: left; padding: 4px 0; font-size: 14px; line-height: 1.4; } .howto-toc .link-btn.part { font-size: 15px; font-weight: 600; color: var(--text); }
 .howto-toc .prem-badge { font-size: 9px; padding: 0 6px; } .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 70px; } .howto-toc ~ h2 { padding-top: .8em; border-top: 1px solid var(--line); } .about-page [tabindex="-1"]:focus { outline: none; }
 .howto-top { float: right; margin-top: -2.6em; font-size: 13px; }
-@media (max-width: 760px) { .howto-toc, .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 112px; } .howto-toc { columns: 1; } .howto-top { float: none; display: block; margin: -4px 0 10px; } }
+@media (max-width: 760px) { .help-tabs, .howto-toc, .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 112px; } .howto-toc { columns: 1; } .howto-top { float: none; display: block; margin: -4px 0 10px; } }
 
-/* ---------- albums opened from the new start page (/?ui=new): no left pane, the page scrolls, bar and breadcrumbs stay at the top */
+/* ---------- albums and pages opened from the start page (/view): no left pane, the page scrolls, bar and breadcrumbs stay at the top */
 html.from-new, html.from-new body { height: auto; min-height: 100%; }
 .from-new .site-header { position: static; }
 .from-new .layout { display: block; height: auto; }

@@ -6,7 +6,8 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   // Pages, scripts, styles, the date picker and the watermark images. /admin serves admin.html.
-  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // The main page goes through the Worker: what is there depends on being signed in (see "the main page" in src/index.js).
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/"] },
   // Albums, settings, visitors, activity and the download-credits ledger.
   "d1_databases": [
     {
