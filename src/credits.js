@@ -45,8 +45,11 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
   // Unlimited: ticked by an admin, or a subscription that is still valid. It ends by itself when the date passes.
   const ticked = async (db, email) =>
     Boolean((await db.prepare('SELECT unlimited FROM allowances WHERE email = ?1').bind(email).first())?.unlimited);
-  const isUnlimited = async (db, email) => Boolean(await db.prepare(`SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1
-    UNION ALL SELECT 1 FROM subscriptions WHERE email = ?1 AND access_until > ?2 LIMIT 1`).bind(email, new Date().toISOString()).first());
+  // Not while an admin has Premium switched off for a test account (visitors.premium_off, set in visitors.js).
+  const isUnlimited = async (db, email) => Boolean(await db.prepare(`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM visitors WHERE email = ?1 AND premium_off = 1)
+    AND (EXISTS (SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1) OR EXISTS (SELECT 1 FROM subscriptions WHERE email = ?1 AND access_until > ?2))`).bind(email, new Date().toISOString()).first());
+
+  const switchedOff = async (db, email) => Boolean(email && await db.prepare('SELECT 1 FROM visitors WHERE email = ?1 AND premium_off = 1').bind(email).first());
 
   /** Give an allowance's downloads, once, and take the visitor off the list (Unlimited ones stay: that's where Unlimited lives).
    *  Returns how many were given (0 if unlimited, none, or another request got there first). */
@@ -95,7 +98,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
     if (c.get('isAdmin')) return true;
     const email = c.get('visitor');
     if (!email) return false;
-    return Boolean(await c.env.DB.prepare('SELECT 1 FROM visitors WHERE email = ?1 AND premium = 1').bind(email).first()) || isUnlimited(c.env.DB, email);
+    return Boolean(await c.env.DB.prepare('SELECT 1 FROM visitors WHERE email = ?1 AND premium = 1 AND premium_off = 0').bind(email).first()) || isUnlimited(c.env.DB, email);
   }
   /** How downloads work for this request: off | admin | unlimited | domain | credits. */
   async function access(c) {
@@ -164,7 +167,8 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
   app.get('/api/credits/me', requireVisitor, async (c) => {
     const settings = c.get('settings');
     const p = settings.getPayments(), email = c.get('visitor');
-    const sub = email ? await currentSubscription(c.env.DB, email) : null;
+    const off = await switchedOff(c.env.DB, email); // a test account: sees what someone without a subscription sees
+    const sub = email && !off ? await currentSubscription(c.env.DB, email) : null;
     return c.json({
       ...(await access(c)),
       premium: await isPremium(c),
@@ -177,7 +181,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
       support: await supportList(c.env.DB), // organizations to support, on the Marketplace page
       subscription: publicSubscription(sub),
       // Offered to visitors who don't have Unlimited already (or whose date, set by hand, is nearly here).
-      plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && !(email && !c.get('isAdmin') && await cannotSubscribe(c.env.DB, email)) // the admin always sees what is on sale, but can't buy
+      plans: Object.keys(PLANS).some((k) => p.plans[k].on) && p.stripeSecret && !(email && !off && !c.get('isAdmin') && await cannotSubscribe(c.env.DB, email)) // the admin always sees what is on sale, but can't buy
         ? Object.keys(PLANS).filter((k) => p.plans[k].on).map((k) => ({ id: k, price: money(p.plans[k].priceCents, p.currency), currency: p.currency.toUpperCase() })) : [],
     });
   });
@@ -206,7 +210,7 @@ export default function setupCredits(app, { terms, requireVisitor, requireAdmin,
     const b = await body(c), every = b.plan, plan = Object.hasOwn(PLANS, every) ? p.plans[every] : null;
     if (!plan?.on) throw new PayError(400, 'This subscription is not for sale right now. Reload the page to see what is.');
     const no = await cannotSubscribe(db, email);
-    if (no) throw new PayError(400, no);
+    if (no) throw new PayError(400, await switchedOff(db, email) ? 'This test account already has Unlimited, with Premium switched off. Switch Premium back on in the Visitors table instead of buying it again.' : no);
     await agreedFirst(c);
     const known = await db.prepare("SELECT customer FROM subscriptions WHERE email = ?1 AND source = 'stripe' ORDER BY created DESC LIMIT 1").bind(email).first('customer');
     const session = await stripe(c, 'POST', '/checkout/sessions', { ...checkoutParams(email, every, plan.priceCents, p.currency, known), ...comeBack(c, b) });

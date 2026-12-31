@@ -76,6 +76,8 @@ export const ADMIN_HOWTO = `
 <li><b>Unlimited:</b> the same, and without the watermark.</li>
 <li><b>Subscription until:</b> the same as Unlimited, up to and including that day. Clear the date to end it. A subscription paid through Stripe is cancelled in Stripe.</li>
 </ul>
+<h3>Switch Premium off and on for a test account</h3>
+<p>Put your own test address in the <b>Test Account</b> organization, in the <b>Organizations</b> column. Its <b>Premium</b> box then always works: untick it to see the site as someone without Premium or Unlimited, and tick it to get back what the account had. A paid subscription keeps running and renewing in Stripe meanwhile. Reload the site on the test account to see the change.</p>
 <h3>Set downloads before someone signs in</h3>
 <p>Under <b>Download allowances</b>, add their email with a number of downloads, or tick <b>Unlimited</b>. The number replaces the free downloads new visitors get. If they have already signed in, they get it straight away.</p>
 <h3>Put visitors in an organization</h3>

@@ -1839,8 +1839,9 @@
       return r?.unlimited ? r.domain : undefined;
     };
     // Unlimited now: ticked, or a subscription that is still valid.
-    const isUnl = (email) => creditInfo.unlimited.includes(email) || Boolean(creditInfo.subscriptions?.[email]?.valid);
-    const isPrem = (email) => Boolean(visitorList.find((v) => v.email === email)?.premium); // Premium has unlimited downloads too
+    const testOff = (email) => Boolean(visitorList.find((v) => v.email === email)?.premiumOff); // a test account with Premium switched off
+    const isUnl = (email) => !testOff(email) && (creditInfo.unlimited.includes(email) || Boolean(creditInfo.subscriptions?.[email]?.valid));
+    const isPrem = (email) => !testOff(email) && Boolean(visitorList.find((v) => v.email === email)?.premium); // Premium has unlimited downloads too
     const subDay = (s) => (s.ends.length === 10 ? s.ends : new Date(s.ends).toLocaleDateString('en-CA'));
     // Paid through Stripe: shown only, as Stripe manages it. Otherwise a date to set.
     function subCell(email) {
@@ -1879,7 +1880,7 @@
       credits: { get: (v) => creditsLeft(v.email), kind: 'num' },
       unlimited: { get: (v) => (creditInfo.unlimited.includes(v.email) ? 1 : 0), kind: 'num' },
       subscription: { get: (v) => { const s = creditInfo.subscriptions?.[v.email]; return s ? Date.parse(s.ends) : null; }, kind: 'num' },
-      premium: { get: (v) => (v.premium || isUnl(v.email) ? 1 : 0), kind: 'num' },
+      premium: { get: (v) => (isPrem(v.email) || isUnl(v.email) ? 1 : 0), kind: 'num' },
       firstSeen: { get: (v) => time(v.firstSeen), kind: 'num' },
       lastSeen: { get: (v) => time(v.lastSeen), kind: 'num' },
       albums: { get: (v) => v.albums, kind: 'num' },
@@ -1988,7 +1989,9 @@
           <td class="block-cell" data-col="unlimited"><input type="checkbox" data-unlimited="${esc(v.email)}" ${creditInfo.unlimited.includes(v.email) ? 'checked' : ''}
             aria-label="Unlimited downloads for ${esc(v.email)}" title="Unlimited downloads: they never pay, and see no watermarks. Also listed under Download allowances."></td>
           <td style="white-space:nowrap" data-col="subscription">${subCell(v.email)}</td>
-          <td class="block-cell" data-col="premium">${isUnl(v.email)
+          <td class="block-cell" data-col="premium">${v.testAccount
+            ? `<input type="checkbox" data-premium="${esc(v.email)}" ${isPrem(v.email) || isUnl(v.email) ? 'checked' : ''} aria-label="Premium features for ${esc(v.email)}" title="Test account: switches Premium and Unlimited off and on. A paid subscription keeps running in Stripe.">`
+            : isUnl(v.email)
             ? `<input type="checkbox" checked disabled aria-label="Premium features for ${esc(v.email)}" title="Included with Unlimited">`
             : `<input type="checkbox" data-premium="${esc(v.email)}" ${v.premium ? 'checked' : ''} aria-label="Premium features for ${esc(v.email)}" title="Premium: unlimited downloads, slide shows, the photo editor and more. Watermarks stay unless Unlimited is ticked too.">`}</td>
           <td data-col="firstSeen">${esc(when(v.firstSeen))}</td><td data-col="lastSeen">${esc(when(v.lastSeen))}</td>
@@ -2248,6 +2251,7 @@
         v.organizations = r.organizations;
         redraw(true);
         fillOrgFilter(); // keep the organization filter's list and counts current (the row stays put until the next redraw)
+        if (v.testAccount !== undefined && v.testAccount !== r.organizations.some((o) => o.trim().toLowerCase() === 'test account')) await loadVisitors(); // its Premium box works differently now
       } catch (err) { v.organizations = before; redraw(false); alert(err.message); }
     }
     function addOrg(input) {

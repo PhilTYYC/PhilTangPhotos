@@ -83,6 +83,8 @@ export async function sweep(db) {
 
 // ------------------------------------------------------------ cookie
 /** The organizations column (a JSON list) as an array. */
+// Emails in this organization are the owner's own, for trying the site: Premium can be switched off for them at any time.
+const isTest = (orgs) => orgs.some((o) => o.trim().toLowerCase() === 'test account');
 const parseOrgs = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; } };
 
 export function visitorTokens(sign) {
@@ -282,12 +284,12 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
       // Every download counts in downloads; uniqueDownloads counts each file once (repeats are free).
       downloads: (n[v.email]?.download || 0) + (n[v.email]?.download_again || 0), uniqueDownloads: un[v.email] || 0,
       files: n[v.email]?.open_file || 0,
-      blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', premium: Boolean(v.premium), organizations: parseOrgs(v.organizations),
+      blocked: Boolean(v.blocked), blockedAt: v.blocked_at || '', premium: Boolean(v.premium), testAccount: isTest(parseOrgs(v.organizations)), premiumOff: Boolean(v.premium_off), organizations: parseOrgs(v.organizations),
     })).sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
     if (c.get('isAdmin')) return c.json(rows);
     // Power users: only the columns opened to them leave the server.
     const cols = visitorColumns(c);
-    const keys = cols.flatMap((k) => (k === 'blocked' ? ['blocked', 'blockedAt'] : k in (rows[0] || {}) ? [k] : []));
+    const keys = cols.flatMap((k) => (k === 'blocked' ? ['blocked', 'blockedAt'] : k === 'premium' ? ['premium', 'testAccount', 'premiumOff'] : k in (rows[0] || {}) ? [k] : []));
     return c.json(rows.map((r) => Object.fromEntries(keys.map((k) => [k, r[k]]))));
   });
 
@@ -306,7 +308,12 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
     const email = normEmail(c.req.param('email'));
     const on = (await body(c)).premium;
     if (typeof on !== 'boolean') return c.json({ error: 'Send premium as true or false.' }, 400);
-    const r = await c.env.DB.prepare('UPDATE visitors SET premium = ?2 WHERE email = ?1').bind(email, on ? 1 : 0).run();
+    const db = c.env.DB, v = await db.prepare('SELECT organizations FROM visitors WHERE email = ?1').bind(email).first();
+    // A test account is switched off whatever gives it Premium (its subscription goes on), and on again to what it had.
+    const r = v && isTest(parseOrgs(v.organizations))
+      ? await db.prepare(`UPDATE visitors SET premium_off = ?2, premium = CASE WHEN ?2 = 1 OR EXISTS (SELECT 1 FROM allowances WHERE email = ?1 AND unlimited = 1)
+          OR EXISTS (SELECT 1 FROM subscriptions WHERE email = ?1 AND access_until > ?3) THEN premium ELSE 1 END WHERE email = ?1`).bind(email, on ? 0 : 1, new Date().toISOString()).run()
+      : await db.prepare('UPDATE visitors SET premium = ?2 WHERE email = ?1').bind(email, on ? 1 : 0).run();
     if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
     return c.json({ ok: true, email, premium: on });
   });
@@ -322,7 +329,8 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
       if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); list.push(v); }
     }
     if (list.length > 30) return c.json({ error: 'At most 30 organizations per visitor.' }, 400);
-    const r = await c.env.DB.prepare('UPDATE visitors SET organizations = ?2 WHERE email = ?1').bind(email, list.length ? JSON.stringify(list) : null).run();
+    const r = await c.env.DB.prepare('UPDATE visitors SET organizations = ?2, premium_off = CASE WHEN ?3 = 1 THEN premium_off ELSE 0 END WHERE email = ?1')
+      .bind(email, list.length ? JSON.stringify(list) : null, isTest(list) ? 1 : 0).run(); // no longer a test account: it has what it has
     if (!r.meta.changes) return c.json({ error: 'Unknown visitor.' }, 404);
     return c.json({ ok: true, email, organizations: list });
   });

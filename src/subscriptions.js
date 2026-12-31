@@ -45,6 +45,7 @@ export async function syncSubscription(db, sub) {
     return { email, started: false };
   }
   if (until <= now) return { email, started: false };
+  await db.prepare('UPDATE visitors SET premium_off = 0 WHERE email = ?1 AND premium_off = 1').bind(email).run(); // a test account that just bought it
   await db.prepare('INSERT INTO activity (t, email, type, path) VALUES (?1, ?2, ?3, ?4)').bind(t, email, 'subscribed', `Unlimited until ${iso(ends).slice(0, 10)}`).run();
   return { email, started: true };
 }
