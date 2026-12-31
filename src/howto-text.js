@@ -100,6 +100,7 @@ export const DEFAULT_HOWTO = `
 <ol>
 <li>Open an album, a folder, your favorites or a collection, and press <b>Slide show</b>.</li>
 <li>Choose the seconds per photo, the order, and whether it repeats.</li>
+<li>To use less data, for example on a phone's hotspot, choose a lower <b>Quality</b>. 480p uses about a tenth of the data of 4K. <b>Auto</b> starts high and goes lower when the connection can't keep up. Videos always play at their own size.</li>
 <li>Press <b>Start slide show</b>.</li>
 </ol>
 <p>Folders inside the open one are included. Videos always play to the end. On a computer, the space bar pauses, the arrow keys move, and F fills the screen.</p>
@@ -116,7 +117,7 @@ export const DEFAULT_HOWTO = `
 <li>change brightness, contrast, highlights, shadows and colour, by moving a slider, or tick <b>Type slider numbers</b> at the bottom to type the exact number (50 means no change);</li>
 <li>blur the background behind the people, and paint over any part that needs fixing.</li>
 </ul>
-<p><b>Hold to compare</b> shows the photo without your changes. <b>Download</b> saves a new full-size copy to your device. The original photo doesn't change.</p>
+<p><b>Hold to compare</b> shows the photo without your changes. <b>Download</b> saves a new full-size copy to your device. The original photo doesn't change. The small <b>Phil Tang Photos</b> text in the bottom right corner stays on edited photos: if you crop it off, it is added again.</p>
 <h3>Save a look and use it again (Premium)</h3>
 <p>In the editor, press <b>Save this look…</b> to keep your filter and slider settings. They appear under <b>My looks</b> on all your devices.</p>
 <h3>Use one look on many photos (Premium)</h3>

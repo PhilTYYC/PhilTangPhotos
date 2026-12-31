@@ -211,15 +211,19 @@
         const it = items[i], at = `Photo ${i + 1} of ${n}`;
         w.say(`${at}…`);
         try {
+          await window.PtpSignature?.load();
           const got = await kit.fullSize(it, alive, (t) => { if (alive()) w.say(`${at}: ${t}`); });
           if (!alive()) break;
           const [pw, ph] = sizeOf(got.pic), k = kit.smallCanvas ? Math.min(1, Math.sqrt(16.7e6 / (pw * ph))) : 1, c = newCanvas(pw * k, ph * k), g = c.getContext('2d', { willReadFrequently: true });
-          g.drawImage(got.pic, 0, 0, c.width, c.height); got.pic.close?.();
+          g.drawImage(got.pic, 0, 0, c.width, c.height);
+          const mark = window.PtpSignature?.check(g, got.pic, new DOMMatrix().scaleSelf(c.width / pw, c.height / ph)); // Phil's text in the corner, added if it isn't there
+          got.pic.close?.();
           for (let y = 0; y < c.height; y += 256) {
             const d = g.getImageData(0, y, c.width, Math.min(256, c.height - y));
             kit.applyRecipe(d.data, d.data, r); g.putImageData(d, 0, y);
             if (y % 1024 === 768) await wait(0);
           }
+          window.PtpSignature?.put(g, mark);
           saveBlob(await toJpeg(c), `${base(it.name)} (edited).jpg`);
           c.width = c.height = 1; saved++; if (got.small) small++;
           await wait(400); // browsers drop downloads that start too close together

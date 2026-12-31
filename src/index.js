@@ -1565,7 +1565,7 @@ async function readyPreview(c, link, p, size) {
   const path = inFolder(link, previewPath(p));
   try {
     const r = size === 'w2048h1536' ? await dbxContent(c.env, 'files/download', { path })
-      : await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', size, mode: 'fitone_bestfit' });
+      : await dbxContent(c.env, 'files/get_thumbnail_v2', { resource: { '.tag': 'path', path }, format: 'jpeg', ...asThumb(size) });
     const bytes = await r.arrayBuffer();
     return bytes.byteLength ? bytes : null;
   } catch (e) {
@@ -1582,7 +1582,10 @@ setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, no
 setupFaces(app, { requireAdmin, requireDropbox, requireSearch: [requireVisitor, requirePremiumOrStaff, requireUnlocked, requireShown], getLinks, linkById, inFolder, normPath, dbxRpc,
   isImage: (name) => IMAGE_EXT.test(name), isHidden });
 
-const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'];
+// Dropbox's sizes. Except for the smallest one of the grid, the first number is the photo's short side: w480h320 gives 720×480.
+// s240 (384×256) and s320 (480×320) are two small ones more, for slide shows that should use little data.
+const THUMB_SIZES = ['w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536', 's240', 's320'];
+const asThumb = (size) => (size === 's240' ? { size: 'w256h256', mode: 'fitone_bestfit' } : size === 's320' ? { size: 'w480h320', mode: 'strict' } : { size, mode: size === 'w256h256' ? 'strict' : 'fitone_bestfit' });
 // Only the smallest grid thumbnail (about 256×171) goes out plain, with the watermark drawn over it in the page;
 // every bigger size has it burned in, whatever the page or a hand-edited address asks for (except for visitors with
 // unlimited downloads: the server checks that itself).
@@ -1653,7 +1656,7 @@ app.get('/api/dropbox/thumb', requireVisitor, requireUnlocked, requireShown, req
 
   const resource = { '.tag': 'path', path: inFolder(link, p) };
   // The smallest grid size fits inside 256×256 (a 3:2 photo comes back 256×171); the others cover their size.
-  const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', size, mode: size === 'w256h256' ? 'strict' : 'fitone_bestfit' });
+  const upstream = await dbxContent(c.env, 'files/get_thumbnail_v2', { resource, format: 'jpeg', ...asThumb(size) });
   const plain = await upstream.arrayBuffer();
   if (!upstream.ok || !plain.byteLength) return c.json({ error: 'This preview is not available right now.' }, 502);
   let marked = plain;

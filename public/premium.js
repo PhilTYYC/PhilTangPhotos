@@ -7,7 +7,7 @@
   // The preview's address, as app.js builds it (so both share the browser's copy). `pre`: not counted as a photo view.
   // The server burns the watermark in unless this visitor has Unlimited; `unmarked` only gives those copies their own address.
   let unmarked = () => ({});
-  const previewUrl = (it) => '/api/dropbox/thumb?' + new URLSearchParams({ id: it.linkId, path: it.path, size: PREVIEW, v: it.rev || '', pre: '1', ...unmarked() });
+  const previewUrl = (it, size = PREVIEW) => '/api/dropbox/thumb?' + new URLSearchParams({ id: it.linkId, path: it.path, size, v: it.rev || '', pre: '1', ...unmarked() });
   const fileUrl = (it, extra = {}) => '/api/dropbox/file?' + new URLSearchParams({ id: it.linkId, path: it.path, ...extra });
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -256,20 +256,40 @@
     }, true);
 
     // ================================================================ slide show: settings
-    const prefs = { secs: 5, repeat: false, order: 'asc' };
+    const prefs = { secs: 5, repeat: false, order: 'asc', quality: 'auto' };
     try { Object.assign(prefs, JSON.parse(localStorage.getItem('ptp_slideshow') || '{}')); } catch { /* first time */ }
     const goodSecs = (v) => clamp(Math.round(Number(v)) || 5, 1, 120);
     prefs.secs = goodSecs(prefs.secs);
     const savePrefs = () => { try { localStorage.setItem('ptp_slideshow', JSON.stringify(prefs)); } catch { /* private mode */ } };
     const ORDERS = [['asc', 'Date, oldest first'], ['desc', 'Date, newest first'], ['random', 'Random']];
+    // Picture quality, as [setting, name, the size the server knows]: the name says about how many pixels the short side has.
+    const QUALITY = [['240', '240p', 's240'], ['320', '320p', 's320'], ['480', '480p', 'w480h320'], ['720', '720p', 'w640h480'], ['1080', '1080p', 'w1024h768'], ['4k', '4K', PREVIEW]];
+    if (!QUALITY.some(([k]) => k === prefs.quality)) prefs.quality = 'auto';
+    // Auto: the best one the connection keeps up with. It starts from what the browser knows (not all of them say), then goes by how long photos take.
+    let autoAt = QUALITY.length - 1, quick = 0;
+    function autoStart() {
+      const c = navigator.connection || {};
+      quick = 0; autoAt = c.saveData || c.effectiveType === '3g' ? 2 : /2g/.test(c.effectiveType) ? 0 : QUALITY.length - 1;
+    }
+    autoStart();
+    function autoLearn(ms) {
+      const share = ms / (prefs.secs * 1000), was = autoAt;
+      quick = share < 0.12 ? quick + 1 : 0;
+      if (share > 0.6) autoAt = Math.max(0, autoAt - (share > 1.5 ? 2 : 1)); else if (quick >= 4) { quick = 0; autoAt = Math.min(QUALITY.length - 1, autoAt + 1); }
+      if (autoAt !== was) for (const o of document.querySelectorAll('[data-so="quality"] option[value="auto"]')) o.textContent = autoName();
+    }
+    const autoName = () => `Auto (${QUALITY[autoAt][1]})`;
+    const showSize = () => (prefs.quality === 'auto' ? QUALITY[autoAt] : QUALITY.find(([k]) => k === prefs.quality))[2];
     const optionFields = () => `
       <label class="so-secs">Seconds per photo <input type="number" min="1" max="120" step="1" data-so="secs" value="${prefs.secs}"></label>
       <label class="so-order">Order <select data-so="order">${ORDERS.map(([k, t]) => `<option value="${k}"${prefs.order === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="so-quality">Quality <select data-so="quality" title="Lower uses less data. Videos always play at their own size.">${[...QUALITY].reverse().map(([k, t]) => `<option value="${k}"${prefs.quality === k ? ' selected' : ''}>${t}</option>`).join('')}<option value="auto"${prefs.quality === 'auto' ? ' selected' : ''}>${autoName()}</option></select></label>
       <label class="check so-repeat"><input type="checkbox" data-so="repeat"${prefs.repeat ? ' checked' : ''}> Repeat</label>`;
     function readOption(input) {
       const k = input.dataset.so;
       if (k === 'secs') { prefs.secs = goodSecs(input.value); input.value = prefs.secs; }
       else if (k === 'order') prefs.order = input.value;
+      else if (k === 'quality') prefs.quality = input.value;
       else if (k === 'repeat') prefs.repeat = input.checked;
       savePrefs();
       return k;
@@ -306,7 +326,7 @@
       <h2 id="showTitle"></h2><p data-intro></p>
       <div class="cs-pick" data-pick hidden></div>
       <div class="so-row" data-options></div>
-      <p class="hint so-note">Videos always play to the end.</p>
+      <p class="hint so-note">Videos always play to the end. A lower quality uses less data for photos (480p about a tenth of 4K); videos always play at their own size.</p>
       <div class="error" data-err role="alert"></div>
       <div class="so-foot"><span class="hint" data-count></span><button class="btn primary" type="button" data-start>Start slide show</button></div>
     </div></div>`);
@@ -486,6 +506,7 @@
 
     // fixed: a season recap. It keeps its own order and has title cards ({ kind: 'card', title, text }).
     function play(name, list, log = {}, fixed = false) {
+      autoStart();
       title = name; slides = fixed ? [...list] : arrange(list);
       ss.classList.toggle('recap', fixed); at = 0; misses = 0; playing = true; shownAt = -1;
       stage.replaceChildren();
@@ -531,6 +552,11 @@
     }
     function message(text) { const m = sq('.ss-msg'); m.textContent = text; m.hidden = !text; }
 
+    async function slidePic(it, alive) {
+      const t0 = performance.now(), img = await loadImage(previewUrl(it, showSize()), 3, alive);
+      if (!document.hidden) autoLearn(performance.now() - t0);
+      return img;
+    }
     async function show(i) {
       const mine = ++token, it = slides[i];
       clearTimeout(timer);
@@ -558,7 +584,7 @@
         video.addEventListener(avi ? 'failed' : 'error', () => { if (video.isConnected || mine === token) failed(); });
         box.append(video);
       } else {
-        try { box.append(warm?.path === it.path && warm.linkId === it.linkId ? await warm.img : await loadImage(previewUrl(it), 3, () => mine === token)); }
+        try { box.append(warm?.path === it.path && warm.linkId === it.linkId ? await warm.img : await slidePic(it, () => mine === token)); }
         catch { return failed(); }
         if (mine !== token) return;
         misses = 0;
@@ -573,7 +599,7 @@
       if (video) { if (playing) startVideo(video); } else if (playing) schedule();
       // Get the next photo ready, so slides change on time.
       const next = slides[(i + 1) % slides.length];
-      if (next && next !== it && next.kind === 'image') { warm = { path: next.path, linkId: next.linkId, img: loadImage(previewUrl(next), 3, () => !ss.hidden) }; warm.img.catch(() => {}); }
+      if (next && next !== it && next.kind === 'image') { warm = { path: next.path, linkId: next.linkId, img: slidePic(next, () => !ss.hidden) }; warm.img.catch(() => {}); }
     }
     function startVideo(v) {
       const r = v.play?.();
@@ -652,6 +678,7 @@
         slides = list; at = shownAt = slides.indexOf(now); paintBar();
         warm = null;
       }
+      if (k === 'quality') { warm = null; if (slides[at]?.kind === 'image') show(at); } // this photo again, in the new quality
       if (k !== 'secs') e.target.blur();
     });
     function showKey(e) {
@@ -1021,6 +1048,7 @@
       busy = true; paintControls(); status('Getting the full-size photo…');
       let pic = null, note = '';
       try {
+        await window.PtpSignature?.load(); // before anything is paid for
         if (!NO_DECODE.test(it.name)) pic = await original(it, alive, status);
         if (!alive()) return;
         const [pw, ph] = turned(src);
@@ -1038,6 +1066,9 @@
         out.width = w; out.height = h;
         const place = [E.rot, W, H, Math.round(W * c.x), Math.round(H * c.y), E.tilt];
         if (E.blur && mask) drawBlurred(g, pic, mask, E.blur, ...place); else drawTurned(g, pic, ...place);
+        // Phil's text in the corner: cropped off or never there, then it is added when the colours are done (signature.js).
+        const [dw, dh] = E.rot % 2 ? [H, W] : [W, H], pw0 = pic.naturalWidth || pic.width, ph0 = pic.naturalHeight || pic.height;
+        const mark = window.PtpSignature?.check(g, pic, turnMatrix(...place).scaleSelf(dw / pw0, dh / ph0), Boolean(E.blur && mask));
         if (pic !== src) pic.close?.();
         const r = recipe(E.adj, E.filter, E.strength), rows = 256;
         if (r) for (let y = 0; y < h; y += rows) {
@@ -1046,6 +1077,7 @@
           g.putImageData(d, 0, y);
           if (y / rows % 4 === 3) { status(`Applying your changes… ${Math.round(y / h * 100)}%`); await wait(0); if (!alive()) return; }
         }
+        window.PtpSignature?.put(g, mark);
         const blob = await new Promise((done) => out.toBlob(done, 'image/jpeg', 0.95));
         out.width = out.height = 1;
         if (!alive()) return;
