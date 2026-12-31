@@ -2,7 +2,7 @@
 // albums, newest first; an album itself opens on the classic site. The picks are kept on this device.
 (() => {
   'use strict';
-  const main = document.getElementById('main'), editBtn = document.getElementById('editPicks');
+  const main = document.getElementById('main'), gear = document.getElementById('settingsLink');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
   const fmtMonth = (m) => (m ? new Date(m + '-01T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long' }) : 'No date');
@@ -12,7 +12,7 @@
   const write = (store, key, v) => { try { window[store].setItem(key, JSON.stringify(v)); } catch { /* private mode: only for this visit */ } };
 
   // ---- albums. An event is an album's event type (Rugby); a category ("Boys- U18" is "Boys - U18") and teams narrow it down.
-  let links = [], config = {}, clean = false;
+  let links = [], config = {}, clean = false, me = {};
   const eventOf = (l) => String(l.eventType || '').trim() || 'Other';
   const catOf = (l) => String(l.eventSubType || '').trim().replace(/\s+-\s*|\s*-\s+/g, ' - ');
   const teamsOf = (l) => [...new Set((l.teams || []).map((t) => String(t).trim()).filter((t) => t && !/^all\s*teams?$/i.test(t)))];
@@ -128,13 +128,50 @@
     for (const k of LISTS) for (const v of s[k] || []) h.append(k, v);
     return h.size ? '#' + h : '';
   }
+  // ---- searching. Every term has to be in the album, in any of its fields: "saracens mens calgary". "or" gives a choice, between
+  // the words beside it (saracens men or women calgary) or, with commas, between all that is between two commas
+  // (calgary saracens or calgary hornets, women). "Quotes" keep words together.
+  const plain = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f'\u2018\u2019]/g, '').toLowerCase(); // Women's is womens
+  const wordsOf = (t) => plain(t).match(/[\p{L}\p{N}]+/gu) || [];
+  // -> a list of terms, each a list of choices, each a list of { words }: every term needs one choice with all its words.
+  function parse(q) {
+    q = q.replace(/\s+o$/i, ''); // halfway through typing "or"
+    const terms = [], commas = /[,;]/.test(q.replace(/"[^"]*"/g, ''));
+    for (const part of q.match(/(?:"[^"]*"?|[^,;"])+/g) || []) {
+      let choices = [], or = false;
+      const bits = (part.match(/"[^"]*"?|[^\s"]+/g) || []).map((b) => (/^(or|\|+)$/i.test(b) ? 'or' : /^(and|&|\+)$/i.test(b) ? null : { words: wordsOf(b) })).filter((b) => b === 'or' || b?.words.length);
+      for (const b of bits) {
+        if (b === 'or') or = choices.length > 0;
+        else if (or) { choices.push([b]); or = false; }
+        else if (commas && choices.length) choices.at(-1).push(b);
+        else { if (choices.length) terms.push(choices); choices = [[b]]; }
+      }
+      if (choices.length) terms.push(choices);
+    }
+    return terms;
+  }
+  const albumWords = new WeakMap();
+  const wordsIn = (l) => {
+    if (!albumWords.has(l)) albumWords.set(l, [l.alias, l.location, l.city, eventOf(l), catOf(l), l.league, fmtDate(l.date), l.date && fmtMonth(l.date.slice(0, 7)), ...teamsOf(l)].filter(Boolean).map(wordsOf));
+    return albumWords.get(l);
+  };
+  // A word matches the beginning of one (men: Mens, not Womens), and with an s too many the word without it. One that starts
+  // no word in any album may be in the middle (hawks: Mohawks).
+  const starts = (word, w) => word.startsWith(w) || (w.length > 3 && w.endsWith('s') && word === w.slice(0, -1));
+  const anywhere = new Map();
+  const fits = (word, w) => {
+    if (!anywhere.has(w)) anywhere.set(w, !links.some((l) => wordsIn(l).some((f) => f.some((x) => starts(x, w)))));
+    return anywhere.get(w) ? word.includes(w) : starts(word, w);
+  };
+  const has = (l, { words }) => wordsIn(l).some((field) => field.some((_, i) => words.every((w, n) => i + n < field.length && fits(field[i + n], w)))); // one after the other, in one field
+  let asked = { q: '', terms: [] };
+  function found(l, q) {
+    if (asked.q !== q) asked = { q, terms: parse(q) };
+    return asked.terms.every((choices) => choices.some((all) => all.every((b) => has(l, b))));
+  }
   const filterCount = (s) => (s.from || s.to ? 1 : 0) + LISTS.reduce((n, k) => n + s[k].length, 0);
   function matches(l, s, skip) {
-    const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length) {
-      const hay = [l.alias, l.location, l.city, eventOf(l), catOf(l), l.league, fmtDate(l.date), ...teamsOf(l)].filter(Boolean).join(' ').toLowerCase();
-      if (!words.every((w) => hay.includes(w))) return false;
-    }
+    if (s.q && !found(l, s.q)) return false;
     if (skip !== 'dates' && (s.from || s.to)) {
       const m = (l.date || '').slice(0, 7), [lo, hi] = s.from && s.to && s.from > s.to ? [s.to, s.from] : [s.from, s.to];
       if (!m || (lo && m < lo) || (hi && m > hi)) return false;
@@ -164,7 +201,7 @@
     if (s.event || narrowed) {
       const list = narrowed ? base.filter((l) => matches(l, s)) : base;
       box.innerHTML = `<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>
-        ${list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
+        ${list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}. Every word has to match; write “or” for a choice, such as: Saracens, men or women, Calgary.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
     } else {
       const mine = picks?.events || [], rest = eventNames().filter((e) => !mine.includes(e));
       box.innerHTML = (mine.length ? `<section class="nu-sec"><h2>Your events</h2><div class="nu-events">${mine.map((e) => eventTile(e, true)).join('')}</div></section>`
@@ -250,19 +287,20 @@
   });
 
   // ---- choosing: first the events, then (if wanted) categories and teams of each
-  let draft = null;
+  let draft = null, cancelTo = ''; // cancelTo: where Cancel goes, the settings or the main screen
   const option = (name, value, n, on) => `<label class="nu-opt"><input type="checkbox" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}><span>${esc(value)}<small>${name === 'event' ? albums(n) : n}</small></span></label>`;
   function chooseEvents() {
     draft ||= structuredClone(picks || { events: [], cats: {}, teams: {} });
     const counts = countBy(links, (l) => [eventOf(l)]), names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || collator.compare(a, b));
-    show(`<form class="nu-choose"><h2>Which events do you want to see first?</h2><p class="nu-note">Pick as many as you like. You can still see everything else, and you can change this at any time.</p>
+    show(`<form class="nu-choose"><h2>Which events do you want to see first?</h2><p class="nu-note">Pick as many as you like. You can still see everything else.</p>
+      ${picks ? '' : `<p class="nu-tip">${gear.innerHTML}<span>To change your events later, select the settings icon at the top right, then <b>My events</b>.</span></p>`}
       <fieldset class="nu-opts big" aria-label="Events">${names.map((e) => option('event', e, counts.get(e), draft.events.includes(e))).join('')}</fieldset>
       <div class="nu-foot"><button type="button" class="btn" data-do="skip">${picks ? 'Cancel' : 'Skip'}</button><span class="sp"></span><button type="submit" class="btn primary">Next</button></div></form>`, { title: 'Choose your events' });
     const form = main.querySelector('form'), nextBtn = form.querySelector('[type=submit]');
     const update = () => { draft.events = [...form.querySelectorAll('input:checked')].map((i) => i.value); nextBtn.disabled = !draft.events.length && !picks?.events.length; nextBtn.textContent = draft.events.length || !picks?.events.length ? 'Next' : 'Clear my events'; };
     form.addEventListener('change', update); update();
     form.addEventListener('submit', (e) => { e.preventDefault(); draft = tidy(draft); if (draft.events.length) location.hash = '#refine'; else save(); });
-    form.querySelector('[data-do=skip]').addEventListener('click', () => { if (!picks) draft = { events: [], cats: {}, teams: {} }; else draft = picks; save(); });
+    form.querySelector('[data-do=skip]').addEventListener('click', () => { if (!picks) draft = { events: [], cats: {}, teams: {} }; else { draft = null; location.hash = cancelTo; return; } save(); });
   }
   function refine() {
     if (!draft?.events.length) { draft = picks?.events.length ? structuredClone(picks) : null; if (!draft) return location.replace('#choose'); }
@@ -296,7 +334,19 @@
     write('localStorage', KEY, picks);
     if (location.hash) location.hash = ''; else route(false);
   }
-  editBtn.addEventListener('click', () => { draft = null; if (location.hash === '#choose') chooseEvents(); else location.hash = '#choose'; });
+
+  // ---- settings: the visitor's events, and what else they can set elsewhere on the site
+  function settings() {
+    const events = picks?.events || [];
+    const own = me.email && !me.staff && !me.admin; // staff have theirs on the admin page
+    show(`<div class="nu-choose"><a class="nu-back" href="#">← All events</a><h2>Settings</h2>
+      <section class="nu-set"><h3>My events</h3>${events.length
+        ? `<p class="nu-note">These show first on the main screen.</p><ul class="nu-mine">${events.map((ev) => `<li><b>${esc(ev)}</b><small>${esc([...picks.cats[ev], ...picks.teams[ev]].join(', ') || 'Everything')}</small></li>`).join('')}</ul>`
+        : '<p class="nu-note">You haven’t chosen any. The events you choose show first on the main screen, in large tiles.</p>'}
+        <a class="btn primary" href="#choose">${events.length ? 'Change my events' : 'Choose my events'}</a></section>
+      ${own ? '<section class="nu-set"><h3>Email subscriptions</h3><p class="nu-note">Get an email about news, or when new albums you may like are added.</p><a class="btn" href="/?ui=new#alerts">Email subscriptions</a></section>' : ''}
+      ${me.staff || me.admin ? '<section class="nu-set"><h3>Site administration</h3><p class="nu-note">Albums, visitors and everything else about running the site.</p><a class="btn" href="/admin">Open the admin page</a></section>' : ''}</div>`, { title: 'Settings' });
+  }
 
   // ---- what the address asks for. Each address remembers how far down it was scrolled.
   history.scrollRestoration = 'manual';
@@ -308,9 +358,11 @@
     clearTimeout(scrolled); clearTimeout(typing);
     if (panel.open) panel.close();
     const h = new URLSearchParams(location.hash.slice(1)), step = location.hash.slice(1);
-    editBtn.hidden = !picks || step === 'choose' || step === 'refine';
+    if (step === 'settings') gear.setAttribute('aria-current', 'page'); else gear.removeAttribute('aria-current');
+    if (step === 'choose' && at !== '#refine') { cancelTo = at === '#settings' ? at : ''; draft = null; }
     if (step === 'choose' || (!picks && !step)) chooseEvents();
     else if (step === 'refine') refine();
+    else if (step === 'settings') settings();
     else { draft = null; screen(stateOf(h)); }
     at = location.hash;
     scrollTo(0, back ? spots[at] || 0 : 0);
@@ -322,13 +374,14 @@
 
   (async () => {
     try {
-      const me = await fetch('/api/visitor/me').then((r) => r.json());
+      me = await fetch('/api/visitor/me').then((r) => r.json());
       if (me.blocked) return location.replace('/');
       if (!me.verified) return location.replace('/?next=new'); // the classic site confirms the email, then comes back
       const [cfg, list, cr] = await Promise.all(['/api/config', '/api/links', '/api/credits/me'].map((u) => fetch(u)));
       if (list.status === 401 || list.status === 403) return location.replace('/');
       if (!cfg.ok || !list.ok) throw new Error();
       config = await cfg.json(); links = await list.json();
+      window.PtpBar?.paint(config);
       clean = cr.ok && Boolean((await cr.json()).unmarked); // Unlimited and staff: no watermarks
       links.sort((a, b) => (b.date || '').localeCompare(a.date || '') || collator.compare(a.alias, b.alias));
       picks = tidy(read('localStorage', KEY));

@@ -53,6 +53,7 @@
     const top = document.createElement('div');
     top.className = 'new-top'; $('viewerBar').before(top); top.append($('viewerBar'), $('crumbs'));
     document.querySelector('.site-header h1 a').href = '/new';
+    const gear = $('settingsLink'); gear.href = '/new#settings'; gear.title = 'Settings'; gear.setAttribute('aria-label', 'Settings');
   }
   let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
   let pageKey = '';       // which one
@@ -1692,7 +1693,8 @@
       const pinned = Math.max(0, ...[document.querySelector('.site-header'), leftPane, document.querySelector('.new-top')].filter(Boolean).map((el) => el.getBoundingClientRect().bottom));
       const min = Math.max(0, document.querySelector('.right').getBoundingClientRect().top + scrollY - pinned);
       const max = document.scrollingElement.scrollHeight - innerHeight;
-      return { top: pinned + 8, bottom: innerHeight - 8, min: Math.min(min, max), max, get: () => scrollY, set: (y) => scrollTo(0, y) };
+      const low = document.querySelector('.new-bar')?.offsetHeight || 0;
+      return { top: pinned + 8, bottom: innerHeight - low - 8, min: Math.min(min, max), max, get: () => scrollY, set: (y) => scrollTo(0, y) };
     }
     const r = viewerEl.getBoundingClientRect();
     return { top: r.top + 8, bottom: r.bottom - 8, min: 0, max: viewerEl.scrollHeight - viewerEl.clientHeight, get: () => viewerEl.scrollTop, set: (y) => { viewerEl.scrollTop = y; } };
@@ -2055,6 +2057,12 @@
     else guardDownload(file.dataset.file).then((ok) => { if (ok) { window.open(apiUrl('file', { path: file.dataset.file }), '_blank', 'noopener'); setTimeout(refreshCredits, 2500); } });
   });
 
+  if (newUi) document.addEventListener('click', (e) => { // the bar at the bottom (new-bar.js)
+    const a = e.target.closest('.new-bar [data-page]');
+    if (!a || !links.length || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (!aboutOpen || pageKey !== a.dataset.page) openAbout(true, a.dataset.page);
+  });
   $('crumbs').addEventListener('click', (e) => {
     if (e.target.closest('.crumb-back')) { [...$('crumbs').querySelectorAll('.crumb-way > :is(a, button)')].pop()?.click(); return; }
     if (e.target.closest('a')) { try { sessionStorage.setItem('ptp_new_return', '1'); } catch { /* private mode */ } return; } // the list opens where it was
@@ -2241,6 +2249,7 @@
     closeEditor();
     aboutOpen = false; aboutDirty = false; aboutMode = 'view';
     $('viewerBar').classList.remove('about-mode');
+    if (newUi) window.PtpBar?.mark('');
   }
   async function openAbout(push = false, key = 'about') {
     if (!aboutCanLeave()) return;
@@ -2258,7 +2267,7 @@
     $('viewerBar').hidden = false;
     $('viewerBar').classList.add('about-mode');
     $('viewerTitle').textContent = PAGES[key].title;
-    if (newUi) { current = null; newCrumbs(`<span>${esc(PAGES[key].title)}</span>`); } else $('crumbs').hidden = true;
+    if (newUi) { newCrumbs(`<span>${esc(PAGES[key].title)}</span>`); window.PtpBar?.mark(key); } else $('crumbs').hidden = true;
     $('viewer').innerHTML = '<div class="spinner"></div>';
     updatePaneBar();
     setFiltersOpen(false, false);
@@ -2550,11 +2559,13 @@
       $('linkList').innerHTML = '<li class="empty">Could not load albums.</li>';
       return;
     }
+    if (newUi) window.PtpBar?.paint(config);
     await Promise.all([loadFavorites(), loadTeams(), refreshCredits(), listsReady = loadLists()]);
     fillMonths();
     refresh();
-    if (!alertsFromHash()) openFromHash();
-    if (!current && !aboutOpen) { if (newUi) return location.replace('/new'); paintLatest(); updatePaneBar(); }
+    const settings = alertsFromHash();
+    if (!settings) openFromHash();
+    if (!current && !aboutOpen) { if (newUi && settings) $('viewer').innerHTML = ''; else if (newUi) return location.replace('/new'); paintLatest(); updatePaneBar(); }
     checkShares();
     finishPayReturn();
   }
@@ -3197,12 +3208,13 @@
   let alertsUi = null, ownSettings = false;
   function openAlerts() {
     alertsUi ||= window.PtpAlerts?.create({ esc, notice, sendJson, valuesOf, FACETS, openMulti, paintMulti,
-      links: () => links, teams: () => teamsInfo.teams, me: () => $('visitorEmail').textContent || 'your email address' });
+      links: () => links, teams: () => teamsInfo.teams, me: () => $('visitorEmail').textContent || 'your email address',
+      closed: () => { if (newUi && !current && !aboutOpen) location.replace('/new#settings'); } }); // opened from there
     alertsUi?.open();
   }
   function setupSettings(me) {
     ownSettings = Boolean(me.verified && me.email && !me.staff && !me.admin);
-    if (!ownSettings) return;
+    if (!ownSettings || newUi) return; // /new has a settings page, which links to these
     const a = $('settingsLink');
     a.href = '/#alerts'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
     a.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (links.length) openAlerts(); });

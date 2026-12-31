@@ -61,8 +61,18 @@ html:has(.nu-panel[open]) { overflow: hidden; }
 .nu-seg button { border: 0; background: transparent; padding: 9px 14px; cursor: pointer; color: var(--muted); }
 .nu-seg button[aria-pressed=true] { background: var(--panel-2); color: var(--text); font-weight: 600; }
 
+.nu .settings-link[aria-current] { color: var(--accent); }
+.nu-set { border-top: 1px solid var(--line); padding: 22px 0; }
+.nu-set h3 { margin: 0 0 8px; font-size: 18px; color: var(--text); }
+.nu-set .btn { display: inline-flex; align-items: center; text-decoration: none; }
+.nu-mine { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+.nu-mine b { display: block; font-weight: 600; font-size: 15px; }
+.nu-mine small { color: var(--muted); font-size: 13px; line-height: 1.5; }
+
 /* choosing events */
 .nu-choose { max-width: 860px; margin: 0 auto; }
+.nu-tip { display: flex; gap: 10px; align-items: center; margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: 14px; line-height: 1.45; }
+.nu-tip svg { flex: none; color: var(--accent); }
 .nu-choose h2 { font-size: 26px; margin-bottom: 8px; }
 .nu-opts { display: flex; flex-wrap: wrap; gap: 10px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .nu-opts legend { padding: 0; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
@@ -81,7 +91,7 @@ html:has(.nu-panel[open]) { overflow: hidden; }
 .nu-ref h3 small { font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 8px; }
 .nu-ref .nu-opts + .nu-opts, .nu-ref details { margin-top: 20px; }
 .nu-ref summary { cursor: pointer; font-size: 14px; color: var(--muted); margin-bottom: 12px; padding: 4px 0; }
-.nu-foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--bg); padding: 14px 0; margin-top: 24px; border-top: 1px solid var(--line); }
+.nu-foot { position: sticky; bottom: var(--new-bar, 0px); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--bg); padding: 14px 0; margin-top: 24px; border-top: 1px solid var(--line); }
 .nu-foot .sp { flex: 1; }
 .nu .btn { min-height: 40px; }
 

@@ -15,7 +15,7 @@ window.PtpAlerts = { create(app) {
   let d = null, alerts = [], news = false, now = blank(), editing = '', back = null;
   const full = new Set(); // lists where Select all was pressed: saved as any, so that new teams and leagues count too
   const q = (s) => d.querySelector(s), err = (t) => { q('[data-err]').textContent = t; };
-  const close = () => { if (!d || d.hidden) return; d.hidden = true; back?.focus?.(); };
+  const close = () => { if (!d || d.hidden) return; d.hidden = true; back?.focus?.(); app.closed?.(); };
 
   function build() {
     d = document.createElement('div');
