@@ -205,6 +205,9 @@
       <div id="below"></div>`, { title: s.event });
     below();
   }
+  // Premium, for the albums of an event that are listed: app.js opens these windows and comes back here when they close.
+  const eventTools = () => `<p class="nu-prem nu-tools"><a class="btn" href="/view#eventfind" data-tool><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5"/><circle cx="10.5" cy="8.3" r="2"/><path d="M6.8 14a3.8 3.8 0 0 1 7.4 0"/></svg> Find person</a><a class="btn" href="/view#eventshow" data-tool><span aria-hidden="true">▶</span> Slide show</a></p>`;
+  let listed = []; // the albums on the screen of an event
   function below() {
     const s = now, box = document.getElementById('below'), n = filterCount(s), narrowed = Boolean(s.q || n), base = within(s);
     for (const b of main.querySelectorAll('.nu-seg button')) b.setAttribute('aria-pressed', Boolean(b.dataset.all) === s.all);
@@ -212,7 +215,8 @@
     document.getElementById('filterBtn').setAttribute('aria-label', n ? `Filters, ${n} in use` : 'Filters');
     if (s.event || narrowed) {
       const list = narrowed ? base.filter((l) => matches(l, s)) : base, tags = taggedFor(s);
-      box.innerHTML = `<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>${taggedLinks(tags)}
+      listed = list.filter((l) => !l.locked || l.unlocked);
+      box.innerHTML = `${premium && s.event && listed.length ? eventTools() : ''}<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>${taggedLinks(tags)}
         ${!list.length && tags.length ? '' : list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}. Every word has to match; write “or” for a choice, such as: Saracens, men or women, Calgary.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
     } else {
       const mine = picks?.events || [], rest = eventNames().filter((e) => !mine.includes(e));
@@ -264,6 +268,8 @@
   }
   // The album's breadcrumbs lead back to this list (newCrumbs in app.js).
   main.addEventListener('click', (e) => { const a = e.target.closest('[data-album]'); if (a) write('sessionStorage', 'ptp_new_from', { id: a.dataset.album, hash: at }); });
+  main.addEventListener('click', (e) => { if (e.target.closest('[data-tool]')) write('sessionStorage', 'ptp_new_set', { event: now.event, ids: listed.map((l) => l.id), // on the screen: for the slide show
+    all: now.all, every: inEvent(now.event).map((l) => l.id), mine: refined(picks, now.event) ? picked(picks, now.event).map((l) => l.id) : [], teams: picks?.teams[now.event] || [] }); }); // for Find person
   main.addEventListener('toggle', (e) => { if (e.target.matches('.nu-more')) write('sessionStorage', 'ptp_new_more', e.target.open ? 1 : 0); }, true);
   let typing;
   main.addEventListener('input', (e) => {

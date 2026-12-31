@@ -382,14 +382,17 @@
     const isLocked = (l) => Boolean(l.locked && !l.unlocked);
     const teamCount = (team) => { const n = app.teams(), k = Object.keys(n).find((t) => t.toLowerCase() === team.toLowerCase()); return k ? n[k] : 0; };
     const cfMatches = (l, skip) => app.matches(l, skip, cf);
-    const shownAlbums = () => app.links().filter((l) => cfMatches(l)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.alias.localeCompare(b.alias));
+    let only = null; // the albums of one event: { title, ids }, the newest first
+    const shownAlbums = () => app.links().filter((l) => (only ? only.ids.includes(l.id) : cfMatches(l))).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.alias.localeCompare(b.alias));
 
-    function openCustom() {
+    function openCustom(event = null) {
+      only = event;
       cf = app.pageFilters();
+      if (only) { chosen.clear(); for (const l of shownAlbums().slice(0, 10)) chosen.add(l.id); }
       for (const id of [...chosen]) if (id.startsWith('list:') ? !app.lists().some((l) => `list:${l.id}` === id) : id !== 'fav' && !id.startsWith('team:') && !app.links().some((l) => l.id === id && !isLocked(l))) chosen.delete(id);
-      request = { title: 'Custom slide show', log: {}, load: loadCustom, custom: true };
-      openDlg('Custom slide show', 'Tick the albums to include. The filters narrow the list; albums you have ticked stay ticked.', true);
-      dq('[data-pick]').innerHTML = `<details class="cs-fold"${matchMedia('(max-width: 760px)').matches ? '' : ' open'}><summary>Filters <span data-fcount></span></summary><div class="cs-filters" data-filters></div></details>
+      request = { title: only?.title || 'Custom slide show', log: {}, load: loadCustom, custom: true };
+      openDlg(only ? `Slide show: ${only.title}` : 'Custom slide show', only ? `Tick the albums to include.${only.ids.length > 10 ? ' The 10 newest are ticked.' : ''}` : 'Tick the albums to include. The filters narrow the list; albums you have ticked stay ticked.', true);
+      dq('[data-pick]').innerHTML = `<details${only ? ' hidden' : ''} class="cs-fold"${matchMedia('(max-width: 760px)').matches ? '' : ' open'}><summary>Filters <span data-fcount></span></summary><div class="cs-filters" data-filters></div></details>
         <div class="cs-tools"><button type="button" class="link-btn" data-all></button><button type="button" class="link-btn" data-none>Clear ticks</button><button type="button" class="link-btn" data-nofilter>Clear filters</button></div>
         <div class="cs-list" data-list></div>`;
       drawFilters(); drawAlbums();
@@ -424,15 +427,15 @@
       const row = (id, name, meta, n, off) => `<label class="cs-row${off ? ' off' : ''}"><input type="checkbox" data-src="${esc(id)}"${chosen.has(id) && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
         <span class="cs-name">${name}</span><span class="cs-meta">${meta}</span>${n === '' ? '' : `<span class="node-count">${n}</span>`}</label>`;
       const favN = app.favorites().filter((f) => !f.locked).length, albums = shownAlbums();
-      let html = row('fav', '★ Favorites', '', favN, !favN);
-      for (const l of app.lists()) html += row(`list:${l.id}`, `☰ ${esc(l.full)}`, '', l.n, !l.n);
-      for (const t of cf.team) if (teamCount(t)) html += row(`team:${t}`, `Tagged photos · ${esc(t)}`, '', teamCount(t), false);
+      let html = only ? '' : row('fav', '★ Favorites', '', favN, !favN);
+      if (!only) for (const l of app.lists()) html += row(`list:${l.id}`, `☰ ${esc(l.full)}`, '', l.n, !l.n);
+      if (!only) for (const t of cf.team) if (teamCount(t)) html += row(`team:${t}`, `Tagged photos · ${esc(t)}`, '', teamCount(t), false);
       html += albums.map((l) => row(l.id, app.lockIcon(l) + esc(l.alias), [l.date && app.fmtDate(l.date), l.location].filter(Boolean).map(esc).join(' · ') + (isLocked(l) ? ' (open it and enter its password first)' : ''), '', isLocked(l))).join('');
       if (!albums.length) html += '<p class="hint">No albums match these filters.</p>';
       dq('[data-list]').innerHTML = html;
       dq('[data-all]').textContent = `Tick all ${albums.filter((l) => !isLocked(l)).length} shown`;
       const active = Object.values(cf).filter(app.isSet).length;
-      dq('[data-nofilter]').hidden = !active;
+      dq('[data-nofilter]').hidden = !active || Boolean(only);
       dq('[data-fcount]').textContent = active ? `(${active})` : '';
       paintCount();
     }

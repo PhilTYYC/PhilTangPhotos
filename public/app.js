@@ -64,7 +64,7 @@
   };
   const HELP_TABS = { faq: 'FAQ', howto: 'How to', contact: 'Send a message' }; // the tabs of the Help page, in alphabetical order
   let termsState = { on: false, needed: false };
-  const pageFromHash = () => { const k = location.hash.slice(1).replace(/^sponsors$/, 'partners'); return k === 'help' ? 'faq' : /^(slideshow|recap)$/.test(k) ? 'premium' : PAGES[k] ? k : ''; };
+  const pageFromHash = () => { const k = location.hash.slice(1).replace(/^sponsors$/, 'partners'); return k === 'help' ? 'faq' : /^(slideshow|recap|eventshow|eventfind)$/.test(k) ? 'premium' : PAGES[k] ? k : ''; };
   let isAdmin = false;
   let premium = false;    // Premium or Unlimited ticked (or an admin): slide shows and the photo editor
   let clean = false;      // Unlimited ticked (or an admin): no watermarks. Premium alone keeps them.
@@ -2655,9 +2655,9 @@
     }
     const pk = pageFromHash();
     if (pk) {
-      const tool = /^#(slideshow|recap)$/.exec(location.hash)?.[1]; // the Premium page, with one of its windows open
+      const tool = /^#(slideshow|recap|eventshow|eventfind)$/.exec(location.hash)?.[1]; // the Premium page, with one of its windows open
       if (!aboutOpen || pageKey !== pk) openAbout(false, pk);
-      if (tool && pageKey === pk) { history.replaceState(null, '', '#' + pk); premiumTool(tool); }
+      if (tool && pageKey === pk) { history.replaceState(null, '', '#' + pk); if (/^event/.test(tool)) eventTool(tool); else premiumTool(tool); }
       return;
     }
     const h = new URLSearchParams(location.hash.slice(1));
@@ -3212,6 +3212,24 @@
   // ---- What Premium includes, for visitors without it: from the list, an open photo and the window to buy downloads
   // The Premium page of the new site: the slide shows made from many albums, or what Premium is.
   const premiumTool = (which) => { if (which === 'recap') premiumUi?.openRecap?.(); else premiumUi?.openCustom(); };
+  // Slide show and Find person for the albums of one event, from its screen (new.js), which comes back once they are closed.
+  function eventTool(which) {
+    let set = null;
+    try { set = JSON.parse(sessionStorage.getItem('ptp_new_set')); } catch { /* private mode */ }
+    const open = (ids) => (ids || []).filter((id) => links.some((l) => l.id === id && (!l.locked || l.unlocked)));
+    const ids = open(set?.ids), mine = open(set?.mine), every = open(set?.every);
+    if (!premiumUi || !(which === 'eventshow' ? ids : every).length) return;
+    if (which === 'eventshow') premiumUi.openCustom({ title: set.event, ids });
+    else if (window.PtpFaces) findUi().open({ linkId: '', path: '', name: '', folder: '', title: set.event, sets: [['My picks', mine, set.teams], [`All ${set.event}`, every]].filter(([, of]) => of.length), at: mine.length && set.all ? 1 : 0 });
+    else return;
+    const showing = () => document.querySelector('.show-dlg:not([hidden]), .ss:not([hidden])');
+    let leaving = 0;
+    const watch = new MutationObserver(() => {
+      clearTimeout(leaving);
+      leaving = setTimeout(() => { if (showing()) return; watch.disconnect(); if (history.length > 1) history.back(); else location.replace('/#' + new URLSearchParams({ event: set.event })); }, 250); // after a slide show's own step back
+    });
+    for (const n of document.querySelectorAll('.show-dlg, .ss')) watch.observe(n, { attributes: true, attributeFilter: ['hidden'] });
+  }
   function paintPremium() {
     const list = document.querySelector('#premModal .prem-list').outerHTML, plans = credits.plans?.length;
     const how = '<button class="link-btn" type="button" data-prem-how>How each one works</button>';

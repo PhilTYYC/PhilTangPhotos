@@ -1,5 +1,5 @@
 // Admins, power users and premium visitors: "Find a person or team" on an open photo or album, by face or by uniform (uniforms.js),
-// in one album at a time. Everything is compared inside this browser (public/vendor, face-core.js); nothing about a face is sent
+// in one album at a time, or in the albums of an event: the visitor's picks or all of them. Everything is compared inside this browser (public/vendor, face-core.js); nothing about a face is sent
 // anywhere. Faces and uniforms someone chooses to save stay in this browser's storage; everything else is forgotten with the page.
 // Visitors confirm that a face search is for themselves or their child (the server
 // records it); only staff can tag what they find.
@@ -146,6 +146,7 @@
         <div class="fc-mode" role="group" aria-label="Search by"><button type="button" class="btn" data-mode="face">By face</button><button type="button" class="btn" data-mode="uniform">By uniform</button></div>
         <div class="fc-pick"><p data-hint></p><div class="fc-photo"><img alt="" draggable="false"><div class="fc-boxes"></div></div>
           <p class="fc-unclear" role="status" hidden></p></div>
+        <div class="fc-albums" hidden><div class="fc-mode" role="group" aria-label="Teams and albums to choose from"></div><details><summary></summary><div class="cs-tools"><button type="button" class="link-btn" data-every>Tick all</button><button type="button" class="link-btn" data-noalbum>Clear ticks</button></div><div class="cs-list"></div></details></div>
         <div class="fc-saved"></div>
         <p class="fc-where"><span data-what></span> <b data-where></b></p>
         <label class="check fc-close" hidden><input type="checkbox" data-deep> <span data-inside></span></label>
@@ -165,6 +166,7 @@
     // looked: people already found per photo, so that changing the examples doesn't mean going through the photos again.
     // Until the page is closed.
     let mode = 'face', folder = '', listing = null, packs = {}, left = 1, deep = false, picture = null, saved = [], using = new Map(); // saved: faces, or uniforms per team, kept on this device; using: the ones picked for this search (same true and false as marks)
+    let lists = new Map(), ticks = new Set(), only = null; // of an event: the photos of the albums listed so far, the albums to search, and the teams to choose from (null: any)
     const originals = () => app.staff() || app.clean(); // Premium alone: always the copies (the server sees to it too)
     const looked = new Map(), M = () => MODES[mode];
     try { if (localStorage.getItem('ptp_find_by') === 'uniform') mode = 'uniform'; } catch { /* private mode */ }
@@ -187,6 +189,7 @@
       for (const x of d.querySelectorAll('[data-staff]')) x.hidden = !app.staff();
       // Only the folder that is open (or that the photo is in); the folders inside it when ticked.
       folder = it.folder ?? it.path.slice(0, Math.max(0, it.path.lastIndexOf('/')));
+      lists = new Map(); chooseSet(it.at || 0); q('.fc-where').hidden = Boolean(it.albums);
       q('[data-what]').textContent = folder ? 'Searches this folder:' : 'Searches this album:';
       q('[data-where]').textContent = [app.links().find((l) => l.id === it.linkId)?.alias || '', ...folder.split('/').filter(Boolean)].join(' › ');
       q('.fc-photo').hidden = !it.path; // opened from an album: no photo, only saved faces and uniforms
@@ -195,25 +198,66 @@
       const img = q('.fc-photo img'), stage = document.querySelector('#lbStage img');
       img.src = stage?.src || '';
       listing = null; packs = {}; left = 1; q('[data-deep]').closest('label').hidden = true; q('[data-deep]').checked = false;
-      listPhotos().catch(() => {}); // a search tries again
+      if (!it.albums) listPhotos().catch(() => {}); // a search tries again
       await setMode(mode);
+    }
+    // Of an event, sets: [[name, album ids (the newest first), teams], …], for the visitor's picks and for all of it. The one
+    // chosen decides which albums can be ticked and which teams' uniforms are offered: the teams picked, or else those that play in its albums.
+    function chooseSet(at) {
+      const box = q('.fc-albums');
+      box.hidden = !item.sets; only = null; ticks = new Set();
+      if (!item.sets) return;
+      const [, ids, picked] = item.sets[at], all = ids.map((id) => app.links().find((l) => l.id === id)).filter(Boolean);
+      item.albums = ids;
+      if (picked?.length) only = picked;
+      else if (all.every((l) => app.albumRealTeams(l).length === (l.teams || []).length)) only = all.flatMap(app.albumRealTeams); // otherwise some are for every team
+      for (const l of all.slice(0, roomy ? 10 : 5)) ticks.add(l.id); // a few on a phone, as each has its own faces to load
+      box.querySelector('.fc-mode').innerHTML = item.sets.map(([name], i) => `<button type="button" class="btn" data-set="${i}" aria-pressed="${i === at}">${esc(name)}</button>`).join('');
+      box.querySelector('.cs-list').innerHTML = all.map((l) => `<label class="cs-row"><input type="checkbox" data-album="${esc(l.id)}"><span class="cs-name">${esc(l.alias)}</span><span class="cs-meta">${esc([l.date && new Date(`${l.date}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), l.location].filter(Boolean).join(' · '))}</span></label>`).join('');
+      paintTicks();
+    }
+    function paintTicks() {
+      for (const b of q('.fc-albums').querySelectorAll('[data-album]')) b.checked = ticks.has(b.dataset.album);
+      q('.fc-albums summary').innerHTML = `Albums to search: <b>${ticks.size} of ${item.albums.length}</b>${item.albums.length > 1 ? ' <small>press to choose; more take longer</small>' : ''}`;
+    }
+    const offered = (x) => !item.sets || mode === 'face' || ((!x.sport || same(x.sport, item.title)) && (!only || only.some((t) => same(t, x.name))));
+    q('.fc-albums').addEventListener('change', (e) => { const id = e.target.dataset.album; if (!id) return; if (e.target.checked) ticks.add(id); else ticks.delete(id); paintTicks(); paintScope(); });
+    q('.fc-albums').addEventListener('click', (e) => {
+      const set = e.target.closest('[data-set]'), all = e.target.closest('[data-every]');
+      if (busy) return;
+      if (set) {
+        chooseSet(Number(set.dataset.set));
+        for (const i of [...using.keys()]) if (!offered(saved[i])) using.delete(i);
+        if (using.size) drawBoxes(); else { q('[data-hint]').textContent = pickHint(); drawSaved(); paintScope(); }
+        q(`[data-set="${set.dataset.set}"]`).focus();
+      } else if (all || e.target.closest('[data-noalbum]')) { ticks = new Set(all ? item.albums : []); paintTicks(); paintScope(); }
+    });
+    // Without a photo: what there is to choose.
+    function pickHint() {
+      if (saved.some(offered)) return mode === 'uniform' ? 'Pick one or more saved uniforms to look for.' : 'Pick one or more saved faces to look for.';
+      if (saved.length) return `None of your saved uniforms are for the teams in ${item.sets[item.albums === item.sets[0][1] ? 0 : 1][0]}. Open a photo of the team, press Find there, click one or more of its players and save their uniform.`;
+      return mode === 'uniform' ? 'You have no saved uniforms yet. Open a photo of the team, press Find there, click one or more of its players and save their uniform.' : 'You have no saved faces yet. Open a photo of the person, press Find there, click their face and save it.';
+    }
+    // The photos of an album and its folders, each with what was found ahead of time (ready).
+    async function listAlbum(id, inFolder = '', kinds = ['face', 'uniform']) {
+      const l = app.links().find((x) => x.id === id), at = inFolder.toLowerCase(), query = new URLSearchParams({ id, path: inFolder }), ready = {};
+      const prepared = async (kind) => { ready[kind] = await fetch(`/api/premium/faces?kind=${kind}&${query}`).then((x) => (x.ok ? x.json() : []), () => []); };
+      const [r] = await Promise.all([fetch('/api/premium/media?' + query), ...kinds.map(prepared)]);
+      if (!r.ok) throw new Error('Could not list the photos.');
+      const all = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: id, album: l?.alias || '', albumDate: l?.date || '',
+        inside: x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))).toLowerCase() !== at, ready: {} }));
+      for (const kind of kinds) {
+        const done = new Map(ready[kind].flatMap((p) => p.photos.map(([name, rev]) => [`${p.path}/${name}`, rev])));
+        for (const x of all) x.ready[kind] = Boolean(x.rev) && done.get(x.path.toLowerCase()) === x.rev;
+      }
+      return { files: all, packs: ready };
     }
     // Every photo in the folder and the folders inside it, listed once per opening. Also shows the checkbox for the folders
     // inside: ticked as it was last time, and always when the folder has no photos of its own.
     function listPhotos() {
-      const l = app.links().find((x) => x.id === item.linkId), it = item, at = folder.toLowerCase();
+      const it = item;
       return (listing ||= (async () => {
-        const query = new URLSearchParams({ id: it.linkId, path: folder });
-        const prepared = (kind) => fetch(`/api/premium/faces?kind=${kind}&${query}`).then((x) => (x.ok ? x.json() : []), () => []);
-        const [r, face, uniform] = await Promise.all([fetch('/api/premium/media?' + query), prepared('face'), prepared('uniform')]), ready = { face, uniform };
-        if (!r.ok) throw new Error('Could not list the photos.');
-        const all = (await r.json()).filter((x) => x.kind === 'image').map((x) => ({ ...x, linkId: it.linkId, album: l?.alias || '', albumDate: l?.date || '',
-          inside: x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))).toLowerCase() !== at }));
-        for (const x of all) x.ready = {};
-        for (const kind of Object.keys(ready)) {
-          const done = new Map(ready[kind].flatMap((p) => p.photos.map(([name, rev]) => [`${p.path}/${name}`, rev])));
-          for (const x of all) x.ready[kind] = Boolean(x.rev) && done.get(x.path.toLowerCase()) === x.rev;
-        }
+        const { files: all, packs: ready } = await listAlbum(it.linkId, folder);
         if (item === it) {
           packs = ready; left = all.filter((x) => !x.ready.face).length; paintClose();
           const n = all.filter((x) => x.inside).length, own = all.length - n, box = q('[data-deep]');
@@ -224,7 +268,7 @@
       })().catch((e) => { if (item === it) listing = null; throw e; }));
     }
     // No use where every photo's faces were found ahead of time (left: photos where they weren't).
-    const paintClose = () => { q('[data-close]').closest('label').hidden = mode === 'face' && !left && !(roomy && originals()); };
+    const paintClose = () => { q('[data-close]').closest('label').hidden = Boolean(item.albums) || (mode === 'face' && !left && !(roomy && originals())); };
     q('[data-deep]').addEventListener('change', (e) => { deep = e.target.checked; });
     async function setMode(to) {
       mode = to;
@@ -239,8 +283,7 @@
       q('[data-go]').disabled = true; q('[data-go]').textContent = 'Search';
       if (!item.path) {
         say(''); paintScope();
-        q('[data-hint]').textContent = mode === 'uniform' ? (saved.length ? 'Pick one or more saved uniforms to look for.' : 'You have no saved uniforms yet. Open a photo of the team, press Find there, click one or more of its players and save their uniform.')
-          : saved.length ? 'Pick one or more saved faces to look for.' : 'You have no saved faces yet. Open a photo of the person, press Find there, click their face and save it.';
+        q('[data-hint]').textContent = pickHint();
         return;
       }
       q('[data-hint]').textContent = m.looking; say('Loading the search…');
@@ -271,13 +314,14 @@
     const packed = (d) => d.map((part) => btoa(String.fromCharCode(...part))), unpacked = (d) => d.map((part) => Uint8Array.from(atob(part), (x) => x.charCodeAt(0)));
     // The teams a uniform can be saved for: the album's own, or every team when the album has all of them (or none listed).
     function albumTeams() {
+      if (item.albums) return app.teams();
       const l = app.links().find((x) => x.id === item.linkId), own = app.albumRealTeams(l), every = (l?.teams || []).length > own.length;
       return own.length && !every ? [...own].sort((a, b) => a.localeCompare(b)) : app.teams();
     }
     const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
     const savedFor = (name, sport) => saved.find((x) => same(x.name, name) && same(x.sport, sport));
     const label = (x) => (x.sport ? `${x.name} · ${x.sport}` : x.name);
-    const albumSport = () => (app.links().find((x) => x.id === item.linkId)?.eventType || '').trim();
+    const albumSport = () => (item.albums ? item.title : app.links().find((x) => x.id === item.linkId)?.eventType || '').trim();
     // Every event type on the site, once each, however it was typed.
     const sports = () => [...new Map([...app.links().map((l) => (l.eventType || '').trim()), albumSport()].filter(Boolean).map((t) => [t.toLowerCase(), t])).values()].sort((a, b) => a.localeCompare(b));
     function writeSaved() { try { localStorage.setItem(KEY(), JSON.stringify(saved)); return true; } catch { err('This browser would not store it (private browsing, or its storage is full).'); return false; } }
@@ -297,8 +341,9 @@
       const old = q('[data-sport]'), sport = old && old.dataset.sport === item.linkId ? old.value : albumSport();
       const here = (x) => (teams.some((n) => same(n, x.name)) ? (same(x.sport, albumSport()) ? 2 : 1) : 0);
       const to = teams.includes(was) ? was : teams.length === 1 ? teams[0] : '';
-      box.hidden = !(saved.length || any);
-      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved uniforms</span>${saved.map((x, i) => [x, i]).sort((a, b) => here(b[0]) - here(a[0]) || label(a[0]).localeCompare(label(b[0]))).map(([x, i]) => { const v = using.get(i), name = esc(label(x));
+      const list = saved.map((x, i) => [x, i]).filter(([x]) => offered(x));
+      box.hidden = !(list.length || any);
+      box.innerHTML = (list.length ? `<span class="fc-lab">Saved uniforms</span>${list.sort((a, b) => here(b[0]) - here(a[0]) || label(a[0]).localeCompare(label(b[0]))).map(([x, i]) => { const v = using.get(i), name = esc(label(x));
         return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${name}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${name}`}"><img alt="" src="${esc(x.pic)}">${name} <small title="Uniforms saved for ${name}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${name}" title="Forget these uniforms">×</button></span>`; }).join('')}` : '')
         + (any ? `<form class="fc-new"><select data-for aria-label="Team this uniform belongs to"><option value="">Pick the team…</option>${teams.map((x) => { const n = savedFor(x, sport)?.d.length; return `<option value="${esc(x)}"${x === to ? ' selected' : ''}>${esc(x)}${n ? ` (${n} saved)` : ''}</option>`; }).join('')}</select><select data-sport="${esc(item.linkId)}" aria-label="Event type this uniform is for"><option value="">Pick the event type…</option>${sports().map((x) => `<option value="${esc(x)}"${same(x, sport) ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select><button type="submit" class="btn"${to && sport ? '' : ' disabled'}>Save uniform${[...marks.values()].filter(Boolean).length > 1 ? 's' : ''}</button></form>` : '');
       for (const x of box.querySelectorAll('button, select')) if (busy) x.disabled = true;
@@ -363,7 +408,7 @@
     });
     function paintScope() {
       q('.fc-agree').hidden = !mustAgree();
-      q('[data-go]').disabled = !busy && (!ready() || (mustAgree() && !q('[data-agree]').checked));
+      q('[data-go]').disabled = !busy && (!ready() || (item.sets && !ticks.size) || (mustAgree() && !q('[data-agree]').checked));
     }
 
     // The face picked is a poor one to search with: it would match all sorts of people.
@@ -390,13 +435,14 @@
     q('[data-go]').addEventListener('click', () => { if (busy) stop('Stopped. '); else search(); });
     function stop(text) { run++; busy = false; halt(); q('[data-go]').textContent = 'Search again'; say(`${text}${total()}`); lock(false); }
     const total = () => `${shown().length} photo${shown().length === 1 ? '' : 's'} found in ${seen.toLocaleString()} looked at.`;
-    const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-deep], [data-agree]')) x.disabled = on; drawSaved(); };
+    const lock = (on) => { for (const x of d.querySelectorAll('[data-close], [data-deep], [data-agree], [data-set], [data-album]')) x.disabled = on; drawSaved(); };
     async function search() {
-      const alive = start(), m = M(), want = examples(), look = q('[data-close]').checked;
+      const alive = start(), m = M(), want = examples(), look = !item.albums && q('[data-close]').checked;
       if (m.byCount && !moved) q('[data-near]').value = m.near[0] + m.near[1] - m.byCount[Math.min(m.byCount.length, want.filter((x) => x.yes).length) - 1];
+      q('.fc-albums details').open = false; // room for the results
       busy = true; seen = 0; found = []; ticked.clear(); err(''); lock(true);
       q('[data-go]').textContent = 'Stop'; q('.fc-res').hidden = false; drawResults(); say('Listing the photos…');
-      const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, id: item.linkId, path: item.path || folder, ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
+      const must = mode === 'face' && !app.staff(), log = app.sendJson('/api/premium/log', 'POST', { kind: m.log, ...(item.albums ? { event: item.title, albums: ticks.size } : { id: item.linkId, path: item.path || folder }), ...(using.size ? { saved: true } : {}), ...(mode === 'face' && !app.staff() ? { confirmed: using.size > 0 || q('[data-agree]').checked } : {}) });
       try { await log; } catch (e) { if (must) { if (alive()) { stop(''); err(e.message); } return; } } // no search without the confirmation on record
       if (!alive()) return;
       let failed = 0;
@@ -406,7 +452,23 @@
         const { signal } = cancel = new AbortController();
         const memo = (x, close = look) => `${m.log}|${x.linkId}|${x.path}|${x.rev}|${close}`;
         const known = (x) => looked.get(memo(x, true)) || (look ? null : looked.get(memo(x)));
-        const files = (await listPhotos()).filter((x) => !x.inside || q('[data-deep]').checked);
+        // One album (or folder) with everything in it, or the albums of an event, one after the other: there only the
+        // photos prepared ahead of time, as the slow way would take hours.
+        const queue = item.albums ? item.albums.filter((id) => ticks.has(id)) : [null], many = item.albums ? queue.length : 0;
+        const get = (id) => { const k = `${mode}|${id}`; if (!lists.has(k)) { const p = listAlbum(id, '', [mode]); lists.set(k, p); p.catch(() => lists.delete(k)); } return lists.get(k); };
+        let skipped = 0, lost = 0;
+        for (const [nth, id] of queue.entries()) {
+        const lead = many ? `Album ${nth + 1} of ${many} · ` : '';
+        let files, packsNow = packs;
+        if (id) {
+          say(`${lead}listing the photos…`);
+          const mine = get(id); if (queue[nth + 1]) get(queue[nth + 1]).catch(() => {}); // the next one meanwhile
+          const got = await mine.catch(() => null);
+          if (!alive()) return;
+          if (!got) { lost++; continue; }
+          if (many > 20) lists.delete(`${mode}|${id}`); // not tens of thousands of photos in memory
+          packsNow = got.packs; files = got.files.filter((x) => x.ready[mode] || known(x)); skipped += got.files.length - files.length;
+        } else { files = (await listPhotos()).filter((x) => !x.inside || q('[data-deep]').checked); packsNow = packs; }
         if (!alive()) return;
         let i = 0, done = 0, fresh = 0;
         // How close the closest one in a photo is, leaving out those that look more like the other team.
@@ -426,7 +488,7 @@
         // closer, if that finds more: faces were looked for that way already, but not in the originals.)
         let slow = files;
         if (mode === 'face' ? !(look && roomy && originals()) : !look) {
-          const by = new Map(files.filter((x) => x.ready[mode] && !known(x)).map((x) => [x.path.toLowerCase(), x])), line = (packs[mode] || []).filter((p) => p.photos.some(([n]) => by.has(`${p.path}/${n}`)));
+          const by = new Map(files.filter((x) => x.ready[mode] && !known(x)).map((x) => [x.path.toLowerCase(), x])), line = (packsNow[mode] || []).filter((p) => p.photos.some(([n]) => by.has(`${p.path}/${n}`)));
           const after = new Set(), total = by.size;
           const compare = async (group) => {
             const pics = group.flatMap((g) => g.pics);
@@ -436,14 +498,14 @@
             let n = 0, any = false;
             for (const { x, pics: own } of group) { const got = own.map(() => ({ d: d[n++], clear: true })); remember(x, got); after.add(x); any = judge(x, got) || any; done++; }
             if (any) drawResults();
-            say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched`);
+            say(`${lead}${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched`);
           };
           if (total) f?.fresh();
-          if (total) say(`0 of ${files.length.toLocaleString()} photos searched`);
+          if (total) say(`${lead}0 of ${files.length.toLocaleString()} photos searched`);
           const jobs = [];
           await Promise.all(Array.from({ length: 3 }, async () => {
             while (line.length && alive()) {
-              const p = line.shift(), got = await getPack({ id: item.linkId, path: p.path, pack: p.id, kind: mode }, alive, signal);
+              const p = line.shift(), got = await getPack({ id: id || item.linkId, path: p.path, pack: p.id, kind: mode }, alive, signal);
               let group = [], n = 0;
               for (const g of got) {
                 const x = by.get(`${p.path}/${g.name}`);
@@ -458,12 +520,13 @@
           await Promise.all(jobs);
           if (!alive()) return;
           slow = files.filter((x) => !after.has(x));
+          if (id) { const n = slow.length; slow = slow.filter((x) => known(x)); skipped += n - slow.length; done += n - slow.length; }
         }
         if (!f && slow.some((x) => !known(x))) f = await pool(mode);
         if (!alive()) return;
         const t0 = Date.now(), tell = () => {
           const secs = (Date.now() - t0) / 1000 / Math.max(1, fresh) * (files.length - done);
-          say(`${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched${fresh > 9 && done < files.length ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left)` : ''}`);
+          say(`${lead}${done.toLocaleString()} of ${files.length.toLocaleString()} photos searched${fresh > 9 && done < files.length ? ` (${secs > 90 ? `about ${Math.round(secs / 60)} min` : `${Math.ceil(secs)} s`} left)` : ''}`);
         };
         tell();
         // Many photos are on their way at once; the workers take each as it arrives.
@@ -488,7 +551,9 @@
           }
         };
         await Promise.all(Array.from({ length: AT_ONCE }, lane));
-        if (alive()) stop(failed ? `Done; ${failed} could not be loaded. ` : 'Done. ');
+        if (!alive()) return;
+        }
+        stop(`Done${failed ? `; ${failed} could not be loaded` : ''}${lost ? `; ${lost} album${lost === 1 ? '' : 's'} could not be opened` : ''}${skipped ? `; ${skipped.toLocaleString()} photo${skipped === 1 ? ' isn\'t' : 's aren\'t'} ready for quick search yet, so search ${skipped === 1 ? 'its' : 'their'} album by itself` : ''}. `);
       } catch (e) { if (alive()) { stop(''); err(e.message); } }
     }
     let moved = false; // the slider, by hand
@@ -535,7 +600,7 @@
           const folder = x.path.slice(0, x.path.lastIndexOf('/')), h = new URLSearchParams({ a: x.linkId, ...(folder ? { p: folder } : {}), f: x.path });
           n = document.createElement('div'); n.className = 'fc-tile'; n.dataset.key = x.key;
           n.innerHTML = `<label><span class="thumb"><img alt="" loading="lazy" draggable="false"></span><input type="checkbox" aria-label="Select ${esc(x.name)}"></label>
-            <a href="${location.pathname === '/classic' ? '/classic' : '/view'}#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
+            <a href="${location.pathname === '/classic' ? '/classic' : '/view'}#${esc(h.toString())}" target="_blank" rel="noopener" title="${esc(`${x.album} · ${x.name}`)}">Open ↗</a><small>${item.albums ? `${esc(x.album)}<br>` : ''}${esc(x.name)}</small>${app.starBtn(x.key, x.name, 'tile-fav')}`;
           setPic(n, x);
         }
         n.querySelector('input').checked = ticked.has(x.key);

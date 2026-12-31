@@ -30,6 +30,7 @@ body.nu .site-header nav { gap: 6px; }
 /* main screen: Premium's slide shows; results: a team's tagged photos */
 .nu-prem { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
 .nu-prem .btn, .nu-sec > .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.nu-tools { margin: 10px 0 14px; }
 .nu-prem + .nu-sec { margin-top: 24px; }
 .nu-tagged { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .nu-tagged a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); text-decoration: none; }

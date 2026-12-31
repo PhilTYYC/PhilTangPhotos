@@ -961,16 +961,17 @@ app.post('/api/premium/log', requireVisitor, requirePremiumOrStaff, wrap(async (
   let p = '';
   try { p = normPath(typeof b.path === 'string' ? b.path.slice(0, 1000) : ''); } catch { return c.json({ error: 'Bad request.' }, 400); }
   if (link && (!isUnlocked(c, link) || isHidden(link, p))) return c.json({ error: 'Bad request.' }, 400);
+  const albums = Math.floor(Number(b.albums)) || 0, event = !link && typeof b.event === 'string' && b.event.trim() && albums > 0 && albums <= 5000 ? `${b.event.trim().slice(0, 100)}, ${albums} album${albums === 1 ? '' : 's'}` : '';
   if (b.kind === 'slideshow') {
     const n = Math.max(0, Math.min(100000, Math.floor(Number(b.count)) || 0));
     const title = typeof b.title === 'string' ? b.title.trim().slice(0, 150) : '';
     track(c, 'slideshow', link, link ? p : '', '', `${title ? title + ' · ' : ''}${n} slide${n === 1 ? '' : 's'}`);
   } else if (b.kind === 'edit' && link && p) track(c, 'edit_preview', link, p);
-  else if (link && (b.kind === 'faces' || b.kind === 'uniforms' || (b.kind === 'face_saved' && p))) { // the photo it started from, or the album
+  else if ((link && (b.kind === 'faces' || b.kind === 'uniforms' || (b.kind === 'face_saved' && p))) || (event && (b.kind === 'faces' || b.kind === 'uniforms'))) { // the photo it started from, the album, or the albums of an event
     // Visitors must confirm that a face search is for themselves or their child; the page doesn't search without this.
     const face = b.kind !== 'uniforms', must = face && !canTag(c);
     if (must && b.confirmed !== true) return c.json({ error: 'Please confirm that you are this person, or their parent or guardian.' }, 400);
-    track(c, { faces: 'face_search', uniforms: 'uniform_search', face_saved: 'face_saved' }[b.kind], link, p, '', [face && b.saved === true ? 'saved face' : '', must ? 'confirmed: is this person, or their parent or guardian' : ''].filter(Boolean).join(' · '));
+    track(c, { faces: 'face_search', uniforms: 'uniform_search', face_saved: 'face_saved' }[b.kind], link, p, '', [link ? '' : event, face && b.saved === true ? 'saved face' : '', must ? 'confirmed: is this person, or their parent or guardian' : ''].filter(Boolean).join(' · '));
   }
   else return c.json({ error: 'Bad request.' }, 400);
   return c.json({ ok: true });

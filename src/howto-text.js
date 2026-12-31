@@ -164,6 +164,8 @@ export const DEFAULT_HOWTO = `
 <h3>Save a face for next time (Premium)</h3>
 <p>After pressing a face, type the person's name and press <b>Save face</b>. Then open any album, press <b>Find person</b> and pick them. Saving a few clear photos of the same person, from different angles, makes the search better. You can save up to 30 people.</p>
 <p>For quick searching, the site keeps small pictures of the faces in the albums' photos, which only people who can search may load. Faces are compared on your own device, and the ones you search with are never sent anywhere. Saved faces stay in that browser, so they don't appear on your other devices. Press × beside a name to remove it.</p>
+<h3>Search or play a whole event (Premium)</h3>
+<p>Open an event, such as Rugby, from the main screen. Under its name are <b>Find person</b> and <b>Slide show</b>, which work across its albums. <b>Find person</b> looks for the faces and uniforms you have saved, and <b>My picks</b> or <b>All</b> decides which teams and albums you can choose from. Press <b>Albums to search</b> to tick others. More albums take longer, and you can press <b>Stop</b> at any time and keep the results. For <b>Slide show</b>, tick the albums to play. In both, the newest albums are ticked to begin with. Close the window to return to the event.</p>
 <h3>Find a team by its uniform (Premium)</h3>
 <ol>
 <li>Open a photo of the team, press the magnifying glass button and choose <b>By uniform</b>.</li>
