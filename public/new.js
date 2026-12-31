@@ -1,0 +1,344 @@
+// The trial start page at /new: visitors pick the events they like, and those come first as large tiles. A tile opens its
+// albums, newest first; an album itself opens on the classic site. The picks are kept on this device.
+(() => {
+  'use strict';
+  const main = document.getElementById('main'), editBtn = document.getElementById('editPicks');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+  const fmtMonth = (m) => (m ? new Date(m + '-01T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long' }) : 'No date');
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const albums = (n) => `${n.toLocaleString()} album${n === 1 ? '' : 's'}`;
+  const read = (store, key) => { try { return JSON.parse(window[store].getItem(key)); } catch { return null; } };
+  const write = (store, key, v) => { try { window[store].setItem(key, JSON.stringify(v)); } catch { /* private mode: only for this visit */ } };
+
+  // ---- albums. An event is an album's event type (Rugby); a category ("Boys- U18" is "Boys - U18") and teams narrow it down.
+  let links = [], config = {}, clean = false;
+  const eventOf = (l) => String(l.eventType || '').trim() || 'Other';
+  const catOf = (l) => String(l.eventSubType || '').trim().replace(/\s+-\s*|\s*-\s+/g, ' - ');
+  const teamsOf = (l) => [...new Set((l.teams || []).map((t) => String(t).trim()).filter((t) => t && !/^all\s*teams?$/i.test(t)))];
+  const inEvent = (ev) => links.filter((l) => eventOf(l) === ev);
+  const eventNames = () => [...new Set(links.map(eventOf))]; // links are newest first, so these are too
+  const countBy = (list, of) => { const m = new Map(); for (const l of list) for (const v of of(l)) if (v) m.set(v, (m.get(v) || 0) + 1); return m; };
+
+  // ---- picks: { events: ['Rugby'], cats: { Rugby: ['Womens'] }, teams: { Rugby: ['Saracens'] } }; null until chosen or skipped
+  const KEY = 'ptp_new_picks';
+  let picks = null, at = ''; // at: the address the screen was drawn for
+  // Keeps what still exists. Teams are those of the chosen categories, so a pick never ends up without albums.
+  function tidy(p) {
+    if (!p || !Array.isArray(p.events)) return null;
+    const out = { events: eventNames().filter((e) => p.events.includes(e)), cats: {}, teams: {} };
+    for (const e of out.events) {
+      const list = inEvent(e), cats = countBy(list, (l) => [catOf(l)]);
+      out.cats[e] = [].concat(p.cats?.[e] || []).filter((c) => cats.has(c));
+      const teams = countBy(list.filter((l) => !out.cats[e].length || out.cats[e].includes(catOf(l))), teamsOf);
+      out.teams[e] = [].concat(p.teams?.[e] || []).filter((t) => teams.has(t));
+    }
+    return out;
+  }
+  const refined = (p, ev) => Boolean(p?.events.includes(ev) && (p.cats[ev].length || p.teams[ev].length));
+  const picked = (p, ev) => inEvent(ev).filter((l) => (!p.cats[ev].length || p.cats[ev].includes(catOf(l))) && (!p.teams[ev].length || teamsOf(l).some((t) => p.teams[ev].includes(t))));
+
+  // ---- pictures: loaded as they come near the screen, four at a time. Covers are remembered while the tab is open.
+  const covers = new Map(Object.entries(read('sessionStorage', 'ptp_new_covers') || {}));
+  const waiting = [];
+  let busy = 0;
+  const near = new IntersectionObserver((seen) => {
+    for (const e of seen) if (e.isIntersecting) { near.unobserve(e.target); waiting.push(e.target); }
+    next();
+  }, { rootMargin: '300px' });
+  function next() {
+    while (busy < 4 && waiting.length) {
+      const box = waiting.shift();
+      if (!box.isConnected) continue;
+      busy++;
+      paint(box).catch(() => {}).finally(() => { busy--; next(); }); // on failure the symbol stays
+    }
+  }
+  async function coverOf(id) {
+    if (covers.has(id)) return covers.get(id);
+    const r = await fetch('/api/dropbox/cover?' + new URLSearchParams({ id }));
+    if (!r.ok) throw new Error();
+    const c = await r.json();
+    covers.set(id, c); write('sessionStorage', 'ptp_new_covers', Object.fromEntries(covers));
+    return c;
+  }
+  async function paint(box) {
+    for (const id of box.dataset.cover.split(' ')) { // the first of these albums that has a photo
+      const c = await coverOf(id).catch(() => null);
+      if (!c?.path) continue;
+      const size = box.dataset.size, img = new Image();
+      img.alt = ''; img.decoding = 'async';
+      const ok = await new Promise((done) => {
+        img.onload = () => done(true); img.onerror = () => done(false);
+        img.src = '/api/dropbox/thumb?' + new URLSearchParams({ id, path: c.path, size, v: c.rev || '', p: '1', ...(clean ? { u: '1' } : {}) });
+      });
+      if (!ok) continue;
+      box.textContent = ''; box.append(img);
+      box.classList.toggle('wm', size === 'w256h256' && !clean); // bigger sizes come with the watermark in them
+      return;
+    }
+  }
+  const open = (l) => !l.locked || l.unlocked;
+  const pic = (list, size) => {
+    const ids = config.dropboxApi ? list.filter(open).slice(0, 3).map((l) => l.id) : [];
+    return `<span class="nu-pic" aria-hidden="true"${ids.length ? ` data-cover="${esc(ids.join(' '))}" data-size="${size}"` : ''}>${list.some(open) ? '🖼' : '🔒'}</span>`;
+  };
+
+  // ---- pieces
+  function eventTile(ev, mine) {
+    const some = mine && refined(picks, ev), list = some ? picked(picks, ev) : inEvent(ev);
+    const what = some ? [...picks.cats[ev], ...picks.teams[ev]] : [];
+    return `<a class="nu-event" href="${esc('#' + new URLSearchParams({ event: ev }))}">${pic(list, 'w640h480')}<span class="nu-text"><b>${esc(ev)}</b>
+      ${what.length ? `<small>${esc(what.slice(0, 3).join(', '))}${what.length > 3 ? ` and ${what.length - 3} more` : ''}</small>` : ''}
+      <small>${albums(list.length)}${list[0]?.date ? ` · newest ${esc(fmtDate(list[0].date))}` : ''}</small></span></a>`;
+  }
+  const albumCard = (l, withEvent) => `<li><a class="nu-album" href="/?ui=new#a=${encodeURIComponent(l.id)}" data-album="${esc(l.id)}">${pic([l], 'w256h256')}<span class="nu-text">
+    <b>${l.locked ? `<span title="Needs a password">${l.unlocked ? '🔓' : '🔒'}</span> ` : ''}${esc(l.alias)}</b>
+    <small>${esc([fmtDate(l.date), withEvent && eventOf(l), catOf(l)].filter(Boolean).join(' · '))}</small>${l.location ? `<small>${esc(l.location)}</small>` : ''}</span></a></li>`;
+  const byMonth = (list, withEvent) => {
+    const months = new Map();
+    for (const l of list) { const m = (l.date || '').slice(0, 7); if (!months.has(m)) months.set(m, []); months.get(m).push(l); }
+    return [...months].map(([m, of]) => `<h3>${esc(fmtMonth(m))}</h3><ul class="nu-albums">${of.map((l) => albumCard(l, withEvent)).join('')}</ul>`).join('');
+  };
+  function show(html, { title = '' } = {}) {
+    near.disconnect(); waiting.length = 0;
+    main.innerHTML = html;
+    watchPics();
+    document.title = (title ? title + ' · ' : '') + 'Phil Tang Photos';
+  }
+  const watchPics = () => { for (const box of main.querySelectorAll('[data-cover]')) if (!box.firstElementChild) near.observe(box); };
+
+  // ---- what is on the screen, all of it in the address: { event, all, q, from, to, and a list for each of FILTERS }
+  const FILTERS = {
+    kind: { label: 'Event', of: (l) => [eventOf(l)] },
+    cat: { label: 'Category', of: (l) => [catOf(l)] },
+    team: { label: 'Team', of: teamsOf },
+    league: { label: 'League', of: (l) => [String(l.league || '').trim()] },
+    place: { label: 'Location', of: (l) => [String(l.location || '').trim()] },
+    city: { label: 'City', of: (l) => [String(l.city || '').trim()] },
+  };
+  const LISTS = Object.keys(FILTERS);
+  let now = null;
+  const stateOf = (h) => ({ event: h.get('event') || '', all: h.get('all') === '1', q: h.get('q') || '', from: h.get('from') || '', to: h.get('to') || '', ...Object.fromEntries(LISTS.map((k) => [k, h.getAll(k)])) });
+  function hashOf(s) {
+    const h = new URLSearchParams();
+    if (s.event) h.set('event', s.event);
+    if (s.all) h.set('all', '1');
+    for (const k of ['q', 'from', 'to']) if (s[k]) h.set(k, s[k]);
+    for (const k of LISTS) for (const v of s[k] || []) h.append(k, v);
+    return h.size ? '#' + h : '';
+  }
+  const filterCount = (s) => (s.from || s.to ? 1 : 0) + LISTS.reduce((n, k) => n + s[k].length, 0);
+  function matches(l, s, skip) {
+    const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+      const hay = [l.alias, l.location, l.city, eventOf(l), catOf(l), l.league, fmtDate(l.date), ...teamsOf(l)].filter(Boolean).join(' ').toLowerCase();
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    if (skip !== 'dates' && (s.from || s.to)) {
+      const m = (l.date || '').slice(0, 7), [lo, hi] = s.from && s.to && s.from > s.to ? [s.to, s.from] : [s.from, s.to];
+      if (!m || (lo && m < lo) || (hi && m > hi)) return false;
+    }
+    return LISTS.every((k) => k === skip || !s[k].length || FILTERS[k].of(l).some((v) => s[k].includes(v)));
+  }
+  // The albums this screen is about, before searching and filtering.
+  const within = (s) => (!s.event ? links : !s.all && refined(picks, s.event) ? picked(picks, s.event) : inEvent(s.event));
+
+  // The main screen (the visitor's events, then the others) and the screen of one event. Both have the search bar on top.
+  function screen(s) {
+    if (s.event && !inEvent(s.event).length) s = stateOf(new URLSearchParams());
+    now = s;
+    const some = s.event && refined(picks, s.event);
+    show(`<div class="nu-search" role="search"><input type="search" id="q" enterkeyhint="search" placeholder="${s.event ? `Search in ${esc(s.event)}` : 'Search albums, teams, places'}" aria-label="${s.event ? `Search in ${esc(s.event)}` : 'Search albums'}" autocomplete="off" value="${esc(s.q)}">
+        <button type="button" class="btn nu-filter" id="filterBtn" aria-haspopup="dialog" title="Filters"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg><span id="filterN"></span></button></div>
+      ${s.event ? `<a class="nu-back" href="#">← All events</a><div class="nu-head"><h2>${esc(s.event)}</h2>${some
+        ? `<div class="nu-seg" role="group" aria-label="Which albums"><button type="button" data-all="">My picks (${picked(picks, s.event).length})</button><button type="button" data-all="1">All ${esc(s.event)} (${inEvent(s.event).length})</button></div>` : ''}</div>` : ''}
+      <div id="below"></div>`, { title: s.event });
+    below();
+  }
+  function below() {
+    const s = now, box = document.getElementById('below'), n = filterCount(s), narrowed = Boolean(s.q || n), base = within(s);
+    for (const b of main.querySelectorAll('.nu-seg button')) b.setAttribute('aria-pressed', Boolean(b.dataset.all) === s.all);
+    document.getElementById('filterN').textContent = n || '';
+    document.getElementById('filterBtn').setAttribute('aria-label', n ? `Filters, ${n} in use` : 'Filters');
+    if (s.event || narrowed) {
+      const list = narrowed ? base.filter((l) => matches(l, s)) : base;
+      box.innerHTML = `<p class="nu-count" role="status">${!narrowed ? `${albums(list.length)}, newest first` : list.length ? `${list.length} of ${albums(base.length)}` : 'No albums found'}${n ? ' · <button type="button" class="link-btn" data-clear>Clear filters</button>' : ''}</p>
+        ${list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
+    } else {
+      const mine = picks?.events || [], rest = eventNames().filter((e) => !mine.includes(e));
+      box.innerHTML = (mine.length ? `<section class="nu-sec"><h2>Your events</h2><div class="nu-events">${mine.map((e) => eventTile(e, true)).join('')}</div></section>`
+        : '<section class="nu-sec"><p class="nu-note">Pick your favourite events and they will show first, in large tiles.</p><a class="btn primary" href="#choose">Choose my events</a></section>')
+        + (rest.length ? `<section class="nu-sec"><h2>${mine.length ? 'More events' : 'All events'}</h2><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></section>` : '');
+    }
+    near.disconnect(); waiting.length = 0; watchPics();
+  }
+  // Something was typed, ticked or switched: the address changes along, so Back from an album finds it again.
+  function change(part) {
+    Object.assign(now, part);
+    at = hashOf(now);
+    history.replaceState(null, '', location.pathname + at);
+    below();
+    const top = document.querySelector('.site-header').offsetHeight; // the first results, with the search bar still in place
+    if (scrollY > top) scrollTo(0, top);
+  }
+  // The album's breadcrumbs lead back to this list (newCrumbs in app.js).
+  main.addEventListener('click', (e) => { const a = e.target.closest('[data-album]'); if (a) write('sessionStorage', 'ptp_new_from', { id: a.dataset.album, hash: at }); });
+  let typing;
+  main.addEventListener('input', (e) => {
+    if (e.target.id !== 'q') return;
+    clearTimeout(typing);
+    typing = setTimeout(() => { if (e.target.isConnected) change({ q: e.target.value.trim() }); }, 200);
+  });
+  main.addEventListener('keydown', (e) => { if (e.target.id === 'q' && e.key === 'Enter') e.target.blur(); }); // puts a phone's keyboard away
+  main.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'filterBtn') openFilters();
+    else if ('clear' in b.dataset) { change(noFilters()); document.getElementById('filterBtn').focus({ preventScroll: true }); }
+    else if ('all' in b.dataset && Boolean(b.dataset.all) !== now.all) change({ all: Boolean(b.dataset.all) });
+  });
+
+  // ---- the filter panel: works right away, on the albums behind it. Each list offers what the other filters leave.
+  const noFilters = () => ({ from: '', to: '', ...Object.fromEntries(LISTS.map((k) => [k, []])) });
+  const panel = document.createElement('dialog');
+  panel.className = 'nu-panel'; panel.setAttribute('aria-labelledby', 'panelTitle');
+  document.body.append(panel);
+  function openFilters() {
+    panel.innerHTML = `<div class="nu-panel-head"><h2 id="panelTitle">Filters</h2><button type="button" class="btn" data-close aria-label="Close filters">✕</button></div>
+      <div class="nu-panel-body"><fieldset class="nu-dates"><legend>Date range</legend><select data-date="from" aria-label="From month"></select><span>to</span><select data-date="to" aria-label="To month"></select></fieldset>
+      ${LISTS.filter((k) => k !== 'kind' || !now.event).map((k) => `<details data-list="${k}"${now[k].length ? ' open' : ''}><summary></summary><input type="text" placeholder="Find in this list" aria-label="Find in ${FILTERS[k].label}" autocomplete="off" hidden><div class="nu-opts"></div></details>`).join('')}</div>
+      <div class="nu-panel-foot"><button type="button" class="btn" data-clear>Clear all</button><button type="button" class="btn primary" data-close></button></div>`;
+    drawPanel();
+    panel.showModal();
+  }
+  function drawPanel() {
+    const base = within(now), months = [...new Set(base.map((l) => (l.date || '').slice(0, 7)).filter(Boolean))];
+    for (const sel of panel.querySelectorAll('[data-date]')) {
+      const v = now[sel.dataset.date], all = v && !months.includes(v) ? [...months, v].sort().reverse() : months;
+      sel.innerHTML = `<option value="">Any</option>${all.map((m) => `<option value="${m}"${m === v ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}`;
+    }
+    for (const box of panel.querySelectorAll('[data-list]')) {
+      const k = box.dataset.list, counts = countBy(base.filter((l) => matches(l, now, k)), FILTERS[k].of);
+      for (const v of now[k]) if (!counts.has(v)) counts.set(v, 0); // a ticked one stays, to untick it
+      box.hidden = !counts.size;
+      box.querySelector('summary').innerHTML = `${FILTERS[k].label}<small>${now[k].length ? `${now[k].length} chosen` : counts.size}</small>`;
+      box.querySelector('.nu-opts').innerHTML = [...counts.keys()].sort(collator.compare).map((v) => option(k, v, counts.get(v), now[k].includes(v))).join('');
+      box.querySelector('input[type=text]').hidden = counts.size <= 12;
+      findIn(box);
+    }
+    const n = base.filter((l) => matches(l, now)).length;
+    panel.querySelector('.primary').textContent = n ? `Show ${albums(n)}` : 'No albums match';
+    panel.querySelector('[data-clear]').disabled = !filterCount(now);
+  }
+  function findIn(box) {
+    const input = box.querySelector('input[type=text]'), t = input.hidden ? '' : input.value.trim().toLowerCase();
+    for (const o of box.querySelectorAll('.nu-opt')) o.hidden = Boolean(t) && !o.firstElementChild.checked && !o.firstElementChild.value.toLowerCase().includes(t);
+  }
+  panel.addEventListener('input', (e) => { if (e.target.type === 'text') findIn(e.target.closest('details')); });
+  panel.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.date) change({ [t.dataset.date]: t.value });
+    else if (t.type === 'checkbox') change({ [t.name]: now[t.name].filter((v) => v !== t.value).concat(t.checked ? t.value : []) });
+    else return;
+    drawPanel();
+    if (t.type === 'checkbox') [...panel.querySelectorAll(`input[name="${t.name}"]`)].find((i) => i.value === t.value)?.focus({ preventScroll: true });
+  });
+  panel.addEventListener('click', (e) => {
+    if (e.target === panel || e.target.closest('[data-close]')) return panel.close(); // outside it, or a button
+    if (e.target.closest('[data-clear]')) { change(noFilters()); drawPanel(); }
+  });
+
+  // ---- choosing: first the events, then (if wanted) categories and teams of each
+  let draft = null;
+  const option = (name, value, n, on) => `<label class="nu-opt"><input type="checkbox" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}><span>${esc(value)}<small>${name === 'event' ? albums(n) : n}</small></span></label>`;
+  function chooseEvents() {
+    draft ||= structuredClone(picks || { events: [], cats: {}, teams: {} });
+    const counts = countBy(links, (l) => [eventOf(l)]), names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || collator.compare(a, b));
+    show(`<form class="nu-choose"><h2>Which events do you want to see first?</h2><p class="nu-note">Pick as many as you like. You can still see everything else, and you can change this at any time.</p>
+      <fieldset class="nu-opts big" aria-label="Events">${names.map((e) => option('event', e, counts.get(e), draft.events.includes(e))).join('')}</fieldset>
+      <div class="nu-foot"><button type="button" class="btn" data-do="skip">${picks ? 'Cancel' : 'Skip'}</button><span class="sp"></span><button type="submit" class="btn primary">Next</button></div></form>`, { title: 'Choose your events' });
+    const form = main.querySelector('form'), nextBtn = form.querySelector('[type=submit]');
+    const update = () => { draft.events = [...form.querySelectorAll('input:checked')].map((i) => i.value); nextBtn.disabled = !draft.events.length && !picks?.events.length; nextBtn.textContent = draft.events.length || !picks?.events.length ? 'Next' : 'Clear my events'; };
+    form.addEventListener('change', update); update();
+    form.addEventListener('submit', (e) => { e.preventDefault(); draft = tidy(draft); if (draft.events.length) location.hash = '#refine'; else save(); });
+    form.querySelector('[data-do=skip]').addEventListener('click', () => { if (!picks) draft = { events: [], cats: {}, teams: {} }; else draft = picks; save(); });
+  }
+  function refine() {
+    if (!draft?.events.length) { draft = picks?.events.length ? structuredClone(picks) : null; if (!draft) return location.replace('#choose'); }
+    draft = tidy(draft);
+    show(`<form class="nu-choose"><h2>Narrow it down, if you like</h2><p class="nu-note">Choose categories or teams to see only those under your events. Leave an event as it is to see all of it.</p>
+      ${draft.events.map((ev, i) => `<section class="nu-ref" data-i="${i}"></section>`).join('')}
+      <div class="nu-foot"><a class="btn" href="#choose">Back</a><span class="sp"></span><button type="submit" class="btn primary">Show my albums</button></div></form>`, { title: 'Choose your events' });
+    const form = main.querySelector('form');
+    const draw = (box) => {
+      const ev = draft.events[box.dataset.i], list = inEvent(ev), cats = countBy(list, (l) => [catOf(l)]), n = picked(draft, ev).length;
+      const teams = countBy(list.filter((l) => !draft.cats[ev].length || draft.cats[ev].includes(catOf(l))), teamsOf);
+      const wasOpen = box.querySelector('details')?.open ?? draft.teams[ev].length > 0;
+      const names = (m) => [...m.keys()].sort(collator.compare);
+      box.innerHTML = `<h3>${esc(ev)}<small role="status">${n === list.length ? `all ${albums(n)}` : `${n} of ${albums(list.length)}`}</small></h3>
+        ${cats.size > 1 ? `<fieldset class="nu-opts"><legend>Category</legend>${names(cats).map((c) => option('cat', c, cats.get(c), draft.cats[ev].includes(c))).join('')}</fieldset>` : ''}
+        ${teams.size > 1 ? `<details${wasOpen ? ' open' : ''}><summary>Teams (${teams.size})${draft.teams[ev].length ? `, ${draft.teams[ev].length} chosen` : ''}</summary><fieldset class="nu-opts" aria-label="Teams in ${esc(ev)}">${names(teams).map((t) => option('team', t, teams.get(t), draft.teams[ev].includes(t))).join('')}</fieldset></details>` : ''}
+        ${cats.size < 2 && teams.size < 2 ? '<p class="nu-note" style="margin:0">Nothing to narrow down here.</p>' : ''}`;
+    };
+    const boxes = [...form.querySelectorAll('.nu-ref')];
+    boxes.forEach(draw);
+    form.addEventListener('change', (e) => {
+      const box = e.target.closest('.nu-ref'), ev = draft.events[box.dataset.i], { name, value, checked } = e.target, key = name === 'cat' ? 'cats' : 'teams';
+      draft[key][ev] = draft[key][ev].filter((v) => v !== value).concat(checked ? value : []);
+      draft = tidy(draft); draw(box);
+      [...box.querySelectorAll(`input[name="${name}"]`)].find((i) => i.value === value)?.focus({ preventScroll: true });
+    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
+  }
+  function save() {
+    picks = tidy(draft); draft = null;
+    write('localStorage', KEY, picks);
+    if (location.hash) location.hash = ''; else route(false);
+  }
+  editBtn.addEventListener('click', () => { draft = null; if (location.hash === '#choose') chooseEvents(); else location.hash = '#choose'; });
+
+  // ---- what the address asks for. Each address remembers how far down it was scrolled.
+  history.scrollRestoration = 'manual';
+  const spots = read('sessionStorage', 'ptp_new_scroll') || {};
+  const keepSpot = () => { spots[at] = scrollY; write('sessionStorage', 'ptp_new_scroll', spots); };
+  let scrolled; addEventListener('scroll', () => { clearTimeout(scrolled); scrolled = setTimeout(keepSpot, 150); }, { passive: true });
+  addEventListener('pagehide', keepSpot);
+  function route(back) {
+    clearTimeout(scrolled); clearTimeout(typing);
+    if (panel.open) panel.close();
+    const h = new URLSearchParams(location.hash.slice(1)), step = location.hash.slice(1);
+    editBtn.hidden = !picks || step === 'choose' || step === 'refine';
+    if (step === 'choose' || (!picks && !step)) chooseEvents();
+    else if (step === 'refine') refine();
+    else { draft = null; screen(stateOf(h)); }
+    at = location.hash;
+    scrollTo(0, back ? spots[at] || 0 : 0);
+  }
+  // A click on a link starts at the top; Back and Forward return to where the page was.
+  let clicked = false;
+  addEventListener('click', (e) => { clicked = Boolean(e.target.closest?.('a, button')); setTimeout(() => { clicked = false; }, 400); }, true);
+  addEventListener('hashchange', () => { route(!clicked); main.focus({ preventScroll: true }); });
+
+  (async () => {
+    try {
+      const me = await fetch('/api/visitor/me').then((r) => r.json());
+      if (me.blocked) return location.replace('/');
+      if (!me.verified) return location.replace('/?next=new'); // the classic site confirms the email, then comes back
+      const [cfg, list, cr] = await Promise.all(['/api/config', '/api/links', '/api/credits/me'].map((u) => fetch(u)));
+      if (list.status === 401 || list.status === 403) return location.replace('/');
+      if (!cfg.ok || !list.ok) throw new Error();
+      config = await cfg.json(); links = await list.json();
+      clean = cr.ok && Boolean((await cr.json()).unmarked); // Unlimited and staff: no watermarks
+      links.sort((a, b) => (b.date || '').localeCompare(a.date || '') || collator.compare(a.alias, b.alias));
+      picks = tidy(read('localStorage', KEY));
+    } catch {
+      main.innerHTML = '<p class="nu-note" role="alert">The albums could not be loaded. Check your connection and try again.</p><button type="button" class="btn" id="again">Try again</button>';
+      document.getElementById('again').onclick = () => location.reload();
+      return;
+    }
+    if (!links.length) { main.innerHTML = '<p class="nu-note">There are no albums to show yet.</p>'; return; }
+    const back = read('sessionStorage', 'ptp_new_return'); write('sessionStorage', 'ptp_new_return', 0); // came by an album's breadcrumbs
+    route(Boolean(back) || performance.getEntriesByType('navigation')[0]?.type !== 'navigate');
+  })();
+})();

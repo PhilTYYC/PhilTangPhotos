@@ -37,6 +37,23 @@
   const filters = Object.fromEntries(['q', 'from', 'to', 'fileType', ...Object.keys(FACETS)].map((k) => [k, noFilter(k)]));
   const selects = Object.fromEntries(Object.entries(FACETS).map(([k, f]) => [k, f.sel]));
   let current = null;     // { link, path }
+  // An album opened from the new start page (/?ui=new#a=…): no filters and list beside it; the button bar and the breadcrumbs,
+  // which lead back to /new, stay at the top. Remembered in the tab, as paying leaves the site and comes back without ui=new.
+  const newUi = (() => {
+    const sp = new URLSearchParams(location.search), on = sp.get('ui') === 'new';
+    try {
+      if (!on && /^#a=/.test(sp.get('r') || '') && sessionStorage.getItem('ptp_new_ui')) return true;
+      if (on) sessionStorage.setItem('ptp_new_ui', '1'); else sessionStorage.removeItem('ptp_new_ui');
+    } catch { /* private mode */ }
+    return on;
+  })();
+  const PAGE = newUi ? '/?ui=new' : '/';
+  if (newUi) {
+    document.documentElement.classList.add('from-new');
+    const top = document.createElement('div');
+    top.className = 'new-top'; $('viewerBar').before(top); top.append($('viewerBar'), $('crumbs'));
+    document.querySelector('.site-header h1 a').href = '/new';
+  }
   let aboutOpen = false;  // one of the pages (About me, FAQ) is showing
   let pageKey = '';       // which one
   const PAGES = {
@@ -410,6 +427,7 @@
     const atTop = () => scrollY <= 1 && (document.querySelector('.viewer-body')?.scrollTop || 0) <= 0;
     const start = (e, fromBar) => {
       pull = null;
+      if (newUi) return; // there is no pane
       if (!isPhone.matches || e.touches.length !== 1 || lbIndex >= 0) return;
       const collapsed = leftPane.classList.contains('collapsed');
       if (!collapsed && (fromBar || !links.length)) return; // no albums yet: the pane can't be hidden
@@ -463,7 +481,7 @@
   function renderCrumbs() {
     const crumbs = $('crumbs');
     const parts = current.path.split('/').filter(Boolean);
-    if (!parts.length) { crumbs.hidden = true; return; }
+    if (!parts.length) { if (newUi) newCrumbs(`<span>${esc(current.link.alias)}</span>`); else crumbs.hidden = true; return; }
     crumbs.hidden = false;
     let html = `<button type="button" data-path="">${esc(current.link.alias)}</button>`;
     let acc = '';
@@ -471,7 +489,21 @@
       acc += '/' + part;
       html += '<span class="sep">/</span>' + (i === parts.length - 1 ? `<span>${esc(part)}</span>` : `<button type="button" data-path="${esc(acc)}">${esc(part)}</button>`);
     });
-    crumbs.innerHTML = html;
+    if (newUi) newCrumbs(html); else crumbs.innerHTML = html;
+  }
+  // Opened from /new: a Back button (one step up), then the way there: all events, the list the album was picked from, the album.
+  function newCrumbs(html) {
+    const link = current?.link, steps = ['<a href="/new">All events</a>'];
+    if (link?.id) {
+      let from = null;
+      try { from = JSON.parse(sessionStorage.getItem('ptp_new_from')); } catch { /* private mode, or opened from a link */ }
+      const h = new URLSearchParams(from?.id === link.id ? from.hash.slice(1) : ''), type = String(link.eventType || '').trim() || 'Other';
+      steps.push(h.size && !h.get('event') ? `<a href="/new${esc(from.hash)}">Search results</a>` : `<a href="/new${esc(h.size ? from.hash : '#' + new URLSearchParams({ event: type }))}">${esc(h.get('event') || type)}</a>`);
+    }
+    const crumbs = $('crumbs');
+    crumbs.innerHTML = `<button type="button" class="crumb-back" aria-label="Back one level" title="Back one level"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><div class="crumb-way">${[...steps, html].join('<span class="sep">/</span>')}</div>`;
+    crumbs.hidden = false;
+    const way = crumbs.lastElementChild; way.scrollLeft = way.scrollWidth; // a long way: the end of it shows
   }
 
   // In the Favorites view a tile's path is its key ("albumId|path"): send its own album and path.
@@ -519,7 +551,7 @@
   // Album with a password: ask for it, then load the album (and any photo a shared link pointed to).
   function renderLocked() {
     const link = current.link;
-    $('crumbs').innerHTML = '';
+    if (!newUi) $('crumbs').innerHTML = '';
     $('viewer').innerHTML = `<div class="unlock"><div class="unlock-icon" aria-hidden="true">🔒</div>
         <h3>${esc(link.alias)} is password protected</h3></div>`;
     $('viewer').firstElementChild.append(unlockForm(link, () => {
@@ -1226,7 +1258,7 @@
     const up = []; // in a sub collection: the way back up
     for (let o = lists.find((l) => l.id === link.parent); o && up.length < DEEPEST; o = lists.find((l) => l.id === o.parent)) up.unshift(o);
     $('crumbs').hidden = !up.length;
-    if (up.length) $('crumbs').innerHTML = up.map((o) => `<button type="button" data-list-up="${esc(o.id)}">${esc(o.name)}</button><span class="sep">/</span>`).join('') + `<span>${esc(link.alias)}</span>`;
+    if (newUi || up.length) (newUi ? newCrumbs : (html) => { $('crumbs').innerHTML = html; })(up.map((o) => `<button type="button" data-list-up="${esc(o.id)}">${esc(o.name)}</button><span class="sep">/</span>`).join('') + `<span>${esc(link.alias)}</span>`);
   }
   // The top of a collection: the collections inside it, and a button to make one unless it is at the deepest level.
   function subsHtml() {
@@ -1513,7 +1545,7 @@
 
   // The server has no Dropbox connected: nothing can be shown.
   function renderUnavailable() {
-    $('crumbs').hidden = true;
+    if (newUi) renderCrumbs(); else $('crumbs').hidden = true;
     $('viewer').innerHTML = '<div class="notice"><p>This album isn\'t available right now.</p></div>';
   }
 
@@ -1657,7 +1689,7 @@
   const pageScrolls = () => viewerEl.scrollHeight <= viewerEl.clientHeight + 1;
   function fsGeom() {
     if (pageScrolls()) {
-      const pinned = Math.max(0, ...[document.querySelector('.site-header'), leftPane].map((el) => el.getBoundingClientRect().bottom));
+      const pinned = Math.max(0, ...[document.querySelector('.site-header'), leftPane, document.querySelector('.new-top')].filter(Boolean).map((el) => el.getBoundingClientRect().bottom));
       const min = Math.max(0, document.querySelector('.right').getBoundingClientRect().top + scrollY - pinned);
       const max = document.scrollingElement.scrollHeight - innerHeight;
       return { top: pinned + 8, bottom: innerHeight - 8, min: Math.min(min, max), max, get: () => scrollY, set: (y) => scrollTo(0, y) };
@@ -2024,6 +2056,8 @@
   });
 
   $('crumbs').addEventListener('click', (e) => {
+    if (e.target.closest('.crumb-back')) { [...$('crumbs').querySelectorAll('.crumb-way > :is(a, button)')].pop()?.click(); return; }
+    if (e.target.closest('a')) { try { sessionStorage.setItem('ptp_new_return', '1'); } catch { /* private mode */ } return; } // the list opens where it was
     const up = e.target.closest('button[data-list-up]');
     if (up) { openList(up.dataset.listUp, true); return; }
     const b = e.target.closest('button[data-path]');
@@ -2224,7 +2258,7 @@
     $('viewerBar').hidden = false;
     $('viewerBar').classList.add('about-mode');
     $('viewerTitle').textContent = PAGES[key].title;
-    $('crumbs').hidden = true;
+    if (newUi) { current = null; newCrumbs(`<span>${esc(PAGES[key].title)}</span>`); } else $('crumbs').hidden = true;
     $('viewer').innerHTML = '<div class="spinner"></div>';
     updatePaneBar();
     setFiltersOpen(false, false);
@@ -2505,6 +2539,7 @@
 
   // ------------------------------------------------------------ boot
   async function loadSite() {
+    if (new URLSearchParams(location.search).get('next') === 'new') return location.replace('/new'); // came from /new to sign in
     try {
       const [cfgRes, linksRes] = await Promise.all([fetch('/api/config'), fetch('/api/links')]);
       if (linksRes.status === 401) return showGate();
@@ -2519,7 +2554,7 @@
     fillMonths();
     refresh();
     if (!alertsFromHash()) openFromHash();
-    if (!current && !aboutOpen) { paintLatest(); updatePaneBar(); }
+    if (!current && !aboutOpen) { if (newUi) return location.replace('/new'); paintLatest(); updatePaneBar(); }
     checkShares();
     finishPayReturn();
   }
@@ -2589,6 +2624,7 @@
     img.src = '/api/dropbox/thumb?' + new URLSearchParams({ id, path: cover.path, size: 'w256h256', v: cover.rev, p: '1' }); // the grid's smallest size, so no image transformation
   }
   function showHome() {
+    if (newUi && (current || aboutOpen)) return location.replace('/new');
     if (lbIndex >= 0) closeLightbox();
     if (aboutOpen) { leaveAbout(); $('viewerBar').hidden = true; $('viewer').innerHTML = homeHtml; paintLatest(); renderList(); updatePaneBar(); return; }
     if (!current) return;
@@ -3138,7 +3174,7 @@
     if (sp.has('subscription')) { history.replaceState(null, '', '/' + location.hash); return { manage: true }; } // back from Stripe's customer page
     if (!sp.has('paid')) return null;
     const out = { id: sp.get('paid') };
-    history.replaceState(null, '', '/' + (sp.get('r') || location.hash || ''));
+    history.replaceState(null, '', PAGE + (sp.get('r') || location.hash || ''));
     return out;
   })();
   async function finishPayReturn() {
@@ -3174,7 +3210,7 @@
   // From the link in an alert email.
   function alertsFromHash() {
     if (location.hash !== '#alerts') return false;
-    history.replaceState(null, '', '/');
+    history.replaceState(null, '', PAGE);
     openAlerts();
     return true;
   }

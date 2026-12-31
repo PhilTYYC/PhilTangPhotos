@@ -1,0 +1,99 @@
+/* The trial start page at /new. Colours, header and buttons come from styles.css. */
+html:has(body.nu), body.nu { height: auto; min-height: 100%; }
+body.nu .site-header { position: static; } /* on phones it would cover the search bar, which is pinned instead */
+body.nu .site-header nav { gap: 14px; }
+.nu-main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 72px; outline: none; }
+.nu-main h2 { margin: 0 0 14px; font-size: 20px; font-weight: 600; }
+.nu-main h3 { margin: 28px 0 12px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.nu-note { color: var(--muted); font-size: 15px; line-height: 1.5; margin: 0 0 18px; max-width: 65ch; }
+.nu-sec { margin-top: 32px; }
+.nu-search { display: flex; gap: 10px; position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0 -24px; padding: 10px 24px; }
+.nu-search input[type=search] { flex: 1; min-width: 0; padding: 13px 16px; font-size: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel-2); outline: none; }
+.nu-search input[type=search]:focus { border-color: var(--accent); }
+.nu a:focus-visible, .nu button:focus-visible, .nu summary:focus-visible, .nu input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.nu-filter { position: relative; display: grid; place-items: center; width: 50px; flex: none; padding: 0; }
+.nu-filter span { position: absolute; top: -6px; right: -6px; min-width: 20px; padding: 1px 5px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+.nu-filter span:empty { display: none; }
+.nu-count { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+/* filters: a panel on the right */
+.nu-panel { position: fixed; inset: 0 0 0 auto; width: min(420px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--panel); color: var(--text); overscroll-behavior: contain; }
+.nu-panel[open] { display: flex; flex-direction: column; }
+.nu-panel::backdrop { background: rgba(0,0,0,.5); }
+html:has(.nu-panel[open]) { overflow: hidden; }
+.nu-panel-head, .nu-panel-foot { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; }
+.nu-panel-head { border-bottom: 1px solid var(--line); }
+.nu-panel-head h2 { margin: 0; font-size: 18px; }
+.nu-panel-foot { border-top: 1px solid var(--line); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.nu-panel-foot .primary { flex: 1; justify-content: center; text-align: center; }
+.nu-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 18px 18px; }
+.nu-dates { border: 0; margin: 0; padding: 12px 0 16px; min-width: 0; display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
+.nu-dates legend { padding: 0 0 8px; font-size: 15px; }
+.nu-dates select { min-width: 0; min-height: 40px; }
+.nu-panel details { border-top: 1px solid var(--line); }
+.nu-panel summary { padding: 14px 0; font-size: 15px; cursor: pointer; }
+.nu-panel summary small { color: var(--muted); font-size: 13px; margin-left: 8px; }
+.nu-panel details input[type=text] { margin-bottom: 12px; font-size: 16px; }
+.nu-panel details .nu-opts { padding-bottom: 16px; gap: 8px; }
+
+.nu-events { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.nu-events.more { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.nu-event { display: flex; flex-direction: column; border-radius: var(--radius); overflow: hidden; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.nu-event:hover, .nu-album:hover { border-color: var(--accent); }
+.nu-pic { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 2; background: var(--panel-2); font-size: 28px; color: var(--muted); overflow: hidden; }
+.nu-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+.nu-pic.wm::after { content: ''; position: absolute; inset: 0; background: url(/wm/37.png) center / 80.4% auto no-repeat; }
+.nu-text { padding: 12px 14px 14px; display: grid; gap: 3px; }
+.nu-text b { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.nu-text small { color: var(--muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+
+.nu-albums { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.nu-album { display: block; height: 100%; border-radius: var(--radius); overflow: hidden; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.nu-album .nu-text { padding: 10px 12px 12px; }
+.nu-album .nu-text b { font-size: 14.5px; }
+.nu-album .nu-text small { font-size: 12.5px; }
+
+.nu-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 12px 0 4px; }
+.nu-head h2 { margin: 0; font-size: 24px; }
+.nu-back { display: inline-block; padding: 8px 0; font-size: 14px; }
+.nu-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.nu-seg button { border: 0; background: transparent; padding: 9px 14px; cursor: pointer; color: var(--muted); }
+.nu-seg button[aria-pressed=true] { background: var(--panel-2); color: var(--text); font-weight: 600; }
+
+/* choosing events */
+.nu-choose { max-width: 860px; margin: 0 auto; }
+.nu-choose h2 { font-size: 26px; margin-bottom: 8px; }
+.nu-opts { display: flex; flex-wrap: wrap; gap: 10px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.nu-opts legend { padding: 0; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+.nu-opt { display: inline-flex; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); cursor: pointer; position: relative; }
+.nu-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.nu-opt span { padding: 9px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.nu-opt small { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.nu-opt:hover span { border-color: var(--muted); }
+.nu-opt input:checked + span { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.nu-opt input:checked + span small { color: inherit; }
+.nu-opts.big { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.nu-opts.big span { flex: 1; padding: 16px; font-size: 16px; font-weight: 600; }
+.nu-opts.big small { display: block; margin: 3px 0 0; font-weight: 400; }
+.nu-ref { border-top: 1px solid var(--line); padding: 20px 0; }
+.nu-ref h3 { margin: 0 0 14px; font-size: 18px; color: var(--text); }
+.nu-ref h3 small { font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 8px; }
+.nu-ref .nu-opts + .nu-opts, .nu-ref details { margin-top: 20px; }
+.nu-ref summary { cursor: pointer; font-size: 14px; color: var(--muted); margin-bottom: 12px; padding: 4px 0; }
+.nu-foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--bg); padding: 14px 0; margin-top: 24px; border-top: 1px solid var(--line); }
+.nu-foot .sp { flex: 1; }
+.nu .btn { min-height: 40px; }
+
+@media (max-width: 760px) {
+  body.nu .site-header { padding: 0 14px; }
+  body.nu .site-header h1 { font-size: 19px; }
+  body.nu .site-header nav { gap: 10px; }
+  .nu-main { padding: 14px 14px 60px; }
+  .nu-search { margin: 0 -14px; padding: 8px 14px; }
+  .nu-events { grid-template-columns: 1fr; }
+  .nu-events.more, .nu-albums { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .more .nu-text b { font-size: 15px; }
+  .nu-choose h2 { font-size: 22px; }
+  .nu-opts.big { grid-template-columns: 1fr 1fr; }
+}

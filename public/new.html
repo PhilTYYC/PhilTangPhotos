@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phil Tang Photos</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+  <meta name="theme-color" content="#111214">
+  <meta name="robots" content="noindex, nofollow">
+  <script>
+  // Some antivirus HTTPS scanners (ESET seen) now and then drop the connection while a page loads, so a stylesheet or
+  // script fails (ERR_HTTP2_PROTOCOL_ERROR). Load it again on a fresh request, up to 5 times, before giving up.
+  window.ptpRetry = function (el) {
+    var n = Number(el.getAttribute('data-try') || 0);
+    if (n >= 5 || !el.parentNode) return;
+    var attr = el.tagName === 'LINK' ? 'href' : 'src';
+    var url = el.getAttribute(attr).replace(/[?&]try=\d+/, '');
+    setTimeout(function () {
+      var c = document.createElement(el.tagName);
+      for (var i = 0; i < el.attributes.length; i++) c.setAttribute(el.attributes[i].name, el.attributes[i].value);
+      c.setAttribute('data-try', String(n + 1));
+      c.setAttribute(attr, url + (url.indexOf('?') < 0 ? '?' : '&') + 'try=' + (n + 1));
+      if (c.tagName === 'SCRIPT') c.async = false;
+      el.parentNode.replaceChild(c, el);
+    }, 250 * (n + 1) * (0.75 + Math.random() / 2));
+  };
+  // The same safety net for everything else, opening other pages included (public/sw.js).
+  if ('serviceWorker' in navigator) (function go(n) { // its own file can be refused too: try again
+    navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
+  })(0);
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=e92ca7063d" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/new.css?v=41e43747c7" onerror="ptpRetry(this)">
+</head>
+<body class="nu">
+  <header class="site-header">
+    <h1><a href="/new">Phil Tang <span>Photos</span></a></h1>
+    <nav><button type="button" class="btn" id="editPicks" hidden>My events</button><a class="nu-classic" href="/">Classic site</a></nav>
+  </header>
+  <main class="nu-main" id="main" tabindex="-1"><p class="nu-note" role="status">Loading albums…</p></main>
+  <noscript>This page needs JavaScript.</noscript>
+  <script src="/new.js?v=d3fa841900" onerror="ptpRetry(this)"></script>
+</body>
+</html>

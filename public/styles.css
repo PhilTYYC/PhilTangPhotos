@@ -1203,3 +1203,28 @@ body.premium .viewer-bar:not(.about-mode) .slide-btn { display: inline-flex; }
 .howto-toc .prem-badge { font-size: 9px; padding: 0 6px; } .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 70px; } .howto-toc ~ h2 { padding-top: .8em; border-top: 1px solid var(--line); } .about-page [tabindex="-1"]:focus { outline: none; }
 .howto-top { float: right; margin-top: -2.6em; font-size: 13px; }
 @media (max-width: 760px) { .howto-toc, .howto-toc ~ h2, .howto-toc ~ h3 { scroll-margin-top: 112px; } .howto-toc { columns: 1; } .howto-top { float: none; display: block; margin: -4px 0 10px; } }
+
+/* ---------- albums opened from the new start page (/?ui=new): no left pane, the page scrolls, bar and breadcrumbs stay at the top */
+html.from-new, html.from-new body { height: auto; min-height: 100%; }
+.from-new .site-header { position: static; }
+.from-new .layout { display: block; height: auto; }
+.from-new .left { display: none; }
+.from-new .right { display: block; min-height: 70vh; }
+.from-new .viewer-body { overflow: visible; }
+.new-top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+.from-new .new-top .viewer-bar { position: static; border-bottom: 0; }
+.from-new .crumbs { flex-wrap: nowrap; align-items: center; padding: 0 20px 6px 12px; font-size: 14px; }
+.from-new .crumbs[hidden] { display: none; }
+.crumb-way { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.crumb-way::-webkit-scrollbar { display: none; }
+.crumb-way > * { flex: none; }
+.crumb-way a { text-decoration: none; } .crumb-way a:hover, .crumb-way button:hover { text-decoration: underline; }
+.crumb-way :is(a, button) { padding: 8px 0; }
+.crumb-way > span:last-child { color: var(--text); }
+.crumbs .crumb-back { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; }
+.crumbs .crumb-back:hover { background: var(--panel-2); }
+.from-new .tile { scroll-margin-top: 120px; }
+@media (max-width: 760px) {
+  .from-new .crumbs { padding: 0 12px 4px 4px; }
+  .from-new .viewer-bar:not(.about-mode) { min-height: 0; padding-bottom: 4px; }
+}

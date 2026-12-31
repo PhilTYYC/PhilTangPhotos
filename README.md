@@ -105,6 +105,9 @@ For visitors the settings button opens **Email subscriptions** (`public/alerts.j
 - Every email has a link that turns the alerts off without signing in. Blocked visitors get none. Alerts turned on and off show in Activity.
 - **News**: visitors tick *Email me news and announcements*. Admins write and send it under **News** on the admin page (**Send me a test** goes only to their own inbox). It uses the same sending limits; **Stop** cancels what hasn't gone out.
 
+## The trial start page
+`/new` (`public/new.html`, `new.js`, `new.css`; not linked from the site, hidden from search engines) asks visitors which events they like, and shows those first as large tiles; a tile opens its albums, newest first, and an album opens at `/?ui=new#a=…`: the usual album screen without the left pane, with the button bar and breadcrumbs back to `/new` pinned at the top (`newUi` in `app.js`, `html.from-new` in `styles.css`). Both screens have a pinned search bar with a filter panel; what is searched and ticked is kept in the address, so Back finds it again. The picks are kept in the browser (`ptp_new_picks`). Someone who isn't signed in goes to `/?next=new` and comes back.
+
 ## Prepare photo search
 
 `/prepare` (admins only; the button is next to **Make previews**) finds the faces and uniforms in the albums' photos ahead of time, so a search is quick, on phones above all. The page is `public/prepare.js`, the server part `src/faceprep.js`.
