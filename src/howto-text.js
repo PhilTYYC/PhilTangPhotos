@@ -109,7 +109,7 @@ export const DEFAULT_HOWTO = `
 <h3>Make a custom slide show (Premium)</h3>
 <p>Press <b>Custom slide show</b> on the main screen. Tick any mix of albums, collections, teams and favorites, then start it. The filters help you find albums, and what you ticked stays ticked.</p>
 <h3>Play a season recap (Premium)</h3>
-<p>Press <b>Season recap</b> on the main screen. Choose a team, your favorites, a collection or <b>All teams</b>. Narrow it to an event type, one or more categories, and the months if you like, then pick a length of 20, 40 or 80 photos. The site picks photos from across the season and adds title cards. You can change the title and include a few videos.</p>
+<p>Press <b>Season recap</b> on the main screen. Choose a team, your favorites, a collection or <b>All teams</b>. Narrow it to an event type, one or more categories, and the months if you like (only the event types and categories your choice has are listed), then pick a length of 20, 40 or 80 photos. The site picks photos from across the season and adds title cards. You can change the title and include a few videos.</p>
 <h3>Edit a photo (Premium)</h3>
 <p>Open a photo and press <b>Edit and download</b> (the sliders button). You can:</p>
 <ul>

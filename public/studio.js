@@ -118,7 +118,8 @@
         '<button class="btn primary" type="button" data-go>Play recap</button>');
         w.titled = false; w.cats = [];
         w.q('[data-title]').addEventListener('input', () => { w.titled = Boolean(w.q('[data-title]').value.trim()); });
-        for (const k of ['src', 'from', 'to']) w.q(`[data-${k}]`).addEventListener('change', () => suggest(w));
+        w.q('[data-src]').addEventListener('change', () => { suggest(w); narrow(w); });
+        for (const k of ['from', 'to']) w.q(`[data-${k}]`).addEventListener('change', () => suggest(w));
         w.q('[data-type]').addEventListener('change', () => { drawCats(w); suggest(w); });
         w.q('[data-cat]').addEventListener('click', () => app.openMulti({ anchor: () => w.q('[data-cat]'), title: 'Category', options: catOptions(w), values: w.cats, onChange: (v) => { w.cats = v; drawCats(w); suggest(w); } }));
         w.q('[data-go]').addEventListener('click', () => playRecap(w));
@@ -134,14 +135,38 @@
       if (w.q('[data-src]').selectedIndex < 0) w.q('[data-src]').value = 'fav';
       const months = [...new Set(app.links().map((l) => (l.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
       for (const [k, blank] of [['from', 'Earliest'], ['to', 'Latest']]) { const s = w.q(`[data-${k}]`), v = s.value; s.innerHTML = `<option value="">${blank}</option>${months.map((m) => `<option value="${m}">${esc(app.monthLabel(m))}</option>`).join('')}`; s.value = months.includes(v) ? v : ''; }
-      const types = countOf(app.links(), 'eventType'), type = page.eventType || w.q('[data-type]').value;
-      w.q('[data-type]').innerHTML = `<option value="">All event types</option>${types.map((o) => `<option value="${esc(o.value)}">${esc(o.value)} (${o.note})</option>`).join('')}`;
-      w.q('[data-type]').value = types.some((o) => o.value === type) ? type : '';
       if (page.eventSubType?.length) w.cats = [...page.eventSubType];
-      drawCats(w);
       w.q('[data-secs]').value = kit.prefs.secs;
       w.q('[data-go]').disabled = false; w.q('[data-go]').textContent = 'Play recap';
       suggest(w); w.open();
+      w.pools = new Map(); // may have changed since the last time
+      narrow(w, page.eventType);
+    }
+    // The albums what is chosen under "Photos of" has photos in: the same ones recapFiles would use.
+    async function poolOf(src) {
+      const open = app.links().filter((l) => !(l.locked && !l.unlocked)), ids = new Set();
+      if (src === 'all') return open;
+      const files = src === 'fav' ? app.favorites() : src.startsWith('list:') ? await app.listFiles(src.slice(5)) : await app.teamFiles(src.slice(5));
+      for (const f of files) if (!f.locked) ids.add(f.linkId);
+      const low = src.startsWith('team:') ? src.slice(5).toLowerCase() : '';
+      return open.filter((l) => { if (ids.has(l.id)) return true; const t = low ? app.albumRealTeams(l) : []; return t.length <= 2 && t.some((x) => x.toLowerCase() === low); });
+    }
+    // Event types and categories: only those of these albums. A team's tags and a collection's files are asked for first.
+    function narrow(w, want) {
+      const src = w.q('[data-src]').value, type = w.q('[data-type]');
+      const keep = want || type.value || w.wantType || '';
+      w.wantType = keep; // choosing something else meanwhile doesn't lose it
+      type.disabled = w.q('[data-cat]').disabled = true;
+      if (!w.pools.has(src)) w.pools.set(src, poolOf(src).catch(() => { w.pools.delete(src); return app.links(); })); // not known: offer everything
+      const ready = w.ready = w.pools.get(src).then((links) => {
+        if (w.ready !== ready) return;
+        w.pool = links; w.wantType = '';
+        const types = countOf(links, 'eventType');
+        type.innerHTML = `<option value="">All event types</option>${types.map((o) => `<option value="${esc(o.value)}">${esc(o.value)} (${o.note})</option>`).join('')}`;
+        type.value = types.some((o) => o.value === keep) ? keep : '';
+        type.disabled = !types.length;
+        drawCats(w); suggest(w);
+      });
     }
     // An event type's or category's albums: [{ value, note: how many }]
     function countOf(links, key) {
@@ -149,7 +174,7 @@
       for (const l of links) for (const v of app.valuesOf(l, key)) n.set(v, (n.get(v) || 0) + 1);
       return [...n.keys()].sort(app.collator.compare).map((value) => ({ value, note: n.get(value) }));
     }
-    const catOptions = (w) => { const type = w.q('[data-type]').value; return countOf(app.links().filter((l) => !type || l.eventType === type), 'eventSubType'); };
+    const catOptions = (w) => { const type = w.q('[data-type]').value; return countOf((w.pool || []).filter((l) => !type || l.eventType === type), 'eventSubType'); };
     function drawCats(w) { // only what the event type has
       const has = catOptions(w);
       w.cats = w.cats.filter((v) => has.some((o) => o.value === v));
@@ -162,6 +187,7 @@
       w.q('[data-title]').value = [name, w.q('[data-type]').value, w.cats.join(', ')].filter(Boolean).join(' · ').slice(0, 80) || 'Season recap';
     }
     async function playRecap(w) {
+      while (w.ready !== w.settled) { const r = w.ready; await r; w.settled = r; } // the choices for a team or collection picked just now
       const src = w.q('[data-src]').value, from = w.q('[data-from]').value, to = w.q('[data-to]').value, type = w.q('[data-type]').value, cats = [...w.cats], go = w.q('[data-go]');
       const alive = w.start(), title = w.q('[data-title]').value.trim() || 'Season recap', want = Number(w.q('[data-n]').value), vids = w.q('[data-vid]').checked;
       kit.prefs.secs = kit.goodSecs(w.q('[data-secs]').value); kit.savePrefs();
