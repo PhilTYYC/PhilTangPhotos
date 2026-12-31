@@ -17,6 +17,16 @@ body.nu .site-header nav { gap: 6px; }
 .nu-filter span:empty { display: none; }
 .nu-count { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 
+/* main screen: the other events, folded away */
+.nu-more summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; border-top: 1px solid var(--line); padding-top: 12px; }
+.nu-more summary::-webkit-details-marker { display: none; }
+.nu-more summary::before { content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px 0 2px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.nu-more[open] summary::before { transform: rotate(45deg); }
+.nu-more summary h2 { margin: 0; }
+.nu-more summary small { margin-left: 6px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.nu-more summary:hover h2 { color: var(--accent); }
+.nu-more[open] summary { margin-bottom: 14px; }
+
 /* main screen: Premium's slide shows; results: a team's tagged photos */
 .nu-prem { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
 .nu-prem .btn, .nu-sec > .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }

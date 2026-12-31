@@ -83,7 +83,7 @@ export const ADMIN_HOWTO = `
 <h3>Block someone</h3>
 <p>Tick <b>Block</b>. They can't use the site and get no album emails until you untick it.</p>
 <h3>See what people do</h3>
-<p>Press <b>Activity</b> beside a visitor, or open <b>Recent activity</b> for everyone. Filter by date, email, action, album or file type. The eye shows the photo or video. <b>Download all activity (CSV)</b> gives you the whole list for a spreadsheet.</p>
+<p>Press <b>Activity</b> beside a visitor, or open <b>Recent activity</b> for everyone. Filter by date, email, action, album or file type. The eye shows the photo or video. <b>Searched albums</b> and <b>Filtered albums</b> show what someone looked for and how many albums they found. <b>Chose their events</b> shows the events, categories and teams they picked for the main screen, or <b>None</b> if they skipped it. <b>Download all activity (CSV)</b> gives you the whole list for a spreadsheet.</p>
 <p><b>Possible screenshot</b> and <b>Tried to save photo</b> are hints, not proof. Most screenshots can't be detected, on phones above all.</p>
 <h3>Read the summary</h3>
 <p><b>Summary</b> shows visitors, views, downloads and the most popular albums and files for today, this week, this month and all time.</p>

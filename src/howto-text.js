@@ -16,7 +16,7 @@ export const DEFAULT_HOWTO = `
 
 <h3>Find your way around</h3>
 <ul>
-<li><b>Main screen:</b> the search bar, your events, the latest albums, then all other events. Press the site name at the top to come back to it from anywhere.</li>
+<li><b>Main screen:</b> the search bar, your events, the latest albums, then <b>More events</b>. Press <b>More events</b> to open the list of the others. Press the site name at the top to come back to it from anywhere.</li>
 <li><b>Bar at the bottom:</b> <b>Favorites</b>, <b>About me</b>, <b>Help</b> and <b>Marketplace</b>. <b>Partners</b> and links to social media are there too when there are any.</li>
 <li><b>Top right:</b> your email address, your downloads, and the settings button (the gear).</li>
 <li><b>Above the photos:</b> the buttons for the open album or collection, such as <b>Select</b>. On a phone they are small pictures without words.</li>
@@ -29,7 +29,7 @@ export const DEFAULT_HOWTO = `
 <p>The first time, pick the events you like, such as rugby or wrestling, or press <b>Skip</b>. Those you pick come first on the main screen, in large tiles. On the next screen you can narrow them to the categories or teams you follow.</p>
 <p>When you have narrowed an event, it opens with <b>My picks</b>. Press <b>All</b> beside it to see every album of that event. To change your choices later, press the settings button (the gear), then <b>Change my events</b>. They are kept on that device, so choose them again on your other devices.</p>
 <h3>Browse the albums</h3>
-<p>Press an event to see its albums, newest first, then press an album. Folders inside an album open the same way. The newest albums of all are under <b>Latest albums</b> on the main screen.</p>
+<p>Press an event to see its albums, newest first, then press an album. Folders inside an album open the same way. The newest albums from your events are under <b>Latest albums</b> on the main screen. If you haven't chosen any events, it shows the newest of all.</p>
 <p>To go back, press a name in the path above the photos, the arrow in front of it, or your browser's Back button. You return to the same place in the list.</p>
 <h3>Search</h3>
 <p>Type in the search bar at the top. Every word has to match, in the name, team, place, event or category: <b>saracens mens calgary</b>. Use <b>or</b> for a choice: <b>saracens men or women calgary</b>. On the main screen this searches every album. Inside an event, it searches only that event.</p>

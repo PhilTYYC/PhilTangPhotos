@@ -222,11 +222,12 @@ export default function setupVisitors(app, { sign, readCookie, requireAdmin, req
   // answers the visitor.
   const HELP_PER_HOUR = 5;
   const escHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-  // The gallery reports a visitor's filter choices (a short summary), so they show in Activity.
+  // The gallery reports a visitor's searches, filter choices and favourite events (a short summary), so they show in Activity.
   app.post('/api/visitor/filters', requireVisitor, async (c) => {
     const b = await body(c);
     const summary = typeof b.filters === 'string' ? b.filters.replace(/[\r\n]+/g, ' ').trim().slice(0, 600) : '';
-    track(c, 'filter', null, summary || 'No filters');
+    if (b.events === true) track(c, 'events_chosen', null, summary || 'None');
+    else track(c, summary.startsWith('Search: ') ? 'search' : 'filter', null, summary || 'No filters');
     return c.json({ ok: true });
   });
 

@@ -216,12 +216,15 @@
         ${!list.length && tags.length ? '' : list.length ? byMonth(list, !s.event) : `<p class="nu-note">Try fewer words${n ? ' or fewer filters' : ', or part of a team name'}. Every word has to match; write “or” for a choice, such as: Saracens, men or women, Calgary.${s.event && !s.all && refined(picks, s.event) ? ` You are looking at your picks only: “All ${esc(s.event)}” has more.` : ''}</p>`}`;
     } else {
       const mine = picks?.events || [], rest = eventNames().filter((e) => !mine.includes(e));
-      const latest = links.filter((l) => l.date).slice(0, 4);
+      const own = new Set(mine.flatMap((e) => picked(picks, e))); // of the visitor's events, as narrowed down; of all without any
+      const latest = links.filter((l) => l.date && (!mine.length || own.has(l))).slice(0, 4);
       box.innerHTML = (premium ? '<p class="nu-prem"><a class="btn" href="/view#slideshow"><span aria-hidden="true">▶</span> Custom slide show</a><a class="btn" href="/view#recap"><span aria-hidden="true">✦</span> Season recap</a></p>' : '')
         + (mine.length ? `<section class="nu-sec"><h2>Your events</h2><div class="nu-events">${mine.map((e) => eventTile(e, true)).join('')}</div></section>`
         : '<section class="nu-sec"><p class="nu-note">Pick your favourite events and they will show first, in large tiles.</p><a class="btn primary" href="#choose">Choose my events</a></section>')
         + (latest.length ? `<section class="nu-sec"><h2>Latest albums</h2><ul class="nu-albums nu-latest">${latest.map((l) => albumCard(l, true)).join('')}</ul></section>` : '')
-        + (rest.length ? `<section class="nu-sec"><h2>${mine.length ? 'More events' : 'All events'}</h2><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></section>` : '')
+        + (!rest.length ? '' : mine.length // closed until it is pressed; open again on the way back from an album
+          ? `<details class="nu-sec nu-more"${read('sessionStorage', 'ptp_new_more') ? ' open' : ''}><summary><h2>More events <small>${rest.length}</small></h2></summary><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></details>`
+          : `<section class="nu-sec"><h2>All events</h2><div class="nu-events more">${rest.map((e) => eventTile(e, false)).join('')}</div></section>`)
         + (premium ? '' : '<section class="nu-sec"><h2>Premium</h2><p class="nu-note">Unlimited downloads, a photo editor, slide shows, and finding a person or team in an album.</p><a class="btn" href="/view#premium">What is Premium?</a></section>');
     }
     near.disconnect(); waiting.length = 0; watchPics();
@@ -232,11 +235,36 @@
     at = hashOf(now);
     history.replaceState(null, '', location.pathname + at);
     below();
+    noteSearch();
     const top = document.querySelector('.site-header').offsetHeight; // the first results, with the search bar still in place
     if (scrollY > top) scrollTo(0, top);
   }
+  // Activity log: searches and filters, once they settle (not one entry per letter), and the events the visitor chose.
+  // Admins aren't recorded (src/visitors.js).
+  const tell = (what) => fetch('/api/visitor/filters', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what) });
+  let searchTimer = 0, searchSent = '';
+  function sendSearch() {
+    if (!searchTimer) return;
+    clearTimeout(searchTimer); searchTimer = 0;
+    const s = now, words = [s.q && `Search: "${s.q}"`, s.from && `From: ${fmtMonth(s.from)}`, s.to && `To: ${fmtMonth(s.to)}`, ...LISTS.map((k) => s[k].length && `${FILTERS[k].label}: ${s[k].join(', ')}`)].filter(Boolean);
+    if (!words.length) { searchSent = ''; return; } // all cleared
+    if (s.event) words.push(`In ${s.event}`);
+    const text = words.join(' · ');
+    if (text === searchSent) return;
+    searchSent = text;
+    tell({ filters: `${text} · ${albums(within(s).filter((l) => matches(l, s)).length)} found` }).catch(() => {});
+  }
+  function noteSearch() { clearTimeout(searchTimer); searchTimer = setTimeout(sendSearch, 1500); }
+  addEventListener('pagehide', sendSearch);
+  const SENT = 'ptp_new_picks_sent'; // this device's choice is in the log
+  function tellEvents() {
+    if (me.admin) return;
+    const text = picks.events.map((ev) => { const some = [...picks.cats[ev], ...picks.teams[ev]]; return ev + (some.length ? ` (${some.join(', ')})` : ''); }).join(' · ');
+    tell({ events: true, filters: text }).then((r) => { if (r.ok) write('localStorage', SENT, 1); }).catch(() => {});
+  }
   // The album's breadcrumbs lead back to this list (newCrumbs in app.js).
   main.addEventListener('click', (e) => { const a = e.target.closest('[data-album]'); if (a) write('sessionStorage', 'ptp_new_from', { id: a.dataset.album, hash: at }); });
+  main.addEventListener('toggle', (e) => { if (e.target.matches('.nu-more')) write('sessionStorage', 'ptp_new_more', e.target.open ? 1 : 0); }, true);
   let typing;
   main.addEventListener('input', (e) => {
     if (e.target.id !== 'q') return;
@@ -347,8 +375,10 @@
     form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
   }
   function save() {
+    const before = JSON.stringify(picks);
     picks = tidy(draft); draft = null;
     write('localStorage', KEY, picks);
+    if (JSON.stringify(picks) !== before) tellEvents();
     if (location.hash) location.hash = ''; else route(false);
   }
 
@@ -460,7 +490,7 @@
   let scrolled; addEventListener('scroll', () => { clearTimeout(scrolled); scrolled = setTimeout(keepSpot, 150); }, { passive: true });
   addEventListener('pagehide', keepSpot);
   function route(back) {
-    clearTimeout(scrolled); clearTimeout(typing);
+    clearTimeout(scrolled); clearTimeout(typing); sendSearch();
     if (panel.open) panel.close();
     if (naming.open) naming.close();
     const h = new URLSearchParams(location.hash.slice(1)), step = location.hash.slice(1);
@@ -506,5 +536,6 @@
     const back = read('sessionStorage', 'ptp_new_return'); write('sessionStorage', 'ptp_new_return', 0); // came by an album's breadcrumbs
     route(Boolean(back) || performance.getEntriesByType('navigation')[0]?.type !== 'navigate');
     checkShares();
+    if (picks && !read('localStorage', SENT)) tellEvents(); // chosen before this was recorded
   })();
 })();
