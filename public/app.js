@@ -2309,8 +2309,8 @@
     loadToken++; // ignore a folder still loading
     current = null; pendingFile = ''; mediaItems = []; lastRender = null;
     if (selecting) setSelecting(false);
-    $('selectBtn').hidden = true;
     aboutOpen = true; pageKey = key; aboutMode = 'view'; aboutDirty = false;
+    updateSelectBtn(); // the album's buttons (Select, Find person, a collection's own) don't belong on a page
     about = { html: '', updatedAt: '' };
     const hash = '#' + key;
     if (location.hash !== hash) { if (push) history.pushState(null, '', hash); else history.replaceState(null, '', hash); }
