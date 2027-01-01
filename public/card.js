@@ -39,9 +39,12 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
     g.fillStyle = back; g.fillRect(x - w, y, w, h);
     line(g, text, x - w / 2, y + h / 2 + 3, w - 48, 66, { font, weight, colour, align: 'center' });
   }
-  // Each style: where the team's logo goes (left, top, size of the square it fits in), where the photo goes, what is under it and what is over it. t: { title, sub (team and position), num, year }.
+  // Where the team's logo can go: below the year at the top right, and clear of the number and the words.
+  const SPOTS = { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' };
+  // Each style: where the team's logo goes, in room(): the size of the square it fits in, its distance from the sides and the
+  // top, its top under the year, and its bottom on the left and the right; where the photo goes, what is under it and what is over it. t: { title, sub (team and position), num, year }.
   const STYLES = {
-    classic: { name: 'Classic', logo: () => [68, 68, 200], photo: (W, H) => [44, 44, W - 88, H - 290],
+    classic: { name: 'Classic', logo: (H, t) => ({ size: 200, side: 68, top: 68, year: 166, left: H - 272, right: H - 272 }), photo: (W, H) => [44, 44, W - 88, H - 290],
       under(g, W, H) { g.fillStyle = '#fbfaf6'; g.fillRect(0, 0, W, H); },
       over(g, W, H, c, t) {
         const y = H - 246, h = 170, n = t.num ? 210 : 0;
@@ -54,7 +57,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
         year(g, t.year, W - 44, 44, c.main, ink(c.main), { rim: c.second });
         credit(g, W / 2, H - 38, '#77787d');
       } },
-    bold: { name: 'Bold', logo: () => [26, 26, 210], photo: (W, H) => [0, 0, W, H - 130],
+    bold: { name: 'Bold', logo: (H, t) => ({ size: 210, side: 26, top: 26, year: 122, left: H - 424, right: H - (t.num ? 526 : 352) }), photo: (W, H) => [0, 0, W, H - 130],
       under(g, W, H, c) { g.fillStyle = c.main; g.fillRect(0, 0, W, H); },
       over(g, W, H, c, t) {
         shape(g, [[0, H - 400], [W, H - 300], [W, H], [0, H]], c.second);
@@ -66,7 +69,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
         year(g, t.year, W, 0, c.main, ink(c.main), { rim: c.second });
         credit(g, 52, H - 32, ink(c.main), 'left');
       } },
-    full: { name: 'Full photo', logo: () => [66, 66, 200], photo: (W, H) => [0, 0, W, H],
+    full: { name: 'Full photo', logo: (H, t) => ({ size: 200, side: 66, top: 66, year: 164, left: H - 298, right: H - 298 }), photo: (W, H) => [0, 0, W, H],
       under() {},
       over(g, W, H, c, t) {
         const s = g.createLinearGradient(0, H - 560, 0, H); s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(0.6, 'rgba(0,0,0,.62)'); s.addColorStop(1, 'rgba(0,0,0,.88)');
@@ -80,7 +83,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
         year(g, t.year, W - 42, 42, c.main, ink(c.main), { rim: c.second });
         credit(g, W / 2, H - 60, 'rgba(255,255,255,.75)');
       } },
-    retro: { name: 'Retro', logo: () => [112, 112, 180], photo: (W, H) => [70, 70, W - 140, H - 340],
+    retro: { name: 'Retro', logo: (H, t) => ({ size: 180, side: 112, top: t.year ? 164 : 112, year: 164, left: H - 312, right: H - (t.num ? 424 : 312) }), photo: (W, H) => [70, 70, W - 140, H - 340],
       under(g, W, H) { g.fillStyle = '#f0e3c4'; g.fillRect(0, 0, W, H); },
       over(g, W, H, c, t) {
         round(g, 70, 70, W - 140, H - 340, 60); g.strokeStyle = c.main; g.lineWidth = 16; g.stroke();
@@ -96,7 +99,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
         credit(g, W / 2, H - 42, '#8a7753');
         if (t.num) { const x = W - 150, y = H - 318; g.beginPath(); g.arc(x, y, 82, 0, 7); g.fillStyle = c.main; g.fill(); g.lineWidth = 8; g.strokeStyle = '#f0e3c4'; g.stroke(); line(g, t.num, x, y + 4, 120, 92, { font: SERIF, weight: '700', colour: ink(c.main), align: 'center' }); }
       }, radius: 60 },
-    foil: { name: 'Foil', logo: (t) => (t.num ? [68, 264, 176] : [88, 88, 190]), photo: (W, H) => [64, 64, W - 128, H - 128],
+    foil: { name: 'Foil', logo: (H, t) => ({ size: 180, side: 84, top: 84, num: 266, year: 186, left: H - 330, right: H - 330 }), photo: (W, H) => [64, 64, W - 128, H - 128],
       under(g, W, H, c) {
         const s = g.createLinearGradient(0, 0, W, H), a = mix(c.second, '#ffffff', 0.65), b = mix(c.second, '#000000', 0.38);
         [b, c.second, a, c.second, b, c.second, a, c.second, b].forEach((v, i) => s.addColorStop(i / 8, v));
@@ -137,7 +140,8 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
     const t = words(), logo = logoUsed()?.img;
     st.over(g, W, H, c, t);
     if (logo?.ready) { // with a soft white edge, so that it stands out from its own colour
-      const [lx, ly, room] = st.logo(t), [iw, ih] = sizeOf(logo), s = room / Math.max(iw, ih);
+      const at = st.logo(H, t), room = at.size, [iw, ih] = sizeOf(logo), s = room / Math.max(iw, ih), left = S.spot[1] === 'l';
+      const lx = left ? at.side : W - at.side - room, ly = S.spot[0] === 'b' ? at[left ? 'left' : 'right'] - room : left ? (t.num && at.num) || at.top : t.year ? at.year : at.top;
       g.save(); g.shadowColor = 'rgba(255,255,255,.85)'; g.shadowBlur = 9 * w / W;
       for (let n = 0; n < 2; n++) g.drawImage(logo, lx + (room - iw * s) / 2, ly + (room - ih * s) / 2, iw * s, ih * s);
       g.restore();
@@ -171,6 +175,8 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
       q('.cd-logos').prepend(...list.map((l, i) => { const b = document.createElement('button'), p = new Image(); b.type = 'button'; b.className = 'cd-logo'; b.dataset.logo = l.name; b.dataset.url = l.url; b.title = l.name.replace(/\.[^.]+$/, ''); b.setAttribute('aria-label', `Logo ${i + 1}: ${b.title}`); p.alt = ''; p.src = l.url; b.append(p); return b; }));
     }
     for (const b of all('[data-logo]')) b.setAttribute('aria-pressed', String((b.dataset.url || '') === used));
+    q('.cd-spots').hidden = !used;
+    for (const b of all('[data-spot]')) b.setAttribute('aria-pressed', String(b.dataset.spot === S.spot));
   }
 
   // ---- the window
@@ -183,13 +189,13 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
   const read = (store, k) => { try { return JSON.parse(window[store].getItem(k)) || {}; } catch { return {}; } };
   const keep = (store, k, v) => { try { window[store].setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
   function remember() {
-    const { style, wide, main, second, x, y, zoom, text, logo } = S;
-    keep('localStorage', 'ptp_card_style', { style, wide, main, second });
+    const { style, wide, main, second, spot, x, y, zoom, text, logo } = S;
+    keep('localStorage', 'ptp_card_style', { style, wide, main, second, spot });
     keep('sessionStorage', 'ptp_card', { key: S.key, x, y, zoom, text, logo });
   }
   // ---- saved profiles: the words and the look of a card, for the next photo of the same player. Kept in this browser, per
   // visitor, like saved faces. The sport is filled in from the album and isn't on the card. The season isn't part of it: that comes from each photo's album.
-  const PROFILES = 'ptp_card_profiles', MOST = 40, PARTS = ['name', 'num', 'pos', 'team', 'sport'], LOOK = ['style', 'wide', 'main', 'second', 'logo'];
+  const PROFILES = 'ptp_card_profiles', MOST = 40, PARTS = ['name', 'num', 'pos', 'team', 'sport'], LOOK = ['style', 'wide', 'main', 'second', 'logo', 'spot'];
   const profiles = () => { const l = read('localStorage', PROFILES)[who()]; return Array.isArray(l) ? l.filter((p) => p && typeof p.name === 'string') : []; };
   const sameOne = (a, b) => ['name', 'team', 'sport'].every((k) => (a[k] || '').trim().toLowerCase() === (b[k] || '').trim().toLowerCase()); // one player can have a profile for each team and sport
   const current = () => ({ ...Object.fromEntries(PARTS.map((k) => [k, S.text[k].trim()])), ...Object.fromEntries(LOOK.map((k) => [k, S[k]])) });
@@ -205,7 +211,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
   function useProfile(p) {
     for (const k of PARTS) S.text[k] = String(p[k] || '');
     if (Object.hasOwn(STYLES, p.style)) S.style = p.style;
-    S.logo = typeof p.logo === 'string' ? p.logo : undefined;
+    S.logo = typeof p.logo === 'string' ? p.logo : undefined; S.spot = Object.hasOwn(SPOTS, p.spot) ? p.spot : 'tl';
     S.wide = Boolean(p.wide); S.main = hex(p.main, S.main); S.second = hex(p.second, S.second);
     for (const i of all('[data-t]')) i.value = S.text[i.dataset.t];
     changed();
@@ -214,7 +220,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
   function drawProfiles() {
     const here = (p) => (p.sport || '').toLowerCase() === (S.it.sport || '').toLowerCase(), list = profiles().sort((a, b) => here(b) - here(a) || a.name.localeCompare(b.name)), // this album's sport first
        now = current(), mine = list.find((p) => sameOne(p, now)), key = JSON.stringify([list, mine?.name, mine?.team, mine?.sport]);
-    const b = q('[data-keep]'), same = mine && [...PARTS, ...LOOK].every((k) => mine[k] === now[k]);
+    const b = q('[data-keep]'), same = mine && [...PARTS, ...LOOK].every((k) => (k === 'spot' ? mine[k] || 'tl' : mine[k]) === now[k]);
     b.textContent = same ? 'Profile saved' : mine ? 'Update profile' : 'Save profile'; b.disabled = Boolean(same);
     if (key === listed) return; // unchanged: keeps the focus where it is
     listed = key;
@@ -244,7 +250,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
         <section><h3>On the card</h3><div class="cd-fields">${FIELDS.map(([k, label, max, wide]) => `<label${wide ? ' class="wide"' : ''}>${label}<input type="text" data-t="${k}" maxlength="${max}" autocomplete="off"${k === 'team' ? ' list="cdTeams"' : ''}${k === 'num' ? ' inputmode="numeric"' : ''}></label>`).join('')}<datalist id="cdTeams"></datalist></div>
           <div class="cd-keep"><label>Sport (for the profile, not on the card)<input type="text" data-t="sport" maxlength="40" autocomplete="off"></label><button type="button" class="btn" data-keep>Save profile</button></div>
           <p class="hint">A profile is saved by name, team and sport, and keeps the number, position, style and colours too. All of it stays on this device and is never sent to the site.</p></section>
-        <section data-logos hidden><h3>Team logo</h3><div class="cd-row cd-logos"></div></section>
+        <section data-logos hidden><h3>Team logo</h3><div class="cd-row cd-logos"></div><div class="cd-row cd-spots" role="group" aria-label="Where the logo goes">${Object.entries(SPOTS).map(([k, n]) => `<button type="button" class="btn" data-spot="${k}">${n}</button>`).join('')}</div></section>
         <section><h3>Style</h3><div class="cd-row">${Object.entries(STYLES).map(([k, s]) => `<button type="button" class="btn" data-style="${k}">${s.name}</button>`).join('')}</div></section>
         <section><h3>Colours</h3><div class="cd-row">${COLOURS.map(([a, b, n], i) => `<button type="button" class="cd-dot" data-colours="${i}" aria-label="${n}" title="${n}" style="background:linear-gradient(135deg,${a} 50%,${b} 50%)"></button>`).join('')}</div>
           <div class="cd-row cd-own"><label><input type="color" data-c="main">Main</label><label><input type="color" data-c="second">Second</label></div></section>
@@ -281,6 +287,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
       if ('keep' in s) return saveProfile();
       if (b.closest('.cd-people')) return;
       if ('logo' in s) S.logo = s.logo;
+      else if (s.spot) S.spot = s.spot;
       else if (s.style) S.style = s.style;
       else if (s.colours) [S.main, S.second] = COLOURS[s.colours];
       else if ('wide' in s) S.wide = Boolean(s.wide);
@@ -322,7 +329,7 @@ window.PtpCard = { create({ notice, allowed, cost, downloaded, unmarked, log, wh
     if (S) return;
     if (!d) build();
     const mine = ++token, kept = read('localStorage', 'ptp_card_style'), key = `${it.id}|${it.path}`, last = read('sessionStorage', 'ptp_card'), same = last.key === key;
-    S = { it, key, pic: null, busy: false, made: null, full: null, logo: same && typeof last.logo === 'string' ? last.logo : undefined, style: Object.hasOwn(STYLES, kept.style) ? kept.style : 'classic', wide: Boolean(kept.wide), main: hex(kept.main, COLOURS[1][0]), second: hex(kept.second, COLOURS[1][1]),
+    S = { it, key, pic: null, busy: false, made: null, full: null, logo: same && typeof last.logo === 'string' ? last.logo : undefined, spot: Object.hasOwn(SPOTS, kept.spot) ? kept.spot : 'tl', style: Object.hasOwn(STYLES, kept.style) ? kept.style : 'classic', wide: Boolean(kept.wide), main: hex(kept.main, COLOURS[1][0]), second: hex(kept.second, COLOURS[1][1]),
       x: same && last.x || 0.5, y: same && last.y || 0.5, zoom: same && last.zoom || 1, text: { name: '', num: '', pos: '', team: it.team || '', year: it.year || '', sport: it.sport || '', ...(same ? last.text : {}) } };
     for (const i of all('[data-t]')) i.value = S.text[i.dataset.t];
     q('#cdTeams').replaceChildren(...it.teams.map((t) => new Option(t, t)));
