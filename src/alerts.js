@@ -1,5 +1,5 @@
-// New album alerts: visitors choose event types, categories, leagues and teams, and are emailed when an album that
-// matches is published. They can also subscribe to news, which the admin writes and sends on the admin page.
+// New album emails: visitors tick a box in Settings, and are emailed when an album is added in their events (the same
+// albums as My picks on the start page). They can also subscribe to news, which the admin writes on the admin page.
 //
 //  * An album added on the admin page waits 10 minutes (alert_albums), so a mistake can be corrected or the album deleted
 //    before anyone hears about it. Albums added one after the other go out together, in one email per person.
@@ -15,46 +15,41 @@ const SITE = 'https://philtangphotos.ca';
 const MIN = 60e3;
 const WAIT = 10 * MIN, WAIT_MOST = 60 * MIN; // after the last album added; but no longer than an hour after the first
 const PER_RUN = 10, DAY_MAX = 300, TRIES = 3;
-const ALERTS_MAX = 10, VALUES_MAX = 1000;
-export const ALERT_KEYS = ['eventType', 'eventSubType', 'league', 'team'];
+const EVENTS_MAX = 200, VALUES_MAX = 1000;
 
 const low = (s) => String(s ?? '').trim().toLowerCase();
 const ALL_TEAMS = /^all\s*teams?$/i;
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
-/** Any of the values picked in each list, and every list. An album for "All teams" counts as having every team. */
-export function alertMatches(link, filters) {
-  return ALERT_KEYS.every((k) => {
-    const want = filters[k] || [];
-    if (!want.length) return true;
-    const has = (k === 'team' ? link.teams || [] : [link[k]]).filter(Boolean);
-    if (k === 'team' && has.some((t) => ALL_TEAMS.test(String(t).trim()))) return true;
-    const set = new Set(has.map(low));
-    return want.some((v) => set.has(low(v)));
-  });
+// The visitor's events, as the start page keeps them (public/new.js): { events: ['Rugby'], cats: { Rugby: ['Womens'] },
+// teams: { Rugby: ['Saracens'] } }. No categories or no teams means all of them. Which albums fit is decided as there.
+const eventOf = (l) => String(l.eventType || '').trim() || 'Other';
+const catOf = (l) => String(l.eventSubType || '').trim().replace(/\s+-\s*|\s*-\s+/g, ' - ');
+export function inPicks(link, p) {
+  const ev = p.events.find((e) => low(e) === low(eventOf(link)));
+  if (!ev) return false;
+  const any = (want, has) => !want.length || want.some((w) => has.some((h) => low(h) === low(w)));
+  return any(p.cats[ev], [catOf(link)]) && any(p.teams[ev], (link.teams || []).filter((t) => !ALL_TEAMS.test(String(t).trim())));
 }
-function cleanFilters(f) {
-  const out = {};
-  for (const k of ALERT_KEYS) {
-    const seen = new Map();
-    for (const v of Array.isArray(f?.[k]) ? f[k] : []) {
-      const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-      if (s && !seen.has(low(s))) seen.set(low(s), s);
-    }
-    if (seen.size > VALUES_MAX) throw new Error(`Pick at most ${VALUES_MAX} in one list.`);
-    out[k] = [...seen.values()].sort((a, b) => a.localeCompare(b));
-  }
-  return out;
+function cleanPicks(p) {
+  const texts = (v, max) => {
+    const out = [...new Set((Array.isArray(v) ? v : []).filter((s) => typeof s === 'string').map((s) => s.trim().slice(0, 200)).filter(Boolean))];
+    if (out.length > max) throw new Error('That is too many choices.');
+    return out;
+  };
+  const events = texts(p?.events, EVENTS_MAX), of = (o) => Object.fromEntries(events.map((e) => [e, texts(o && Object.hasOwn(o, e) ? o[e] : [], VALUES_MAX)]));
+  return { events, cats: of(p?.cats), teams: of(p?.teams) };
 }
-const parse = (s) => { try { return cleanFilters(JSON.parse(s)); } catch { return null; } };
-const describe = (f) => ALERT_KEYS.map((k) => f[k].join(' or ')).filter(Boolean).join(' · ') || 'Every new album';
+const parse = (s) => { try { const p = cleanPicks(JSON.parse(s)); return p.events.length ? p : null; } catch { return null; } };
+const describe = (p) => p.events.map((e) => { const some = [...p.cats[e], ...p.teams[e]]; return e + (some.length ? ` (${some.join(', ')})` : ''); }).join(' · ').slice(0, 600);
+const rowId = (email) => `events:${email}`; // one row for each person
 
 /** Everyone who should hear about this album: a list of emails. */
 async function peopleFor(db, links) {
   const { results } = await db.prepare(`SELECT a.email, a.filters FROM album_alerts a LEFT JOIN visitors v ON v.email = a.email
     WHERE COALESCE(v.blocked, 0) = 0`).all();
   const rows = results.map((r) => ({ email: r.email, f: parse(r.filters) })).filter((r) => r.f);
-  return links.map((l) => [...new Set(rows.filter((r) => alertMatches(l, r.f)).map((r) => r.email))]);
+  return links.map((l) => [...new Set(rows.filter((r) => inPicks(l, r.f)).map((r) => r.email))]);
 }
 
 /** A new album was added: remember to tell people. Returns how many match it now. */
@@ -80,14 +75,14 @@ const page = (body) => `<!doctype html><html lang="en"><head><meta charset="utf-
 // ---------------------------------------------------------------- the email
 const dateText = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }) : '');
 export function alertEmail(links, off) {
-  const one = links.length === 1, change = `${SITE}/#alerts`;
+  const one = links.length === 1, change = `${SITE}/#settings`;
   const facts = (l) => [dateText(l.date), [l.eventType, l.league, l.eventSubType].filter(Boolean).join(', '), (l.teams || []).join(' vs '), [l.location, l.city].filter(Boolean).join(', ')].filter(Boolean);
   const url = (l) => `${SITE}/#${new URLSearchParams({ a: l.id })}`;
   const intro = one ? 'A new album you asked to hear about is ready to view.' : `${links.length} new albums you asked to hear about are ready to view.`;
-  const why = 'You are getting this because you turned on new album alerts at philtangphotos.ca.';
+  const why = 'You are getting this because you asked for emails about new albums in your events at philtangphotos.ca.';
   return {
     subject: one ? `New album: ${links[0].alias}`.replace(/[\r\n]+/g, ' ') : `${links.length} new albums on Phil Tang Photos`,
-    text: `${intro}\n\n${links.map((l) => [l.alias, ...facts(l), ...(l.passwordEnc ? ['This album needs a password.'] : []), url(l)].join('\n')).join('\n\n')}\n\n--\n${why}\nChange your alerts: ${change}\nTurn them off: ${off}`,
+    text: `${intro}\n\n${links.map((l) => [l.alias, ...facts(l), ...(l.passwordEnc ? ['This album needs a password.'] : []), url(l)].join('\n')).join('\n\n')}\n\n--\n${why}\nChange your events or emails: ${change}\nTurn them off: ${off}`,
     html: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:auto;padding:24px;color:#222">
         <div style="font-size:18px;letter-spacing:.15em;text-transform:uppercase">Phil Tang <span style="color:#b9873d">Photos</span></div>
         <p>${intro}</p>
@@ -95,13 +90,13 @@ export function alertEmail(links, off) {
           <div style="font-size:17px;font-weight:600"><a href="${escHtml(url(l))}" style="color:#8a5f1f">${escHtml(l.alias)}</a></div>
           ${facts(l).map((x) => `<div style="color:#555;font-size:14px;margin-top:3px">${escHtml(x)}</div>`).join('')}
           ${l.passwordEnc ? '<div style="color:#555;font-size:14px;margin-top:3px">This album needs a password.</div>' : ''}</div>`).join('')}
-        <p style="color:#777;font-size:12px">${why}<br><a href="${change}" style="color:#777">Change your alerts</a> · <a href="${escHtml(off)}" style="color:#777">Turn them off</a></p></div>`,
+        <p style="color:#777;font-size:12px">${why}<br><a href="${change}" style="color:#777">Change your events or emails</a> · <a href="${escHtml(off)}" style="color:#777">Turn them off</a></p></div>`,
   };
 }
 
 /** News: plain text from the admin; web addresses in it become links. */
 export function newsEmail({ subject, message }, off) {
-  const why = 'You are getting this because you subscribed to news at philtangphotos.ca.', change = `${SITE}/#alerts`;
+  const why = 'You are getting this because you subscribed to news at philtangphotos.ca.', change = `${SITE}/#settings`;
   const html = message.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/g).map((x, i) => (i % 2 ? `<a href="${escHtml(x)}" style="color:#8a5f1f">${escHtml(x)}</a>` : escHtml(x))).join('');
   return {
     subject,
@@ -173,14 +168,12 @@ export async function runAlerts(env, send, now = Date.now()) {
 // ---------------------------------------------------------------- the visitor's own alerts
 export default function setupAlerts(app, { requireVisitor, requireAdmin, track, mailer }) {
   const body = (c) => c.req.json().catch(() => ({}));
-  const listFor = async (db, email) => (await db.prepare('SELECT id, filters FROM album_alerts WHERE email = ?1 ORDER BY created, id').bind(email).all()).results
-    .map((r) => ({ id: r.id, filters: parse(r.filters) })).filter((r) => r.filters);
-  // With no alerts left, nothing more is sent, not even what was already waiting.
+  // Once they are off, nothing more is sent, not even what was already waiting.
   const dropWaiting = (db, email) => db.prepare(`DELETE FROM alert_mail WHERE email = ?1 AND sent_at IS NULL AND link_id NOT LIKE 'news:%' AND NOT EXISTS (SELECT 1 FROM album_alerts WHERE email = ?1)`).bind(email);
   const needEmail = async (c, next) => (c.get('visitor') ? next() : c.json({ error: 'This is what visitors see. You are signed in only as the site owner, so there is no email address to subscribe here.' }, 400));
 
   const dropNews = (db, email) => [db.prepare('DELETE FROM news_subs WHERE email = ?1').bind(email), db.prepare("DELETE FROM alert_mail WHERE email = ?1 AND sent_at IS NULL AND link_id LIKE 'news:%'").bind(email)];
-  const mineOf = async (db, email) => ({ alerts: await listFor(db, email), news: Boolean(await db.prepare('SELECT 1 AS x FROM news_subs WHERE email = ?1').bind(email).first()) });
+  const mineOf = async (db, email) => ({ picks: parse((await db.prepare('SELECT filters FROM album_alerts WHERE id = ?1').bind(rowId(email)).first())?.filters), news: Boolean(await db.prepare('SELECT 1 AS x FROM news_subs WHERE email = ?1').bind(email).first()) });
 
   app.get('/api/alerts', requireVisitor, needEmail, async (c) => c.json(await mineOf(c.env.DB, c.get('visitor'))));
   app.put('/api/alerts-news', requireVisitor, needEmail, async (c) => {
@@ -191,30 +184,23 @@ export default function setupAlerts(app, { requireVisitor, requireAdmin, track, 
     return c.json(await mineOf(db, email));
   });
 
-  // Add one, or change one (with its id).
-  const save = async (c) => {
-    const db = c.env.DB, email = c.get('visitor'), id = c.req.param('id') || '';
-    let f;
-    try { f = cleanFilters((await body(c)).filters); } catch (e) { return c.json({ error: e.message }, 400); }
-    const text = JSON.stringify(f), all = await listFor(db, email);
-    if (id && !all.some((a) => a.id === id)) return c.json({ error: 'Not found.' }, 404);
-    if (all.some((a) => a.id !== id && low(JSON.stringify(a.filters)) === low(text))) return c.json({ error: 'You already have this alert.' }, 400);
-    if (!id && all.length >= ALERTS_MAX) return c.json({ error: `You can have at most ${ALERTS_MAX} alerts. Remove one first.` }, 400);
-    if (id) await db.prepare('UPDATE album_alerts SET filters = ?3 WHERE id = ?1 AND email = ?2').bind(id, email, text).run();
-    else await db.prepare('INSERT INTO album_alerts (id, email, filters, created) VALUES (?1, ?2, ?3, ?4)').bind(crypto.randomUUID(), email, text, new Date().toISOString()).run();
-    track(c, 'alert_on', null, describe(f).slice(0, 600));
-    return c.json(await mineOf(db, email));
-  };
-  app.post('/api/alerts', requireVisitor, needEmail, save);
-  app.put('/api/alerts/:id', requireVisitor, needEmail, save);
-  app.delete('/api/alerts/:id', requireVisitor, needEmail, async (c) => {
-    const db = c.env.DB, email = c.get('visitor');
-    const gone = await db.prepare('DELETE FROM album_alerts WHERE id = ?1 AND email = ?2 RETURNING filters').bind(c.req.param('id'), email).first();
-    if (gone) {
+  // { on, picks }: the box was ticked or cleared. { picks } alone: the visitor chose other events, which matters only while it is on.
+  app.put('/api/alerts', requireVisitor, needEmail, async (c) => {
+    const db = c.env.DB, email = c.get('visitor'), b = await body(c);
+    let p;
+    try { p = cleanPicks(b.picks); } catch (e) { return c.json({ error: e.message }, 400); }
+    if (b.on === true && !p.events.length) return c.json({ error: 'Choose your events first.' }, 400);
+    if (b.on === false || !p.events.length) {
+      const gone = (await db.prepare('DELETE FROM album_alerts WHERE email = ?1').bind(email).run()).meta.changes;
       await dropWaiting(db, email).run();
-      const f = parse(gone.filters);
-      track(c, 'alert_off', null, f ? describe(f).slice(0, 600) : '');
+      if (gone) track(c, 'alert_off', null, b.on === false ? null : 'No events chosen any more');
+      return c.json({ ...(await mineOf(db, email)), stopped: Boolean(gone) });
     }
+    if (b.on === true) {
+      await db.prepare('INSERT INTO album_alerts (id, email, filters, created) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO UPDATE SET filters = excluded.filters')
+        .bind(rowId(email), email, JSON.stringify(p), new Date().toISOString()).run();
+      track(c, 'alert_on', null, describe(p));
+    } else await db.prepare('UPDATE album_alerts SET filters = ?2 WHERE id = ?1').bind(rowId(email), JSON.stringify(p)).run();
     return c.json(await mineOf(db, email));
   });
 

@@ -22,7 +22,7 @@ export const DEFAULT_HOWTO = `
 <li><b>Above the photos:</b> the buttons for the open album or collection, such as <b>Select</b>. On a phone they are small pictures without words.</li>
 </ul>
 <h3>Change your settings</h3>
-<p>Press the settings button (the gear) at the top right to change your events or email subscriptions. The terms of use are there too, when the site has them.</p>
+<p>Press the settings button (the gear) at the top right to change your events, or to get emails about new albums and news. The terms of use are there too, when the site has them.</p>
 
 <h2>Finding photos</h2>
 <h3>Choose your events</h3>
@@ -93,15 +93,15 @@ export const DEFAULT_HOWTO = `
 <p>You are asked when you open the site. Press <b>Accept</b> or <b>Decline</b>, or close the window to decide later. A note on the <b>Favorites</b> screen opens it again. If you already have a collection with the same name, choose <b>Add to mine</b>, <b>Replace mine</b> or <b>Keep both</b>.</p>
 
 <h2>Emails about new albums and news</h2>
-<h3>Subscribe</h3>
+<h3>Turn the emails on</h3>
 <ol>
-<li>Press the settings button (the gear) at the top right, then <b>Email subscriptions</b>.</li>
+<li>Press the settings button (the gear) at the top right.</li>
+<li>For new albums, tick <b>Please send me emails when new albums are added in my events</b>, just below <b>Change my events</b>. If you haven't chosen any events yet, choose those first.</li>
 <li>For general announcements, tick <b>Email me news and announcements</b>.</li>
-<li>For new albums, choose event types, categories, leagues or teams, then press <b>Subscribe</b>. If you choose nothing, you hear about every new album.</li>
 </ol>
-<p>You can have up to 10 subscriptions, for example one for each of your children's teams.</p>
-<h3>Change or stop the emails</h3>
-<p>Open <b>Email subscriptions</b> again and press <b>Change</b> or <b>Remove</b>. Every email also has a link that turns them off.</p>
+<p>You hear about the same albums you see under <b>My picks</b>. If you narrowed an event to some categories or teams, only those count. When you change your events, the emails follow.</p>
+<h3>Stop the emails</h3>
+<p>Clear the box again. Every email also has a link that turns them off.</p>
 
 <h2>Premium features</h2>
 <p>Premium gives you unlimited downloads and everything in this section. The buttons only appear when you have it. Visitors with their own Unlimited account have all of these too. To ask about Premium, press <b>What is Premium?</b> at the end of the main screen.</p>

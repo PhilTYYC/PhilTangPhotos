@@ -384,7 +384,7 @@
     const before = JSON.stringify(picks);
     picks = tidy(draft); draft = null;
     write('localStorage', KEY, picks);
-    if (JSON.stringify(picks) !== before) tellEvents();
+    if (JSON.stringify(picks) !== before) { tellEvents(); followEvents(); }
     if (location.hash) location.hash = ''; else route(false);
   }
 
@@ -476,17 +476,53 @@
   addEventListener('pageshow', (e) => { if (e.persisted && at === '#saved') saved(true, true); }); // back from a collection that may have changed
 
   // ---- settings: the visitor's events, and what else they can set elsewhere on the site
+  // Emails (src/alerts.js). The picks are on this device, so the server gets a copy while the emails are on.
+  let mails = null; // { picks: what the emails go by, or null while they are off; news }
+  const ownMail = () => Boolean(me.email && !me.staff && !me.admin); // staff have the admin page
+  const putMail = async (url, body) => {
+    const r = await fetch(url, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'That could not be saved. Please try again.');
+    return (mails = d);
+  };
+  function followEvents() {
+    if (!ownMail()) return;
+    putMail('/api/alerts', { picks }).then((d) => { if (d.stopped) notice('Emails about new albums are off, because you have no events.'); paintMail(); })
+      .catch(() => notice('Your emails could not be changed to your new events. Look under Settings.'));
+  }
+  function paintMail() {
+    const box = document.getElementById('mailAlbums'), news = document.getElementById('mailNews'), note = document.getElementById('mailNote');
+    if (!box) return;
+    const none = !picks?.events.length, on = Boolean(mails?.picks);
+    box.checked = on; box.disabled = !mails || (none && !on);
+    news.checked = Boolean(mails?.news); news.disabled = !mails;
+    const other = on && JSON.stringify(tidy(mails.picks)) !== JSON.stringify(picks); // chosen on another device, or the change didn't arrive
+    note.innerHTML = none && !on ? 'Choose your events first.' : other ? `Your emails go by other events, chosen on another device.${none ? '' : ' <button type="button" class="link-btn" data-use>Use the events above</button>'}` : '';
+  }
+  async function loadMail() {
+    try { mails = await getJson('/api/alerts'); paintMail(); }
+    catch { const note = document.getElementById('mailNote'); if (note) note.textContent = 'Your email choices could not be loaded. Open Settings again to retry.'; }
+  }
+  async function setMail(box, url, body, done) {
+    box.disabled = true;
+    try { await putMail(url, body); notice(done); } catch (e) { notice(e.message); }
+    paintMail();
+  }
+  main.addEventListener('change', ({ target: t }) => {
+    if (t.id === 'mailAlbums') setMail(t, '/api/alerts', { on: t.checked, picks }, t.checked ? "We'll email you when albums are added in your events." : 'Emails about new albums are off.');
+    if (t.id === 'mailNews') setMail(t, '/api/alerts-news', { on: t.checked }, t.checked ? "You're subscribed to news." : 'News is off.');
+  });
+  main.addEventListener('click', (e) => { const b = e.target.closest('[data-use]'); if (b) setMail(b, '/api/alerts', { on: true, picks }, 'Your emails now go by the events above.'); });
   function settings() {
-    const events = picks?.events || [];
-    const own = me.email && !me.staff && !me.admin; // staff have theirs on the admin page
+    const events = picks?.events || [], own = ownMail();
     show(`<div class="nu-choose"><a class="nu-back" href="#">← All events</a><h2>Settings</h2>
       <section class="nu-set"><h3>My events</h3>${events.length
         ? `<p class="nu-note">These show first on the main screen.</p><ul class="nu-mine">${events.map((ev) => `<li><b>${esc(ev)}</b><small>${esc([...picks.cats[ev], ...picks.teams[ev]].join(', ') || 'Everything')}</small></li>`).join('')}</ul>`
         : '<p class="nu-note">You haven’t chosen any. The events you choose show first on the main screen, in large tiles.</p>'}
-        <a class="btn primary" href="#choose">${events.length ? 'Change my events' : 'Choose my events'}</a></section>
-      ${own ? '<section class="nu-set"><h3>Email subscriptions</h3><p class="nu-note">Get an email about news, or when new albums you may like are added.</p><a class="btn" href="/view#alerts">Email subscriptions</a></section>' : ''}
+        <a class="btn primary" href="#choose">${events.length ? 'Change my events' : 'Choose my events'}</a>${own ? '<label class="nu-check"><input type="checkbox" id="mailAlbums" disabled aria-describedby="mailNote"> <span>Please send me emails when new albums are added in my events.</span></label><p class="nu-mail" id="mailNote" role="status"></p>' : ''}</section>
+      ${own ? '<section class="nu-set"><h3>News</h3><label class="nu-check"><input type="checkbox" id="mailNews" disabled> <span>Email me news and announcements</span></label></section>' : ''}
       ${me.staff || me.admin ? '<section class="nu-set"><h3>Site administration</h3><p class="nu-note">Albums, visitors and everything else about running the site.</p><a class="btn" href="/admin">Open the admin page</a></section>' : ''}
       ${terms || me.admin ? '<section class="nu-set"><h3>Terms of use</h3><p class="nu-note">What you agree to when you use the site and its photos.</p><a class="btn" href="/view#terms">Read the terms of use</a></section>' : ''}</div>`, { title: 'Settings' });
+    if (own) { paintMail(); loadMail(); }
   }
 
   // ---- what the address asks for. Each address remembers how far down it was scrolled.

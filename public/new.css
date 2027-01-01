@@ -139,3 +139,9 @@ html:has(.nu-panel[open]) { overflow: hidden; }
   .nu-choose h2 { font-size: 22px; }
   .nu-opts.big { grid-template-columns: 1fr 1fr; }
 }
+/* settings: the email boxes */
+.nu-check { display: flex; align-items: flex-start; gap: 10px; max-width: 65ch; font-size: 15px; line-height: 1.5; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.nu-check input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
+.nu-check input:disabled, .nu-check:has(input:disabled) { cursor: default; } .nu-check:has(input:disabled) span { opacity: .6; }
+.btn + .nu-check { margin-top: 20px; }
+.nu-mail { margin: 8px 0 0; font-size: 14px; color: var(--muted); } .nu-mail:empty { display: none; }

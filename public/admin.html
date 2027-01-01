@@ -34,7 +34,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=644803e2b3" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=baad858315" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -312,8 +312,8 @@
     <section class="card" id="newsCard" data-admin-only data-collapse="news">
       <div class="card-head"><button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><h2 style="margin:0" data-collapse-title>News <span id="newsCount" style="color:var(--muted);font-weight:400"></span></h2></div>
       <div class="collapsible-body">
-        <p class="hint" style="margin:0 0 12px">Write an email to everyone who subscribed to news. Visitors subscribe with the settings button at the top right of the site, where they can also choose new album emails.
-          <a href="/#alerts" target="_blank">See the subscribe window</a>. <span id="newsAlbums"></span></p>
+        <p class="hint" style="margin:0 0 12px">Write an email to everyone who subscribed to news. Visitors subscribe under Settings (the gear at the top right of the site), where they can also ask for emails about new albums in their events.
+          <span id="newsAlbums"></span></p>
         <form id="newsForm" autocomplete="off">
           <div class="row"><label for="newsSubject">Subject</label><input type="text" id="newsSubject" maxlength="150" required></div>
           <div class="row" style="margin-top:12px"><label for="newsMessage">Message</label><textarea id="newsMessage" rows="8" maxlength="10000" required></textarea>
@@ -812,7 +812,7 @@
     function showNews(r) {
       newsN = r.subscribers;
       $('newsCount').textContent = `(${newsN} subscriber${newsN === 1 ? '' : 's'})`;
-      $('newsAlbums').textContent = `${r.albumSubscribers} subscribed to new albums.`;
+      $('newsAlbums').textContent = `${r.albumSubscribers} asked for new album emails.`;
       $('newsTable').hidden = !r.items.length;
       $('newsRows').innerHTML = r.items.map((n) => `<tr><td style="white-space:nowrap">${esc(when(n.created))}</td><td title="${esc(n.message)}">${esc(n.subject)}</td>
         <td>${n.sent} of ${n.people}${n.waiting ? ', still sending' : n.sent < n.people ? ' (the rest were stopped, unsubscribed or failed)' : ''}</td><td class="actions">${n.waiting ? `<button class="btn" type="button" data-news-stop="${esc(n.id)}">Stop</button>` : ''}</td></tr>`).join('');
@@ -1827,7 +1827,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', search: 'Searched albums', filter: 'Filtered albums', events_chosen: 'Chose their events', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started a payment', bought_downloads: 'Bought downloads', supported: 'Supported an organization', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection', alert_on: 'Set a new album alert', alert_off: 'Turned off a new album alert', news_on: 'Subscribed to news', news_off: 'Unsubscribed from news', terms_agreed: 'Agreed to the terms of use' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', search: 'Searched albums', filter: 'Filtered albums', events_chosen: 'Chose their events', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started a payment', bought_downloads: 'Bought downloads', supported: 'Supported an organization', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection', alert_on: 'Turned on new album emails', alert_off: 'Turned off new album emails', news_on: 'Subscribed to news', news_off: 'Unsubscribed from news', terms_agreed: 'Agreed to the terms of use' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.

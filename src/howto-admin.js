@@ -24,7 +24,7 @@ export const ADMIN_HOWTO = `
 <li>For teams, type a name and press Enter, or press one of the suggested teams.</li>
 <li>Press <b>Add link</b>.</li>
 </ol>
-<p>Visitors who subscribed to that kind of album are emailed about 10 minutes later. If you add several albums, they go out together. Deleting the album before then stops its email.</p>
+<p>Visitors who asked for emails, and whose events the album falls under, are emailed about 10 minutes later. If you add several albums, they go out together. Deleting the album before then stops its email.</p>
 <h3>Change, copy or delete an album</h3>
 <p>Use the buttons at the end of its row under <b>Links</b>. The eye opens it on the site. The copy button starts a new album with the same details, so you only pick the folder. Deleting removes the album from the site, never from Dropbox. Editing an album doesn't send emails.</p>
 <h3>Find an album in the list</h3>

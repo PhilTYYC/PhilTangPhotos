@@ -18,7 +18,8 @@
     var q = location.search, h = location.hash, to = '';
     if (/^\?in=1$/.test(q)) { history.replaceState(null, '', '/' + h); q = ''; } // just signed in
     if (/[?&](paid|subscription)=/.test(q)) { try { to = sessionStorage.getItem('ptp_ui') === 'classic' ? '/classic' : '/view'; } catch (e) { to = '/view'; } to += q + h; }
-    else if (/^#((a|list)=|team=[^&]*&f=|(favorites|alerts|about|faq|help|howto|contact|market|partners|sponsors|terms|premium|slideshow|recap)$)/.test(h)) to = '/view' + h;
+    else if (/^#((a|list)=|team=[^&]*&f=|(favorites|about|faq|help|howto|contact|market|partners|sponsors|terms|premium|slideshow|recap)$)/.test(h)) to = '/view' + h;
+    else if (h === '#alerts') history.replaceState(null, '', '/#settings'); // the emails are there now
     if (to) location.replace(to);
     return Boolean(to);
   };
@@ -46,8 +47,8 @@
     navigator.serviceWorker.register('/sw.js').catch(function () { if (n < 6) setTimeout(go, 500 * (n + 1), n + 1); });
   })(0);
   </script>
-  <link rel="stylesheet" href="/styles.css?v=644803e2b3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/new.css?v=632e6b0b9f" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=baad858315" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/new.css?v=ab9f396717" onerror="ptpRetry(this)">
 </head>
 <body class="nu">
   <header class="site-header">
@@ -62,6 +63,6 @@
   <div class="notice-toast" id="noticeToast" role="status" aria-live="polite"></div>
   <script src="/share.js?v=02440f4439" onerror="ptpRetry(this)"></script>
   <script src="/new-bar.js?v=40ba12ac66" onerror="ptpRetry(this)"></script>
-  <script src="/new.js?v=7f153def55" onerror="ptpRetry(this)"></script>
+  <script src="/new.js?v=a1325f3eef" onerror="ptpRetry(this)"></script>
 </body>
 </html>

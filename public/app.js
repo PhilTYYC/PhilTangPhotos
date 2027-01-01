@@ -3306,26 +3306,16 @@
     refreshCredits();
   }
 
-  // ---- the settings button: the admin page for staff, email subscriptions for everyone else (public/alerts.js)
-  let alertsUi = null, ownSettings = false;
-  function openAlerts() {
-    alertsUi ||= window.PtpAlerts?.create({ esc, notice, sendJson, valuesOf, FACETS, openMulti, paintMulti,
-      links: () => links, teams: () => teamsInfo.teams, me: () => $('visitorEmail').textContent || 'your email address',
-      closed: () => { if (newUi && !current && !aboutOpen) location.replace('/#settings'); } }); // opened from there
-    alertsUi?.open();
-  }
+  // ---- the settings button: the admin page for staff, the start page's settings for everyone else
   function setupSettings(me) {
-    ownSettings = Boolean(me.verified && me.email && !me.staff && !me.admin);
-    if (!ownSettings || newUi) return; // the start page has a settings page, which links to these
+    if (!me.verified || !me.email || me.staff || me.admin || newUi) return; // the start page has its own button
     const a = $('settingsLink');
-    a.href = '/classic#alerts'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
-    a.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (links.length) openAlerts(); });
+    a.href = '/#settings'; a.title = 'Settings'; a.setAttribute('aria-label', 'Settings');
   }
-  // From the link in an alert email.
+  // Where the email subscriptions used to be.
   function alertsFromHash() {
     if (location.hash !== '#alerts') return false;
-    history.replaceState(null, '', PAGE);
-    openAlerts();
+    location.replace('/#settings');
     return true;
   }
 

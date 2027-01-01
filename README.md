@@ -98,11 +98,11 @@ Saved settings override `.env`. To go back to the `.env` values, stop the server
 
 ## Email subscriptions: new albums and news
 
-For visitors the settings button opens **Email subscriptions** (`public/alerts.js`, `src/alerts.js`); admins and power users go to the admin page, which is always at `/admin`. A visitor picks event types, categories, leagues and teams (any of the values in a list, and every list used; nothing picked means every album) and can have up to 10 alerts. An album for "All teams" counts as having every team.
+Visitors turn these on with two checkboxes under **Settings** on the start page (`public/new.js`, `src/alerts.js`); admins and power users don't see them. New album emails go by the visitor's events, the same albums as **My picks**. The events are kept on the device, so while the emails are on the server has a copy (one `album_alerts` row per person), which is replaced when they choose other events. With events chosen on two devices, the last change counts, and Settings on the other device says so. An album for "All teams" only reaches people who didn't narrow that event to teams.
 
 - When an album is added, the admin page says how many people will be told. Emails go out about 10 minutes after the last album added (an hour at most), from the two-minute cron, using the album as it is then. Deleting it before that stops the email. Several albums go in one email. Editing an older album sends nothing.
 - At most 10 emails per run and 300 a day, to leave room for sign-in codes in the mail account's daily limit; the rest go out later. A failed email is tried three times.
-- Every email has a link that turns the alerts off without signing in. Blocked visitors get none. Alerts turned on and off show in Activity.
+- Every email has a link that turns them all off without signing in. Blocked visitors get none. Turning them on and off shows in Activity.
 - **News**: visitors tick *Email me news and announcements*. Admins write and send it under **News** on the admin page (**Send me a test** goes only to their own inbox). It uses the same sending limits; **Stop** cancels what hasn't gone out.
 
 ## The start page, /view and /classic
