@@ -49,6 +49,9 @@ export const DEFAULT_HOWTO = `
 <p>Choose a number under <b>Per row</b> above the photos. Fewer per row makes them larger. <b>Auto</b> picks a size that suits your screen.</p>
 <h3>Share a link to a photo</h3>
 <p>Open the photo and press the link button. On a phone you can send it with any app. On a computer the link is copied, ready to paste. The other person signs in with their own email to see it.</p>
+<h3>Make a puzzle of a photo</h3>
+<p>Open a photo and press the puzzle piece button. Drag each piece onto the picture frame in the middle. It snaps in when it is close to its place. There are up to 20 pieces on a phone and up to 100 on a computer; choose fewer at the top for an easier puzzle.</p>
+<p>Press the eye to see the picture faintly behind the pieces, or the round arrow to start over. If you close a puzzle before it is done, it is still there when you open it again on the same photo, until you leave the page or start another one.</p>
 
 <h2>Downloading</h2>
 <h3>Download a photo or video</h3>

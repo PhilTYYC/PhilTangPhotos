@@ -112,6 +112,10 @@ The start page asks visitors which events they like, and shows those first as la
 
 The main screen also has the four latest albums of the visitor's events (of all events when none are chosen), and for Premium visitors **Custom slide show** and **Season recap** (`/view#slideshow`, `/view#recap`: the page `/view#premium` with that window open; others see there what Premium is). The screen of an event has **Find person** and **Slide show** for Premium visitors, (`#eventfind`, `#eventshow`; the album ids go along in sessionStorage): the slide show offers the albums listed there, the search the teams and albums of the visitor's picks or of all of the event. That search uses only photos prepared ahead of time. Searching for a team, or ticking it, offers its tagged photos (`/view#team=…`). Shared collections are asked about once per visit, on whichever page opens first.
 
+## Puzzle
+
+The puzzle button in the photo viewer (every visitor, photos only) turns the preview that is already on screen into a jigsaw puzzle, `public/puzzle.js`: up to 20 pieces on phones and 100 on larger screens, the picture at 75% in the middle and the pieces around it. It runs in the browser only, uses no extra image requests, and keeps the watermark where the preview has it.
+
 ## Prepare photo search
 
 `/prepare` (admins only; the button is next to **Make previews**) finds the faces and uniforms in the albums' photos ahead of time, so a search is quick, on phones above all. The page is `public/prepare.js`, the server part `src/faceprep.js`.

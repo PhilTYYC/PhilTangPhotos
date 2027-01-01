@@ -1135,6 +1135,8 @@
     findUi().open({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
   });
   let facesUi = null;
+  const puzzle = window.PtpPuzzle?.create({ notice: (t) => notice(t) }); // the photo on screen as a jigsaw puzzle (public/puzzle.js)
+  $('lbPuzzle').addEventListener('click', () => { const img = $('lbStage').querySelector('img'); if (img) puzzle?.open(img); });
   $('lbMake').addEventListener('click', () => { const item = mediaItems[lbIndex]; if (!item) return; const t = target(item.path); premiumUi?.openWallpaper?.({ ...item, linkId: t.id, path: t.path }); });
 
   // ------------------------------------------------------------ favorites
@@ -1763,11 +1765,11 @@
   // ------------------------------------------------------------ discourage saving previews
   // Not foolproof (screenshots, developer tools), but stops right-click "Save image", long-press save and drag-out.
   const DL_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
-  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas, .ss-stage *, .ed-stage canvas');
+  const protectedMedia = (t) => t instanceof Element && t.closest('#viewer img, #lbStage img, #lbStage video, #lbStage canvas, .ss-stage *, .ed-stage canvas, .pz *');
   document.addEventListener('contextmenu', (e) => {
     if (!protectedMedia(e.target)) return;
     e.preventDefault();
-    if (e.target.closest('.ss-stage, .ed-stage')) return;
+    if (e.target.closest('.ss-stage, .ed-stage, .pz')) return;
     signal('save', openFile() || e.target.closest('[data-file]')?.dataset.file);
   });
   document.addEventListener('dragstart', (e) => { if (protectedMedia(e.target)) e.preventDefault(); });
@@ -1843,6 +1845,7 @@
     $('lbEdit').hidden = !premiumUi || (item.kind === 'video' && !premiumUi.openVideo);
     $('lbEdit').title = item.kind === 'video' ? 'Trim, slow down or save a frame' : 'Edit and download';
     $('lbEdit').setAttribute('aria-label', $('lbEdit').title);
+    $('lbPuzzle').hidden = item.kind !== 'image' || !window.PtpPuzzle;
     $('lbMake').hidden = !premiumUi || item.kind !== 'image';
     $('lbFace').hidden = !(canTagUser || premiumUi) || item.kind !== 'image';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
@@ -2713,7 +2716,7 @@
     paintLatest();
     updatePaneBar();
   }
-  window.addEventListener('popstate', () => { if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
+  window.addEventListener('popstate', () => { if (puzzle?.onPop()) return; if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
 
   // ------------------------------------------------------------ email gate
   const gate = $('gate');
