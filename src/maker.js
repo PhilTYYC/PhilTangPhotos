@@ -157,7 +157,15 @@ export default function setupMaker(app, { requireAdmin, requireDropbox, getLinks
       commit: { path: inFolder(link, previewPath(i.path)), mode: 'overwrite', autorename: false, mute: true },
     })) });
     onChange();
-    const failed = items.flatMap((i, n) => (r.entries?.[n]?.['.tag'] === 'success' ? [] : [{ path: i.path, why: JSON.stringify(r.entries?.[n]?.failure || {}) }]));
+    let failed = items.flatMap((i, n) => (r.entries?.[n]?.['.tag'] === 'success' ? [] : [{ ...i, why: JSON.stringify(r.entries?.[n]?.failure || {}) }]));
+    // The same save may arrive again when its answer got lost on the way. Dropbox doesn't know the uploads any more then: look
+    // whether the previews are there, saved a moment ago.
+    const again = failed.filter((f) => /lookup_failed/.test(f.why)), there = new Set();
+    for (let n = 0; n < again.length; n += 10) await Promise.all(again.slice(n, n + 10).map(async (f) => {
+      const m = await dbxRpc(c.env, 'files/get_metadata', { path: inFolder(link, previewPath(f.path)) }).catch(() => null);
+      if (m?.size === f.size && Date.now() - Date.parse(m.server_modified) < 15 * 60e3) there.add(f);
+    }));
+    failed = failed.filter((f) => !there.has(f));
     if (failed.some((f) => /insufficient_space/.test(f.why))) return c.json({ error: 'Your Dropbox is full.' }, 507);
     if (failed.length) console.warn('previews not saved', failed[0].why);
     return c.json({ saved: items.length - failed.length, failed: failed.map((f) => f.path) });
