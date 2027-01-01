@@ -66,6 +66,11 @@ export const ADMIN_HOWTO = `
 <h3>Check or remove tags</h3>
 <p><b>Team tags</b> on the admin page lists every tag with who added it. Filter by day, team, album, file or person. Admins can remove any tag, power users only their own. You also set <b>Most teams on one photo</b> there.</p>
 
+<h2>Team logos (Admin)</h2>
+<h3>Add logos for a team</h3>
+<p>Under <b>Team logos</b> on the admin page, pick the team and press <b>Add logos…</b>. You can choose several files at once, and a team can have as many as you like. Visitors can put them on trading cards. PNG files with a see-through background look best. Press × on a logo to delete it. Under the list, choose how many teams to show per page.</p>
+<p>The logos are in your Dropbox, in <b>Logos</b>, with a folder for each team. You can also put PNG, JPEG or WebP files of up to 5 MB there yourself. Give the folder the team's name as it is on the site. The first logo by file name is the one a card starts with. Visitors see changes within about 5 minutes.</p>
+
 <h2>Visitors (Admin)</h2>
 <h3>Use the Visitors table</h3>
 <p>Search by email, filter by organization, or press a column title to sort. <b>Refresh</b> loads the latest numbers. <b>Unique downloads</b> counts each file once, and <b>Total downloads</b> counts every time.</p>

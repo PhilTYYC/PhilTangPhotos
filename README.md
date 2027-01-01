@@ -116,6 +116,14 @@ The main screen also has the four latest albums of the visitor's events (of all 
 
 The puzzle button in the photo viewer (every visitor, photos only) turns the preview that is already on screen into a jigsaw puzzle, `public/puzzle.js`: up to 20 pieces on phones and 100 on larger screens, the picture at 75% in the middle and the pieces around it. It runs in the browser only, uses no extra image requests, and keeps the watermark where the preview has it. **Challenge a friend** makes a photo link with `pz` (pieces) and `t` (seconds to beat), which opens the puzzle and waits for Start; the numbers come from the sender's browser, so they can be made up. Opening, finishing and sharing are in the activity log (`/api/puzzle`).
 
+## Trading cards
+
+The card button in the photo viewer (every visitor, photos only) opens `public/card.js`: five styles, upright or sideways, 1500 × 2100 pixels (2.5 × 3.5 inches at 600 per inch). It is designed on the preview and made in the browser from the original, fetched from `/api/dropbox/file` with `edited=card`, so the download rules, the terms of use and the charge are the same as for a download. The words on a card are never sent to the server; they are kept in the tab (sessionStorage) so that buying downloads doesn't lose them. Saved profiles (a player's words and card style) are in the browser too, per visitor, like saved faces (`ptp_card_profiles` in localStorage); iPhones may clear them when the site isn't opened for a week. Opening, saving and sharing are in the activity log (`/api/signal`), without the words.
+
+## Team logos
+
+Admins add logos per team under **Team logos** (`src/logos.js`). The Dropbox folder `/Logos/<team>/` is the only record: each PNG, JPEG or WebP file in it (5 MB at most) is a logo, whoever put it there. Characters a folder can't have become `-`. The admin page shrinks a logo to 1000 pixels and saves it as PNG, which needs `files.content.write`. Visitors get the list from `/api/team-logos` (kept 5 minutes per Worker instance) and the pictures from `/api/team-logos/file`, for the trading cards. The server can so see which team's logo a card loads, but not the other words.
+
 ## Prepare photo search
 
 `/prepare` (admins only; the button is next to **Make previews**) finds the faces and uniforms in the albums' photos ahead of time, so a search is quick, on phones above all. The page is `public/prepare.js`, the server part `src/faceprep.js`.

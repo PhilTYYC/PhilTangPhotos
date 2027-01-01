@@ -274,7 +274,7 @@
       mode = to;
       try { localStorage.setItem('ptp_find_by', mode); } catch { /* private mode */ }
       const alive = start(), m = M(), near = q('[data-near]');
-      saved = readSaved();
+      saved = readSaved(); editing = null;
       busy = false; lock(false); faces = []; found = []; ticked.clear(); marks.clear(); err(''); ask();
       for (const b of d.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       [near.min, near.max] = m.near; near.value = m.near[0] + m.near[1] - m.near[2]; moved = false;
@@ -310,6 +310,55 @@
     // A uniform's name is its team, and sport the event type (a school wears something else in each sport; ones saved before
     // that was asked have none). Its views (home, away, front, back) are packed as text to take less room.
     const KEY = () => `ptp_${mode === 'face' ? 'faces' : 'uniforms'}_${app.who()}`, MOST = { face: 30, uniform: 50 }, VIEWS = { face: 8, uniform: 12 };
+    // p: a small picture of each view, in the same order; '' for views saved before pictures were kept (the first is the profile picture).
+    const pics = (x) => x.d.map((_, i) => (x.p ? x.p[i] || '' : !i && x.d.length < VIEWS[mode] ? x.pic : ''));
+    function snap(f, pic) {
+      const c = document.createElement('canvas'), W = pic.width, H = pic.height, face = mode === 'face'; c.width = c.height = 72;
+      const side = face ? Math.min(Math.max(f.w * W, f.h * H) * 1.4, W, H) : Math.min(f.w * W * 1.1, f.h * H, W, H), top = face ? (f.y + f.h / 2) * H - side / 2 : f.y * H;
+      c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, top)), side, side, 0, 0, 72, 72);
+      return c.toDataURL('image/jpeg', 0.8);
+    }
+    // ---- the images of one saved face or team: take out, or choose the profile picture.
+    let editing = null;
+    const PEN = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></svg>';
+    const chipEnd = (i, name, forget) => `<button type="button" data-edit="${i}" aria-expanded="${editing === saved[i]}" aria-label="Edit the images of ${name}" title="Edit images">${PEN}</button><button type="button" data-forget="${i}" aria-label="Forget ${name}" title="${forget}">×</button>`;
+    function editor() {
+      const x = editing;
+      if (!x || !saved.includes(x)) return '';
+      const name = esc(label(x)), what = mode === 'face' ? 'face' : 'uniform', list = pics(x), main = list.indexOf(x.pic);
+      return `<div class="fc-edit" role="group" aria-label="Images of ${name}"><div class="fc-edit-top"><b>Images of ${name}</b><button type="button" class="btn" data-done>Done</button></div>
+        <div class="fc-views">${list.map((p, i) => `<span class="fc-view${i === main ? ' main' : ''}"><button type="button" data-main="${i}"${p ? '' : ' disabled'} aria-pressed="${i === main}" aria-label="Use image ${i + 1} as the profile picture" title="${p ? 'Use as the profile picture' : 'Saved before pictures were kept'}">${p ? `<img alt="" src="${esc(p)}">` : `<i>${i + 1}<small>No picture</small></i>`}</button>${list.length > 1 ? `<button type="button" data-drop="${i}" aria-label="Remove image ${i + 1}" title="Remove this image">×</button>` : ''}</span>`).join('')}</div>
+        <p class="hint">Press an image to make it the profile picture. Press × to remove one that is blurry or wrong, as searches compare with all of them. To add more, open another photo, press the ${what === 'face' ? "person's face" : 'player'} and save it to ${name}.</p>
+        <button type="button" class="link-btn" data-own>Use a picture from this device as the profile picture</button><input type="file" accept="image/*" data-ownfile hidden></div>`;
+    }
+    function keepEdit(text, focus) {
+      if (!writeSaved()) { saved = readSaved(); editing = null; using.clear(); return drawBoxes(); }
+      err(''); drawSaved(); q(focus)?.focus(); app.notice(text);
+    }
+    async function ownPicture(file) {
+      const x = editing, pic = await createImageBitmap(file).catch(() => null);
+      if (!pic) return err('This picture can\'t be opened. Try a JPEG or PNG.');
+      if (editing !== x || d.hidden) return pic.close();
+      x.p = pics(x); x.pic = snap({ x: 0, y: 0, w: 1, h: 1 }, pic); pic.close();
+      keepEdit('Profile picture changed.', '[data-own]');
+    }
+    q('.fc-saved').addEventListener('change', (e) => { const f = e.target.matches('[data-ownfile]') && e.target.files[0]; if (f && editing && !busy) ownPicture(f); });
+    q('.fc-saved').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-edit], [data-done], [data-main], [data-drop], [data-own]');
+      if (!b || busy) return;
+      const s = b.dataset, x = editing;
+      if ('edit' in s) { editing = editing === saved[s.edit] ? null : saved[s.edit]; drawSaved(); q(editing ? '[data-done]' : `[data-edit="${s.edit}"]`)?.focus(); return; }
+      if (!x) return;
+      if ('done' in s) { const i = saved.indexOf(x); editing = null; drawSaved(); q(`[data-edit="${i}"]`)?.focus(); return; }
+      if ('own' in s) return q('[data-ownfile]').click();
+      x.p = pics(x);
+      if ('main' in s) { x.pic = x.p[s.main]; return keepEdit('Profile picture changed.', `[data-main="${s.main}"]`); }
+      const i = Number(s.drop);
+      if (x.d.length < 2 || !confirm(`Remove this image of ${label(x)}? Searches will no longer use it.`)) return;
+      const [gone] = x.p.splice(i, 1); x.d.splice(i, 1);
+      if (gone && gone === x.pic) x.pic = x.p.find(Boolean) || gone;
+      keepEdit('Image removed.', '[data-done]');
+    });
     const readSaved = () => { try { return JSON.parse(localStorage.getItem(KEY())) || []; } catch { return []; } };
     const packed = (d) => d.map((part) => btoa(String.fromCharCode(...part))), unpacked = (d) => d.map((part) => Uint8Array.from(atob(part), (x) => x.charCodeAt(0)));
     // The teams a uniform can be saved for: the album's own, or every team when the album has all of them (or none listed).
@@ -330,7 +379,7 @@
       if (mode === 'uniform') return drawUniforms();
       const box = q('.fc-saved'), typed = q('[data-name]')?.value || '', to = saved.some((x) => x.name === q('[data-person]')?.value) ? q('[data-person]').value : '', can = marks.size && (app.staff() || q('[data-agree]').checked);
       box.hidden = !(saved.length || marks.size);
-      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved faces</span>${saved.map((x, i) => `<span class="fc-face${using.has(i) ? ' on' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" title="Look for ${esc(x.name)}"><img alt="" src="${esc(x.pic)}">${esc(x.name)} <small title="Faces saved for ${esc(x.name)}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${esc(x.name)}" title="Forget this face">×</button></span>`).join('')}` : '')
+      box.innerHTML = (saved.length ? `<span class="fc-lab">Saved faces</span>${saved.map((x, i) => `<span class="fc-face${using.has(i) ? ' on' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" title="Look for ${esc(x.name)}"><img alt="" src="${esc(x.pic)}">${esc(x.name)} <small title="Faces saved for ${esc(x.name)}">${x.d.length}</small></button>${chipEnd(i, esc(x.name), 'Forget this face')}</span>`).join('')}${editor()}` : '')
         + (marks.size ? `<form class="fc-new">${saved.length ? `<select data-person aria-label="Save this face to"><option value="">New person…</option>${saved.map((x) => `<option value="${esc(x.name)}"${x.name === to ? ' selected' : ''}>Add to ${esc(x.name)}</option>`).join('')}</select>` : ''}<input type="text" data-name maxlength="40" placeholder="Name of this person" aria-label="Name of this person" value="${esc(typed)}"${to ? ' hidden' : ''}><button type="submit" class="btn"${can ? '' : ' disabled title="Tick the confirmation first"'}>Save face</button></form>` : '');
       for (const x of box.querySelectorAll('button, input, select')) if (busy) x.disabled = true;
     }
@@ -344,7 +393,7 @@
       const list = saved.map((x, i) => [x, i]).filter(([x]) => offered(x));
       box.hidden = !(list.length || any);
       box.innerHTML = (list.length ? `<span class="fc-lab">Saved uniforms</span>${list.sort((a, b) => here(b[0]) - here(a[0]) || label(a[0]).localeCompare(label(b[0]))).map(([x, i]) => { const v = using.get(i), name = esc(label(x));
-        return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${name}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${name}`}"><img alt="" src="${esc(x.pic)}">${name} <small title="Uniforms saved for ${name}">${x.d.length}</small></button><button type="button" data-forget="${i}" aria-label="Forget ${name}" title="Forget these uniforms">×</button></span>`; }).join('')}` : '')
+        return `<span class="fc-face${v ? ' on' : v === false ? ' on other' : ''}"><button type="button" data-use="${i}" aria-pressed="${using.has(i)}" aria-label="${name}${v === false ? ', other team' : ''}" title="${v ? 'Click again to mark it as the other team' : v === false ? 'The other team: click to clear' : `Look for ${name}`}"><img alt="" src="${esc(x.pic)}">${name} <small title="Uniforms saved for ${name}">${x.d.length}</small></button>${chipEnd(i, name, 'Forget these uniforms')}</span>`; }).join('')}${list.some(([x]) => x === editing) ? editor() : ''}` : '')
         + (any ? `<form class="fc-new"><select data-for aria-label="Team this uniform belongs to"><option value="">Pick the team…</option>${teams.map((x) => { const n = savedFor(x, sport)?.d.length; return `<option value="${esc(x)}"${x === to ? ' selected' : ''}>${esc(x)}${n ? ` (${n} saved)` : ''}</option>`; }).join('')}</select><select data-sport="${esc(item.linkId)}" aria-label="Event type this uniform is for"><option value="">Pick the event type…</option>${sports().map((x) => `<option value="${esc(x)}"${same(x, sport) ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select><button type="submit" class="btn"${to && sport ? '' : ' disabled'}>Save uniform${[...marks.values()].filter(Boolean).length > 1 ? 's' : ''}</button></form>` : '');
       for (const x of box.querySelectorAll('button, select')) if (busy) x.disabled = true;
     }
@@ -357,13 +406,11 @@
       const pic = await picture.catch(() => null);
       if (!pic || !alive() || it !== item) return;
       if (!x) {
-        const f = picks[0], c = document.createElement('canvas'), W = pic.width, H = pic.height, side = Math.min(f.w * W * 1.1, f.h * H, W, H); c.width = c.height = 72;
-        c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, f.y * H)), side, side, 0, 0, 72, 72);
-        saved.push(x = { name: team, sport, pic: c.toDataURL('image/jpeg', 0.8), d: [] });
+        saved.push(x = { name: team, sport, pic: snap(picks[0], pic), d: [], p: [] });
       }
-      const all = [...x.d.map((v) => JSON.stringify(v))]; let n = 0;
-      for (const f of picks) { const v = JSON.stringify(packed(f.d)); if (!all.includes(v)) { all.push(v); n++; } } // the same player saved twice counts once
-      x.d = all.slice(-VIEWS.uniform).map((v) => JSON.parse(v));
+      const all = [...x.d.map((v) => JSON.stringify(v))], small = pics(x); let n = 0;
+      for (const f of picks) { const v = JSON.stringify(packed(f.d)); if (!all.includes(v)) { all.push(v); small.push(snap(f, pic)); n++; } } // the same player saved twice counts once
+      x.d = all.slice(-VIEWS.uniform).map((v) => JSON.parse(v)); x.p = small.slice(-VIEWS.uniform);
       if (!writeSaved()) { saved = readSaved(); using.clear(); return drawBoxes(); }
       drawSaved();
       app.notice(n ? `${label(x)}: ${x.d.length} uniform${x.d.length === 1 ? '' : 's'} saved on this device. Add the front, side and back, and the away uniform, from other photos.` : `Already saved for ${label(x)}.`);
@@ -374,7 +421,7 @@
       if (forget) {
         const i = Number(forget.dataset.forget);
         if (!confirm(mode === 'uniform' ? `Forget every uniform saved for ${label(saved[i])} on this device?` : `Forget ${saved[i].name} and every face saved for them on this device?`)) return;
-        saved.splice(i, 1); using.clear(); writeSaved();
+        saved.splice(i, 1); editing = null; using.clear(); writeSaved();
       } else if (mode === 'uniform') { const i = Number(use.dataset.use); if (!using.has(i)) using.set(i, true); else if (using.get(i)) using.set(i, false); else using.delete(i);
       } else { const i = Number(use.dataset.use); if (using.has(i)) using.delete(i); else using.set(i, true); marks.clear(); ask(); }
       drawBoxes(); if (use) q(`[data-use="${use.dataset.use}"]`)?.focus();
@@ -396,13 +443,9 @@
       const pic = await picture.catch(() => null);
       if (!pic || !alive()) return;
       const view = Array.from(f.d, (v) => Math.round(v * 1e4) / 1e4);
-      if (old) old.d = [...old.d, view].slice(-VIEWS.face);
-      else {
-        const c = document.createElement('canvas'), W = pic.width, H = pic.height, side = Math.min(Math.max(f.w * W, f.h * H) * 1.4, W, H); c.width = c.height = 72;
-        c.getContext('2d').drawImage(pic, Math.max(0, Math.min(W - side, (f.x + f.w / 2) * W - side / 2)), Math.max(0, Math.min(H - side, (f.y + f.h / 2) * H - side / 2)), side, side, 0, 0, 72, 72);
-        saved.push({ name, pic: c.toDataURL('image/jpeg', 0.8), d: [view] });
-      }
-      if (!writeSaved()) { saved = readSaved(); return drawSaved(); }
+      const small = snap(f, pic);
+      if (old) { old.p = [...pics(old), small].slice(-VIEWS.face); old.d = [...old.d, view].slice(-VIEWS.face); } else saved.push({ name, pic: small, d: [view], p: [small] });
+      if (!writeSaved()) { saved = readSaved(); editing = null; using.clear(); return drawSaved(); }
       q('[data-name]').value = ''; drawSaved();
       app.notice(old ? `Added to ${old.name}: ${old.d.length} face${old.d.length === 1 ? '' : 's'} saved. A few different angles make the search more reliable.` : `${name} is saved on this device. You can look for them in any album, and add more of their faces from other photos.`);
     });

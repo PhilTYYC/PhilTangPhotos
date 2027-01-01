@@ -34,7 +34,7 @@
   </script>
   <link rel="stylesheet" href="/vendor/flatpickr/flatpickr.min.css?v=1b34a42552" onerror="ptpRetry(this)">
   <link rel="stylesheet" href="/vendor/flatpickr/themes/dark.css?v=47798b76a3" onerror="ptpRetry(this)">
-  <link rel="stylesheet" href="/styles.css?v=8ef46a4128" onerror="ptpRetry(this)">
+  <link rel="stylesheet" href="/styles.css?v=c5a1b6e9b5" onerror="ptpRetry(this)">
 </head>
 <body class="admin-page">
   <header class="site-header">
@@ -306,6 +306,33 @@
             </tr></thead>
           <tbody id="tagRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
         </table>
+        </div>
+      </section>
+
+      <section class="card" id="logosCard" data-admin-only data-collapse="logos">
+        <div class="card-head" style="flex-wrap:wrap">
+          <button class="collapse-btn" type="button" data-collapse-btn aria-expanded="true" title="Hide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+          <h2 style="margin:0" data-collapse-title>Team logos <span id="logoTotal" style="color:var(--muted);font-weight:400"></span></h2>
+          <span style="flex:1"></span>
+          <button class="btn" type="button" id="refreshLogos">Refresh</button>
+        </div>
+        <div class="collapsible-body">
+        <p class="hint" style="margin:0 0 12px">Visitors can put these on their trading cards. A team can have more than one. They are kept in your Dropbox, in <b>Logos</b>, with a folder for each team, so you can also add files there yourself. PNG files with a see-through background look best.</p>
+        <div class="form-actions" style="margin:0 0 14px">
+          <select id="logoTeam" aria-label="Team" style="width:auto;min-width:0;max-width:100%;flex:0 1 300px"><option value="">Pick a team…</option></select>
+          <button class="btn primary" type="button" id="logoAdd" disabled>Add logos…</button><input type="file" id="logoFiles" accept="image/*" multiple hidden>
+          <span id="logoMsg" role="status"></span>
+        </div>
+        <ul class="sup-list tl-list" id="logoList"></ul>
+        <div class="pager" id="logoPager" hidden>
+          <label for="logoPageSize">Teams per page</label>
+          <select id="logoPageSize"><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select>
+          <span id="logoRange" class="hint" style="margin:0;flex:1" role="status"></span>
+          <button class="btn row-icon" type="button" id="logoPrev" title="Previous page" aria-label="Previous page">‹</button>
+          <button class="btn row-icon" type="button" id="logoNext" title="Next page" aria-label="Next page">›</button>
+        </div>
         </div>
       </section>
 
@@ -671,7 +698,7 @@
       applyVisitorCols();
       setupPwCard();
       const jobs = Object.entries(LOADERS).filter(([k]) => can(k)).map(([, f]) => f().catch((err) => console.warn(err)));
-      if (isAdminRole()) jobs.push(loadSupport().catch((err) => console.warn(err)), loadUsers(), loadNews().catch((err) => console.warn(err)));
+      if (isAdminRole()) jobs.push(loadLogos(), loadSupport().catch((err) => console.warn(err)), loadUsers(), loadNews().catch((err) => console.warn(err)));
       await Promise.all(jobs);
     }
 
@@ -1728,13 +1755,13 @@
 
     // ---------------- organizations to support (Marketplace) and sponsors: the same list and form, in two cards
     const supPic = (o) => (o.logo ? `<img src="${esc(o.logo)}" alt="">` : `<span aria-hidden="true">${esc([...o.name][0] || '')}</span>`);
-    // Made at most 400 pixels wide or tall here, as a PNG so a see-through background stays that way.
-    async function shrinkLogo(file) {
+    // Made at most 400 pixels wide or tall here (team logos 1000), as a PNG so a see-through background stays that way.
+    async function shrinkLogo(file, most = 400) {
       const url = URL.createObjectURL(file), img = new Image();
       try {
         img.src = url;
         await img.decode().catch(() => { throw new Error('This picture can\'t be opened. Try a PNG or JPEG.'); });
-        const w = img.naturalWidth || 400, h = img.naturalHeight || 400, k = Math.min(1, 400 / Math.max(w, h)), c = document.createElement('canvas');
+        const w = img.naturalWidth || 400, h = img.naturalHeight || 400, k = file.type === 'image/svg+xml' ? most / Math.max(w, h) : Math.min(1, most / Math.max(w, h)), c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
         const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
         return await new Promise((r) => c.toBlob(r, 'image/png'));
@@ -1808,6 +1835,67 @@
       });
       return draw;
     }
+    // ---------------- team logos (in Dropbox, src/logos.js)
+    let teamLogos = [], logoTeams = [], logoPage = 0, logoPageSize = 20;
+    try { const n = Number(localStorage.getItem('ptp_logo_page_size')); if ([10, 20, 50, 100].includes(n)) logoPageSize = n; } catch { /* private mode */ }
+    async function loadLogos() {
+      try { drawLogos(await api('GET', '/api/admin/team-logos')); say('logoMsg', '', true); } catch (err) { say('logoMsg', err.message, false); }
+    }
+    function drawLogos(d) {
+      teamLogos = d.logos; logoTeams = d.teams;
+      const was = $('logoTeam').value, n = d.logos.reduce((s, t) => s + t.logos.length, 0);
+      $('logoTeam').innerHTML = `<option value="">Pick a team…</option>${d.teams.map((t) => `<option value="${esc(t)}"${t === was ? ' selected' : ''}>${esc(t)}</option>`).join('')}`;
+      $('logoAdd').disabled = !$('logoTeam').value;
+      $('logoTotal').textContent = n ? `(${n})` : '';
+      drawLogoPage();
+    }
+    function drawLogoPage() {
+      const all = teamLogos.length, pages = Math.max(1, Math.ceil(all / logoPageSize)), start = (logoPage = Math.max(0, Math.min(logoPage, pages - 1))) * logoPageSize;
+      $('logoPager').hidden = !all; $('logoPageSize').value = String(logoPageSize);
+      $('logoRange').textContent = `${start + 1}–${Math.min(all, start + logoPageSize)} of ${all} · page ${logoPage + 1} of ${pages}`;
+      $('logoPrev').disabled = !logoPage; $('logoNext').disabled = logoPage >= pages - 1;
+      $('logoList').innerHTML = teamLogos.slice(start, start + logoPageSize).map((t, n) => [t, start + n]).map(([t, i]) => `<li><span class="sup-text"><b>${esc(t.team)}</b>${logoTeams.includes(t.team) ? '' : '<span class="hint">No album has a team with this name, so visitors only get it by typing it.</span>'}</span>
+        <span class="tl-pics">${t.logos.map((l, k) => `<span class="tl-pic"><img src="/api/team-logos/file?${esc(new URLSearchParams({ t: t.folder, n: l.name, v: l.v }))}" alt="${esc(l.name)}" title="${esc(l.name)}" loading="lazy"><button type="button" data-logo="${i},${k}" title="Delete this logo" aria-label="Delete ${esc(l.name)} of ${esc(t.team)}">×</button></span>`).join('')}</span></li>`).join('');
+    }
+    $('refreshLogos').addEventListener('click', loadLogos);
+    $('logoPrev').addEventListener('click', () => { logoPage--; drawLogoPage(); });
+    $('logoNext').addEventListener('click', () => { logoPage++; drawLogoPage(); });
+    $('logoPageSize').addEventListener('change', (e) => {
+      const first = logoPage * logoPageSize; // keep the top team on screen
+      logoPageSize = Number(e.target.value); logoPage = Math.floor(first / logoPageSize);
+      try { localStorage.setItem('ptp_logo_page_size', String(logoPageSize)); } catch { /* private mode */ }
+      drawLogoPage();
+    });
+    $('logoTeam').addEventListener('change', () => { $('logoAdd').disabled = !$('logoTeam').value; });
+    $('logoAdd').addEventListener('click', () => $('logoFiles').click());
+    $('logoFiles').addEventListener('change', async () => {
+      const files = [...$('logoFiles').files], team = $('logoTeam').value;
+      $('logoFiles').value = '';
+      if (!files.length || !team) return;
+      $('logoAdd').disabled = $('logoTeam').disabled = true;
+      let done = 0; const bad = [];
+      for (const f of files) {
+        say('logoMsg', `Saving ${done + bad.length + 1} of ${files.length}…`, true);
+        try {
+          const r = await fetch(`/api/admin/team-logos?${new URLSearchParams({ team, name: f.name })}`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: await shrinkLogo(f, 1000) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'It could not be saved.');
+          logoPage = Math.floor(Math.max(0, d.logos.findIndex((t) => t.team === team)) / logoPageSize); // the page the team is on
+          drawLogos(d); done++;
+        } catch (err) { bad.push(`${f.name}: ${err.message}`); }
+      }
+      $('logoTeam').disabled = false; $('logoAdd').disabled = !$('logoTeam').value;
+      say('logoMsg', bad.length ? `${done ? `Saved ${done} of ${files.length}. ` : ''}${bad.join(' ')}` : `Saved ${done} logo${done === 1 ? '' : 's'} for ${team}.`, !bad.length);
+    });
+    $('logoList').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-logo]');
+      if (!b) return;
+      const [i, k] = b.dataset.logo.split(',').map(Number), t = teamLogos[i], l = t.logos[k];
+      if (!confirm(`Delete ${l.name} of ${t.team} from your Dropbox? Dropbox keeps deleted files for a while, so you can get it back there.`)) return;
+      b.disabled = true;
+      try { drawLogos(await api('DELETE', '/api/admin/team-logos', { folder: t.folder, name: l.name })); say('logoMsg', 'Deleted.', true); } catch (err) { b.disabled = false; say('logoMsg', err.message, false); }
+    });
+
     const drawSupported = orgCard('sup', 'orgs'), drawSponsors = orgCard('spo', 'sponsors');
     async function loadSupport() { showSupport(await api('GET', '/api/admin/support')); }
     function showSupport(d) {
@@ -1827,7 +1915,7 @@
 
     // ---------------- visitors & activity
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', search: 'Searched albums', filter: 'Filtered albums', events_chosen: 'Chose their events', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started a payment', bought_downloads: 'Bought downloads', supported: 'Supported an organization', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection', alert_on: 'Turned on new album emails', alert_off: 'Turned off new album emails', news_on: 'Subscribed to news', news_off: 'Unsubscribed from news', terms_agreed: 'Agreed to the terms of use', puzzle_start: 'Opened a puzzle', puzzle_done: 'Finished a puzzle', puzzle_share: 'Shared a puzzle challenge' };
+    const ACTIONS = { verified: 'Verified email', open_album: 'Opened album', open_folder: 'Opened folder', view_photo: 'Viewed photo', play_video: 'Played video', open_file: 'Opened file', download: 'Downloaded', search: 'Searched albums', filter: 'Filtered albums', events_chosen: 'Chose their events', download_again: 'Downloaded again (already theirs, free)', manual_downloads: 'Downloads changed by admin', unlock_album: 'Unlocked album', subscribed: 'Subscribed', manual_subscription: 'Subscription changed by admin', checkout_started: 'Started a payment', bought_downloads: 'Bought downloads', supported: 'Supported an organization', help_message: 'Sent a help message', favorite_add: 'Added to favorites', favorite_remove: 'Removed from favorites', tag_add: 'Tagged team', tag_remove: 'Removed team tag', save_attempt: 'Tried to save photo', screenshot: 'Possible screenshot', slideshow: 'Played slide show', edit_preview: 'Saved an edited photo (preview size)', face_search: 'Searched for a person by face', uniform_search: 'Searched for a team by uniform', face_saved: 'Saved a face on their device', share_sent: 'Shared a collection', share_accepted: 'Accepted a shared collection', share_declined: 'Declined a shared collection', alert_on: 'Turned on new album emails', alert_off: 'Turned off new album emails', news_on: 'Subscribed to news', news_off: 'Unsubscribed from news', terms_agreed: 'Agreed to the terms of use', puzzle_start: 'Opened a puzzle', puzzle_done: 'Finished a puzzle', puzzle_share: 'Shared a puzzle challenge', card_open: 'Opened the card maker', card_save: 'Saved a trading card', card_share: 'Shared a trading card' };
     let activityEmail = '';
 
     // What a visitor's downloads cost them: unlimited, free by domain, or their credit balance.

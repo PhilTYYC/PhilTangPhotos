@@ -20,6 +20,7 @@ import * as previews from './previews.js';
 import { sendBackup, runScheduled, mailer } from './backup.js';
 import * as dbxBackup from './dropbox-backup.js';
 import setupAlerts, { albumAdded } from './alerts.js';
+import setupLogos from './logos.js';
 import setupMaker, { isReserved, isReservedName, previewPath, PREVIEW_DIR } from './maker.js';
 import setupFaces, { purgeFaces } from './faceprep.js';
 
@@ -1580,6 +1581,7 @@ async function readyPreview(c, link, p, size) {
 }
 setupMaker(app, { requireAdmin, requireDropbox, getLinks, linkById, inFolder, normPath, dbxRpc, dbxContent, isImage: (name) => IMAGE_EXT.test(name),
   onChange: () => noPreviews.clear() });
+setupLogos(app, { requireVisitor, requireAdmin, requireDropbox, dbxRpc, dbxContent, allTeams });
 setupFaces(app, { requireAdmin, requireDropbox, requireSearch: [requireVisitor, requirePremiumOrStaff, requireUnlocked, requireShown], getLinks, linkById, inFolder, normPath, dbxRpc,
   isImage: (name) => IMAGE_EXT.test(name), isHidden });
 
@@ -1682,7 +1684,7 @@ const MIME = {
 
 // The gallery noticed a visitor trying to save a photo, or what looks like a screenshot (a hint only: most screenshots
 // can't be seen by a web page). Recorded once per file, visitor and day; track() leaves admins out.
-const SIGNALS = { save: 'save_attempt', shot: 'screenshot' };
+const SIGNALS = { save: 'save_attempt', shot: 'screenshot', card_open: 'card_open', card_save: 'card_save', card_share: 'card_share' }; // card_…: trading cards (public/card.js)
 const SIGNALS_PER_DAY = 300; // per visitor and kind, so the log can't be flooded
 // The file a page's report is about, { link, p }, if this visitor can see it.
 async function reported(c, b) {
@@ -1745,7 +1747,7 @@ app.get('/api/dropbox/file', requireVisitor, requireUnlocked, requireShown, requ
   const upstream = await dbxContent(c.env, 'files/download', { path: inFolder(link, p) }, range ? { Range: range } : {});
   if (isOriginal && upstream.ok) { // only once Dropbox is actually sending it
     const how = await credits.chargeDownload(c, link, p, check.mode);
-    if (download) track(c, how === 'again' ? 'download_again' : 'download', link, p, '', c.req.query('edited') ? 'edited' : '');
+    if (download) track(c, how === 'again' ? 'download_again' : 'download', link, p, '', c.req.query('edited') === 'card' ? 'trading card' : c.req.query('edited') ? 'edited' : '');
   }
 
   let name = p.split('/').pop();

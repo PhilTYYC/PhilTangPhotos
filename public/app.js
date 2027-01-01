@@ -1140,6 +1140,22 @@
     log: (what, b) => fetch('/api/puzzle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what, ...b }), keepalive: true }).catch(() => {}) }); // the photo on screen as a jigsaw puzzle (public/puzzle.js)
   const openPuzzle = (dare) => { const img = $('lbStage').querySelector('img'), item = mediaItems[lbIndex]; if (img && item) puzzle?.open(img, { item, ...target(item.path) }, dare); };
   $('lbPuzzle').addEventListener('click', () => openPuzzle());
+  // the photo on screen as a trading card (public/card.js)
+  let cardItem = null;
+  const card = window.PtpCard?.create({ notice: (t) => notice(t), unmarked: () => unmarked(), downloaded: () => refreshCredits(), log: (kind) => signal(kind, cardItem?.path), who: () => $('visitorEmail').textContent || 'admin',
+    allowed: (it, free) => (free ? mayDownload() : guardDownload(cardItem.path)),
+    cost: async () => {
+      if (credits.mode !== 'credits') return '';
+      const c = await (await fetch(checkUrl(cardItem.path))).json();
+      return c.owned ? 'You already have this photo, so saving the card is free.' : c.allowed ? `Saving uses 1 of your ${c.balance} downloads. After that, more cards of this photo are free.` : 'Saving a card uses 1 download, and you have none left. You can buy more when you save.';
+    } });
+  $('lbCard').addEventListener('click', () => {
+    const item = mediaItems[lbIndex];
+    if (!item || !card) return;
+    const t = target(item.path), link = links.find((l) => l.id === t.id), tagged = fileTags?.key === favKey(item) ? (fileTags.tags || []).map((x) => x.team) : [], teams = [...new Set([...tagged, ...albumRealTeams(link)])];
+    cardItem = item;
+    card.open({ id: t.id, path: t.path, name: item.name, rev: item.rev || '', teams, team: tagged.length === 1 ? tagged[0] : teams.length === 1 ? teams[0] : '', year: (link?.date || '').slice(0, 4), sport: (link?.eventType || '').trim() });
+  });
   $('lbMake').addEventListener('click', () => { const item = mediaItems[lbIndex]; if (!item) return; const t = target(item.path); premiumUi?.openWallpaper?.({ ...item, linkId: t.id, path: t.path }); });
 
   // ------------------------------------------------------------ favorites
@@ -1849,6 +1865,7 @@
     $('lbEdit').title = item.kind === 'video' ? 'Trim, slow down or save a frame' : 'Edit and download';
     $('lbEdit').setAttribute('aria-label', $('lbEdit').title);
     $('lbPuzzle').hidden = item.kind !== 'image' || !window.PtpPuzzle;
+    $('lbCard').hidden = item.kind !== 'image' || !card;
     $('lbMake').hidden = !premiumUi || item.kind !== 'image';
     $('lbFace').hidden = !(canTagUser || premiumUi) || item.kind !== 'image';
     $('lbDownload').href = apiUrl('file', { path: item.path, download: '1' });
@@ -2725,7 +2742,7 @@
     paintLatest();
     updatePaneBar();
   }
-  window.addEventListener('popstate', () => { if (puzzle?.onPop()) return; if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
+  window.addEventListener('popstate', () => { if (puzzle?.onPop() || card?.onPop()) return; if (premiumUi?.onPop()) return; if (links.length && alertsFromHash()) return; if (links.length) openFromHash(); });
 
   // ------------------------------------------------------------ email gate
   const gate = $('gate');
