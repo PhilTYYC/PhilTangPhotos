@@ -23,15 +23,16 @@
   // ---- picks: { events: ['Rugby'], cats: { Rugby: ['Womens'] }, teams: { Rugby: ['Saracens'] } }; null until chosen or skipped
   const KEY = 'ptp_new_picks';
   let picks = null, at = ''; // at: the address the screen was drawn for
-  // Keeps what still exists. Teams are those of the chosen categories, so a pick never ends up without albums.
+  // Keeps what still exists. Categories are those of the chosen teams, so a pick never ends up without albums.
+  const ofTeams = (list, teams) => (teams.length ? list.filter((l) => teamsOf(l).some((t) => teams.includes(t))) : list);
   function tidy(p) {
     if (!p || !Array.isArray(p.events)) return null;
     const out = { events: eventNames().filter((e) => p.events.includes(e)), cats: {}, teams: {} };
     for (const e of out.events) {
-      const list = inEvent(e), cats = countBy(list, (l) => [catOf(l)]);
-      out.cats[e] = [].concat(p.cats?.[e] || []).filter((c) => cats.has(c));
-      const teams = countBy(list.filter((l) => !out.cats[e].length || out.cats[e].includes(catOf(l))), teamsOf);
+      const list = inEvent(e), teams = countBy(list, teamsOf);
       out.teams[e] = [].concat(p.teams?.[e] || []).filter((t) => teams.has(t));
+      const cats = countBy(ofTeams(list, out.teams[e]), (l) => [catOf(l)]);
+      out.cats[e] = [].concat(p.cats?.[e] || []).filter((c) => cats.has(c));
     }
     return out;
   }
@@ -337,7 +338,7 @@
     if (e.target.closest('[data-clear]')) { change(noFilters()); drawPanel(); }
   });
 
-  // ---- choosing: first the events, then (if wanted) categories and teams of each
+  // ---- choosing: first the events, then (if wanted) teams and categories of each
   let draft = null, cancelTo = ''; // cancelTo: where Cancel goes, the settings or the main screen
   const option = (name, value, n, on) => `<label class="nu-opt"><input type="checkbox" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}><span>${esc(value)}<small>${name === 'event' ? albums(n) : n}</small></span></label>`;
   function chooseEvents() {
@@ -356,26 +357,53 @@
   function refine() {
     if (!draft?.events.length) { draft = picks?.events.length ? structuredClone(picks) : null; if (!draft) return location.replace('#choose'); }
     draft = tidy(draft);
-    show(`<form class="nu-choose"><h2>Narrow it down, if you like</h2><p class="nu-note">Choose categories or teams to see only those under your events. Leave an event as it is to see all of it.</p>
+    show(`<form class="nu-choose"><h2>Narrow it down, if you like</h2><p class="nu-note">Choose teams or categories to see only those under your events. Leave an event as it is to see all of it.</p>
+      ${draft.events.some((ev) => countBy(inEvent(ev), teamsOf).size > 1) ? '<input type="search" class="nu-find" placeholder="Search teams" aria-label="Search teams" autocomplete="off" enterkeyhint="search">' : ''}
+      <p class="nu-note" data-none role="status"></p>
       ${draft.events.map((ev, i) => `<section class="nu-ref" data-i="${i}"></section>`).join('')}
       <div class="nu-foot"><a class="btn" href="#choose">Back</a><span class="sp"></span><button type="submit" class="btn primary">Show my albums</button></div></form>`, { title: 'Choose your events' });
     const form = main.querySelector('form');
     const draw = (box) => {
-      const ev = draft.events[box.dataset.i], list = inEvent(ev), cats = countBy(list, (l) => [catOf(l)]), n = picked(draft, ev).length;
-      const teams = countBy(list.filter((l) => !draft.cats[ev].length || draft.cats[ev].includes(catOf(l))), teamsOf);
-      const wasOpen = box.querySelector('details')?.open ?? draft.teams[ev].length > 0;
+      const ev = draft.events[box.dataset.i], list = inEvent(ev), teams = countBy(list, teamsOf), cats = countBy(ofTeams(list, draft.teams[ev]), (l) => [catOf(l)]), n = picked(draft, ev).length;
+      const wasOpen = (name) => { const d = box.querySelector(`[data-list=${name}]`); return d?.dataset.was ? d.dataset.was === 'yes' : d?.open; };
+      // A list to open and close. It stays as the visitor left it; at first the teams are open, and the categories only with one chosen.
+      const section = (name, label, all, on, open) => `<details data-list="${name}"${wasOpen(name) ?? open ? ' open' : ''}><summary>${label} (${all.size})${on.length ? `, ${on.length} chosen` : ''}</summary><fieldset class="nu-opts" aria-label="${label} in ${esc(ev)}">${names(all).map((v) => option(name, v, all.get(v), on.includes(v))).join('')}</fieldset></details>`;
       const names = (m) => [...m.keys()].sort(collator.compare);
       box.innerHTML = `<h3>${esc(ev)}<small role="status">${n === list.length ? `all ${albums(n)}` : `${n} of ${albums(list.length)}`}</small></h3>
-        ${cats.size > 1 ? `<fieldset class="nu-opts"><legend>Category</legend>${names(cats).map((c) => option('cat', c, cats.get(c), draft.cats[ev].includes(c))).join('')}</fieldset>` : ''}
-        ${teams.size > 1 ? `<details${wasOpen ? ' open' : ''}><summary>Teams (${teams.size})${draft.teams[ev].length ? `, ${draft.teams[ev].length} chosen` : ''}</summary><fieldset class="nu-opts" aria-label="Teams in ${esc(ev)}">${names(teams).map((t) => option('team', t, teams.get(t), draft.teams[ev].includes(t))).join('')}</fieldset></details>` : ''}
+        ${teams.size > 1 ? section('team', 'Teams', teams, draft.teams[ev], true) : ''}
+        ${cats.size > 1 || draft.cats[ev].length ? section('cat', 'Categories', cats, draft.cats[ev], draft.cats[ev].length > 0) : ''}
         ${cats.size < 2 && teams.size < 2 ? '<p class="nu-note" style="margin:0">Nothing to narrow down here.</p>' : ''}`;
     };
     const boxes = [...form.querySelectorAll('.nu-ref')];
     boxes.forEach(draw);
+    // The search, over the teams of every event. Ticked ones stay in sight, and events without a match step aside.
+    const search = form.querySelector('.nu-find');
+    const find = () => {
+      if (!search) return;
+      const words = plain(search.value).split(/\s+/).filter(Boolean);
+      let found = !words.length;
+      for (const box of boxes) {
+        const d = box.querySelector('[data-list=team]');
+        let any = false;
+        for (const o of d?.querySelectorAll('.nu-opt') || []) {
+          const i = o.firstElementChild, hit = !words.length || words.some((w) => plain(i.value).includes(w)); // any of the words, to find several teams at once
+          o.hidden = !hit && !i.checked;
+          any ||= !o.hidden; found ||= hit;
+        }
+        if (d && words.length) { d.dataset.was ||= d.open ? 'yes' : 'no'; d.open = true; } // open while searching, then as it was
+        else if (d?.dataset.was) { d.open = d.dataset.was === 'yes'; delete d.dataset.was; }
+        box.hidden = words.length > 0 && !any;
+      }
+      form.querySelector('[data-none]').textContent = found ? '' : 'No teams match.';
+    };
+    search?.addEventListener('input', find);
+    search?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search.blur(); } }); // puts the phone's keyboard away, and doesn't save
     form.addEventListener('change', (e) => {
-      const box = e.target.closest('.nu-ref'), ev = draft.events[box.dataset.i], { name, value, checked } = e.target, key = name === 'cat' ? 'cats' : 'teams';
+      const box = e.target.closest('.nu-ref');
+      if (!box) return; // the search
+      const ev = draft.events[box.dataset.i], { name, value, checked } = e.target, key = name === 'cat' ? 'cats' : 'teams';
       draft[key][ev] = draft[key][ev].filter((v) => v !== value).concat(checked ? value : []);
-      draft = tidy(draft); draw(box);
+      draft = tidy(draft); draw(box); find();
       [...box.querySelectorAll(`input[name="${name}"]`)].find((i) => i.value === value)?.focus({ preventScroll: true });
     });
     form.addEventListener('submit', (e) => { e.preventDefault(); save(); });

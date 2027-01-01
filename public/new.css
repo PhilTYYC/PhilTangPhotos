@@ -118,10 +118,12 @@ html:has(.nu-panel[open]) { overflow: hidden; }
 .nu-opts.big { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .nu-opts.big span { flex: 1; padding: 16px; font-size: 16px; font-weight: 600; }
 .nu-opts.big small { display: block; margin: 3px 0 0; font-weight: 400; }
+.nu-choose [data-none]:empty { display: none; }
+.nu-find { display: block; width: 100%; margin: 18px 0; box-sizing: border-box; padding: 12px 16px; font: inherit; font-size: 16px; color: var(--text); border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel-2); outline: none; } .nu-find:focus { border-color: var(--accent); }
 .nu-ref { border-top: 1px solid var(--line); padding: 20px 0; }
 .nu-ref h3 { margin: 0 0 14px; font-size: 18px; color: var(--text); }
 .nu-ref h3 small { font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 8px; }
-.nu-ref .nu-opts + .nu-opts, .nu-ref details { margin-top: 20px; }
+.nu-ref details + details { margin-top: 20px; }
 .nu-ref summary { cursor: pointer; font-size: 14px; color: var(--muted); margin-bottom: 12px; padding: 4px 0; }
 .nu-foot { position: sticky; bottom: var(--new-bar, 0px); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--bg); padding: 14px 0; margin-top: 24px; border-top: 1px solid var(--line); }
 .nu-foot .sp { flex: 1; }

@@ -26,7 +26,7 @@ export const DEFAULT_HOWTO = `
 
 <h2>Finding photos</h2>
 <h3>Choose your events</h3>
-<p>The first time, pick the events you like, such as rugby or wrestling, or press <b>Skip</b>. Those you pick come first on the main screen, in large tiles. On the next screen you can narrow them to the categories or teams you follow.</p>
+<p>The first time, pick the events you like, such as rugby or wrestling, or press <b>Skip</b>. Those you pick come first on the main screen, in large tiles. On the next screen you can narrow them to the teams or categories you follow. The search bar at the top finds teams in all the events you picked. Type several words to see the teams that match any of them: <b>saracens hornets</b>.</p>
 <p>When you have narrowed an event, it opens with <b>My picks</b>. Press <b>All</b> beside it to see every album of that event. To change your choices later, press the settings button (the gear), then <b>Change my events</b>. They are kept on that device, so choose them again on your other devices.</p>
 <h3>Browse the albums</h3>
 <p>Press an event to see its albums, newest first, then press an album. Folders inside an album open the same way. The newest albums from your events are under <b>Latest albums</b> on the main screen. If you haven't chosen any events, it shows the newest of all.</p>
@@ -103,7 +103,7 @@ export const DEFAULT_HOWTO = `
 <li>For new albums, tick <b>Please send me emails when new albums are added in my events</b>, just below <b>Change my events</b>. If you haven't chosen any events yet, choose those first.</li>
 <li>For general announcements, tick <b>Email me news and announcements</b>.</li>
 </ol>
-<p>You hear about the same albums you see under <b>My picks</b>. If you narrowed an event to some categories or teams, only those count. When you change your events, the emails follow.</p>
+<p>You hear about the same albums you see under <b>My picks</b>. If you narrowed an event to some teams or categories, only those count. When you change your events, the emails follow.</p>
 <h3>Stop the emails</h3>
 <p>Clear the box again. Every email also has a link that turns them off.</p>
 
