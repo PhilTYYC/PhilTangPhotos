@@ -1684,17 +1684,38 @@ const MIME = {
 // can't be seen by a web page). Recorded once per file, visitor and day; track() leaves admins out.
 const SIGNALS = { save: 'save_attempt', shot: 'screenshot' };
 const SIGNALS_PER_DAY = 300; // per visitor and kind, so the log can't be flooded
+// The file a page's report is about, { link, p }, if this visitor can see it.
+async function reported(c, b) {
+  const link = (await getLinks(c)).find((l) => l.id === b.id);
+  let p;
+  try { p = normPath(typeof b.path === 'string' ? b.path.slice(0, 1000) : ''); } catch { return null; }
+  return link && isUnlocked(c, link) && !isHidden(link, p) ? { link, p } : null;
+}
 app.post('/api/signal', requireVisitor, wrap(async (c) => {
   const b = await body(c);
   const type = Object.hasOwn(SIGNALS, b.kind) ? SIGNALS[b.kind] : '';
-  const link = (await getLinks(c)).find((l) => l.id === b.id);
-  let p;
-  try { p = normPath(typeof b.path === 'string' ? b.path.slice(0, 1000) : ''); } catch { return c.json({ error: 'Bad request.' }, 400); }
-  if (!type || !link || !isUnlocked(c, link) || isHidden(link, p)) return c.json({ error: 'Bad request.' }, 400);
+  const { link, p } = (await reported(c, b)) || {};
+  if (!type || !link) return c.json({ error: 'Bad request.' }, 400);
   if (c.get('isAdmin')) return c.json({ ok: true });
   const seen = await c.env.DB.prepare('SELECT COUNT(*) AS n, SUM(link_id = ?4 AND path = ?5) AS same FROM activity WHERE email = ?1 AND type = ?2 AND t >= ?3')
     .bind(c.get('visitor'), type, periodStart(Date.now(), 'day'), link.id, p).first();
   if (!seen?.same && (seen?.n || 0) < SIGNALS_PER_DAY) track(c, type, link, p);
+  return c.json({ ok: true });
+}));
+
+// Puzzles (public/puzzle.js) in the activity log: opened, finished with the time, and sent to someone as a challenge.
+const PUZZLES = { start: 'puzzle_start', done: 'puzzle_done', share: 'puzzle_share' };
+app.post('/api/puzzle', requireVisitor, wrap(async (c) => {
+  const b = await body(c), type = Object.hasOwn(PUZZLES, b.what) ? PUZZLES[b.what] : '';
+  const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+  const { link, p } = (await reported(c, b)) || {};
+  if (!type || !link || !p || !whole(b.n, 100) || b.n < 2 || !whole(b.beat ?? 0, 1e6) || (b.what !== 'start' && !whole(b.s, 1e6))) return c.json({ error: 'Bad request.' }, 400);
+  if (c.get('isAdmin')) return c.json({ ok: true });
+  const seen = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM activity WHERE email = ?1 AND type = ?2 AND t >= ?3').bind(c.get('visitor'), type, periodStart(Date.now(), 'day')).first();
+  const two = (n) => String(n).padStart(2, '0'), clock = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ':' + two(s % 60);
+  const text = [`${b.n} pieces${b.what === 'start' ? '' : ` in ${clock(b.s)}`}`, b.beat && b.what === 'start' ? `challenged to beat ${clock(b.beat)}` : '',
+    b.beat && b.what === 'done' ? `${b.s < b.beat ? 'beat' : b.s === b.beat ? 'tied with' : 'did not beat'} the challenge of ${clock(b.beat)}` : ''].filter(Boolean).join(', ');
+  if ((seen?.n || 0) < SIGNALS_PER_DAY) track(c, type, link, p, '', text);
   return c.json({ ok: true });
 }));
 

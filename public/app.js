@@ -346,6 +346,7 @@
     else history.replaceState(null, '', hash);
   }
   let lbPushed = false; // the open photo added a history step (so closing it = going Back)
+  let pendingDare = null; // from a puzzle challenge's link: { file, n: pieces, t: seconds to beat }
   let pendingFile = ''; // file to open once its folder has loaded (from a link to a photo)
 
   function openLink(link, path = '', file = '', push = false) {
@@ -1135,8 +1136,10 @@
     findUi().open({ linkId: t.id, path: t.path, name: item.name, rev: item.rev || '' });
   });
   let facesUi = null;
-  const puzzle = window.PtpPuzzle?.create({ notice: (t) => notice(t) }); // the photo on screen as a jigsaw puzzle (public/puzzle.js)
-  $('lbPuzzle').addEventListener('click', () => { const img = $('lbStage').querySelector('img'); if (img) puzzle?.open(img); });
+  const puzzle = window.PtpPuzzle?.create({ notice: (t) => notice(t), urlOf: (item) => photoUrl(item),
+    log: (what, b) => fetch('/api/puzzle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what, ...b }), keepalive: true }).catch(() => {}) }); // the photo on screen as a jigsaw puzzle (public/puzzle.js)
+  const openPuzzle = (dare) => { const img = $('lbStage').querySelector('img'), item = mediaItems[lbIndex]; if (img && item) puzzle?.open(img, { item, ...target(item.path) }, dare); };
+  $('lbPuzzle').addEventListener('click', () => openPuzzle());
   $('lbMake').addEventListener('click', () => { const item = mediaItems[lbIndex]; if (!item) return; const t = target(item.path); premiumUi?.openWallpaper?.({ ...item, linkId: t.id, path: t.path }); });
 
   // ------------------------------------------------------------ favorites
@@ -1861,6 +1864,7 @@
       if (inFav()) setFavHash(item.path, addStep); else setHash(current.link, current.path, item.path, addStep);
       if (addStep) lbPushed = true;
     }
+    if (pendingDare && item.kind === 'image' && item.path.toLowerCase() === pendingDare.file) { const dare = pendingDare; pendingDare = null; openPuzzle(dare); }
     // Warm the next image.
     const next = mediaItems[(i + 1) % mediaItems.length];
     if (next && next.kind === 'image') new Image().src = apiUrl('thumb', { path: next.path, size: 'w2048h1536', v: next.rev || '', pre: '1', ...unmarked() }); // warms the server cache; not counted as a view
@@ -1892,10 +1896,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
   }
-  $('lbShare').addEventListener('click', async () => {
-    const item = mediaItems[lbIndex];
+  // The address of the photo on screen.
+  function photoUrl(item) {
     let url = `${location.origin}/view${location.hash}`;
-    if (inFav() && item) { // share the photo in its own album
+    if (inFav() && item) { // the photo in its own album
       const f = favRef.get(item.path);
       const q = new URLSearchParams({ a: f.linkId });
       const folder = f.path.slice(0, f.path.lastIndexOf('/'));
@@ -1903,6 +1907,10 @@
       q.set('f', f.path);
       url = `${location.origin}/view#${q}`;
     }
+    return url;
+  }
+  $('lbShare').addEventListener('click', async () => {
+    const item = mediaItems[lbIndex], url = photoUrl(item);
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       try { await navigator.share({ title: item ? item.name : document.title, url }); } catch { /* cancelled */ }
       return;
@@ -2667,6 +2675,7 @@
     const link = links.find((l) => l.id === h.get('a'));
     if (!link) return showHome();
     const path = h.get('p') || '', file = h.get('f') || '';
+    pendingDare = file && h.has('pz') ? { file: file.toLowerCase(), n: Number(h.get('pz')), t: Number(h.get('t')) } : null;
     const sameFolder = current && current.link.id === link.id && current.path === path;
     if (sameFolder && file && mediaItems.length) {
       const i = mediaItems.findIndex((m) => m.path.toLowerCase() === file.toLowerCase());

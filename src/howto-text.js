@@ -52,6 +52,7 @@ export const DEFAULT_HOWTO = `
 <h3>Make a puzzle of a photo</h3>
 <p>Open a photo and press the puzzle piece button. Drag each piece onto the picture frame in the middle. It snaps in when it is close to its place. There are up to 20 pieces on a phone and up to 100 on a computer; choose fewer at the top for an easier puzzle.</p>
 <p>Press the eye to see the picture faintly behind the pieces, or the round arrow to start over. If you close a puzzle before it is done, it is still there when you open it again on the same photo, until you leave the page or start another one.</p>
+<p>When you finish, press <b>Challenge a friend</b> to send your time with a link that opens the same puzzle. Their clock starts when they press <b>Start</b>. They sign in with their own email, and a photo in a locked album still needs that album's password. A challenge with more than 20 pieces has to be taken on a computer.</p>
 
 <h2>Downloading</h2>
 <h3>Download a photo or video</h3>

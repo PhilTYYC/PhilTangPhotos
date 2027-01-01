@@ -114,7 +114,7 @@ The main screen also has the four latest albums of the visitor's events (of all 
 
 ## Puzzle
 
-The puzzle button in the photo viewer (every visitor, photos only) turns the preview that is already on screen into a jigsaw puzzle, `public/puzzle.js`: up to 20 pieces on phones and 100 on larger screens, the picture at 75% in the middle and the pieces around it. It runs in the browser only, uses no extra image requests, and keeps the watermark where the preview has it.
+The puzzle button in the photo viewer (every visitor, photos only) turns the preview that is already on screen into a jigsaw puzzle, `public/puzzle.js`: up to 20 pieces on phones and 100 on larger screens, the picture at 75% in the middle and the pieces around it. It runs in the browser only, uses no extra image requests, and keeps the watermark where the preview has it. **Challenge a friend** makes a photo link with `pz` (pieces) and `t` (seconds to beat), which opens the puzzle and waits for Start; the numbers come from the sender's browser, so they can be made up. Opening, finishing and sharing are in the activity log (`/api/puzzle`).
 
 ## Prepare photo search
 

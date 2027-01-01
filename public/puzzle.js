@@ -1,7 +1,7 @@
 /* Phil Tang Photos: the open photo as a jigsaw puzzle. The picture lies in the middle at 75% of the room there is, and the
    pieces start around it; one dropped near its place snaps in. Everything happens on this device, with the picture that is
    already on screen. A puzzle that was closed halfway goes on when the same photo's puzzle is opened again. */
-window.PtpPuzzle = { create({ notice }) {
+window.PtpPuzzle = { create({ notice, log, urlOf }) {
   const SIZE = 0.75, small = () => Math.min(innerWidth, innerHeight) < 600;
   const counts = () => (small() ? [6, 12, 20] : [12, 24, 50, 100]);
   const icon = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -10,6 +10,8 @@ window.PtpPuzzle = { create({ notice }) {
   let game = null; // { key, cols, rows, across, down (the edges), pieces, peek, ms, done }. Loose pieces are at x, y: where their middle is, as parts of the room
   let L = null;    // sizes for the room there is now: { W, H, dpr, bx, by, bw, bh, pw, ph, m }
   let base = null; // the board with the pieces that are in place
+  let photo = null; // { item: app.js's, id, path }
+  let dare = null;  // someone's time to beat, from their link: { n: pieces, t: seconds }. It counts while that many pieces are chosen
   let drag = null, moves = [], bits = [], frame = 0, since = 0;
   const q = (s) => d.querySelector(s), still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * L.dpr)); c.height = Math.max(1, Math.round(h * L.dpr)); const x = c.getContext('2d'); x.scale(L.dpr, L.dpr); return [c, x]; };
@@ -176,8 +178,11 @@ window.PtpPuzzle = { create({ notice }) {
 
   // ---- the end
   const clock = (ms) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), two = (n) => String(n).padStart(2, '0'); return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`; };
+  const secs = () => Math.round(game.ms / 1000), toBeat = () => (dare && dare.n === game.n ? dare.t : 0);
+  const tell = (what) => log(what, { id: photo.id, path: photo.path, n: game.n, ...(what === 'start' ? {} : { s: secs() }), beat: toBeat() });
   function finish() {
-    paintBase(); paintBar(); q('[data-new]').focus({ preventScroll: true });
+    tell('done');
+    paintBase(); paintBar(); q('[data-dare]').focus({ preventScroll: true });
     if (!still()) bits = Array.from({ length: small() ? 70 : 150 }, () => ({ x: Math.random() * L.W, y: -20 - Math.random() * L.H * 0.5, v: 60 + Math.random() * 120, h: (Math.random() - 0.5) * 80, a: Math.random() * 6, spin: (Math.random() - 0.5) * 9, color: ['#d9a04e', '#f4f1ea', '#e4574c', '#5aa9e6', '#7bc86c'][Math.floor(Math.random() * 5)] }));
     ask();
   }
@@ -186,8 +191,19 @@ window.PtpPuzzle = { create({ notice }) {
     q('[data-say]').textContent = `${k} of ${n} in place`;
     q('select').innerHTML = [...new Set([...counts(), n])].sort((a, b) => a - b).map((c) => `<option value="${c}"${c === n ? ' selected' : ''}>${c} pieces</option>`).join('');
     q('[data-peek]').setAttribute('aria-pressed', String(game.peek)); q('[data-peek]').hidden = game.done;
-    q('.pz-end').hidden = !over;
-    if (over) q('.pz-end b').textContent = `You did it! ${n} pieces in ${clock(game.ms)}.`;
+    q('.pz-end').hidden = !over; q('.pz-dare').hidden = true; d.classList.remove('waiting');
+    if (!over) return;
+    const t = toBeat(), mine = `${n} pieces in ${clock(game.ms)}`, was = `The time to beat was ${clock(t * 1000)}.`;
+    q('.pz-end b').textContent = !t ? `You did it! ${mine}.` : secs() < t ? `You won the challenge! ${mine}. ${was}` : secs() === t ? `It's a tie! ${mine}.` : `You finished ${mine}. ${was}`;
+  }
+  // A link to this puzzle with the time to beat: the phone's share sheet, or copied.
+  async function challenge() {
+    const text = `I finished this ${game.n}-piece photo puzzle in ${clock(game.ms)}. Can you beat my time?`, url = `${urlOf(photo.item)}&${new URLSearchParams({ pz: game.n, t: Math.max(1, secs()) })}`;
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: 'Photo puzzle challenge', text, url }); tell('share'); return; } catch (e) { if (e.name === 'AbortError') return; } // closed without sharing
+    }
+    try { await navigator.clipboard.writeText(`${text}\n${url}`); notice('Challenge copied. Paste it into a message to a friend.'); tell('share'); }
+    catch { prompt('Copy this challenge:', `${text} ${url}`); tell('share'); }
   }
   const sure = (what) => game.done || game.pieces.filter((p) => p.in).length < 3 || confirm(what);
 
@@ -202,7 +218,8 @@ window.PtpPuzzle = { create({ notice }) {
         <button type="button" class="btn icon-btn" data-again aria-label="Start over" title="Start over">${icon('<path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5"/><path d="M4 4v4.5h4.5"/>')}</button>
         <button type="button" class="btn icon-btn" data-x aria-label="Close the puzzle" title="Close the puzzle">${icon('<path d="M6 6l12 12"/><path d="M18 6 6 18"/>')}</button></div>
       <div class="pz-room"><canvas aria-label="Puzzle pieces. Drag each one to its place in the picture."></canvas>
-        <div class="pz-end" role="status" hidden><b></b><button type="button" class="btn primary" data-new>Play again</button><button type="button" class="btn" data-x>Close</button></div></div>`;
+        <div class="pz-end" role="status" hidden><b></b><button type="button" class="btn primary" data-dare>Challenge a friend</button><button type="button" class="btn" data-new>Play again</button><button type="button" class="btn" data-x>Close</button></div>
+        <div class="pz-end pz-dare" hidden><b>You've been challenged!</b><p></p><button type="button" class="btn primary" data-go>Start</button><button type="button" class="btn" data-x>Not now</button></div></div>`;
     document.body.append(d);
     cv = q('canvas'); g = cv.getContext('2d');
     cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
@@ -211,6 +228,8 @@ window.PtpPuzzle = { create({ notice }) {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.matches('[data-x]')) close();
+      else if (b.matches('[data-dare]')) challenge();
+      else if (b.matches('[data-go]')) { deal(dare && counts().at(-1) >= dare.n ? dare.n : counts().at(-1)); tell('start'); q('[data-peek]').focus({ preventScroll: true }); }
       else if (b.matches('[data-peek]')) { game.peek = !game.peek; paintBase(); paintBar(); ask(); }
       else if (b.matches('[data-new]') || sure('Start over? The pieces you placed will be mixed again.')) deal(game.n);
     });
@@ -226,15 +245,26 @@ window.PtpPuzzle = { create({ notice }) {
     }).observe(cv);
     document.addEventListener('visibilitychange', () => { if (!shown || !game || game.done) return; if (document.hidden) { game.ms += Date.now() - since; } else since = Date.now(); }); // the clock stops
   }
-  async function open(img) {
+  // of: { item, id, path } of the photo; by: { n, t } from a challenge link, which waits for Start so that the clock is fair.
+  async function open(img, of, by = null) {
     if (shown) return;
-    if (!img.complete || !img.naturalWidth) { try { await img.decode(); } catch { return notice('Wait until the photo has loaded, then try again.'); } }
+    if (by && !(Number.isInteger(by.t) && by.t > 0 && by.t < 1e6 && [6, 12, 20, 24, 50, 100].includes(by.n))) by = null;
+    if (!img.complete || !img.naturalWidth) { try { await new Promise((ok, no) => { img.addEventListener('load', ok, { once: true }); setTimeout(no, 60000); }); } catch { return notice('Wait until the photo has loaded, then try again.'); } }
     if (!img.isConnected || shown) return; // another photo was opened meanwhile
     if (!d) build();
-    pic = img; back = document.activeElement; shown = true; d.hidden = false;
+    photo = of; pic = img; back = document.activeElement; shown = true; d.hidden = false;
     document.getElementById('lightbox').inert = true;
     history.pushState(null, '', location.href); // Back closes the puzzle, not the photo
-    if (game?.key === pic.src && !game.done) { since = Date.now(); bits = []; refit(); } else deal(counts().at(-1));
+    if (by) {
+      dare = by; game = null;
+      d.classList.add('waiting'); q('[data-say]').textContent = ''; q('.pz-end').hidden = true; q('.pz-dare').hidden = false;
+      q('.pz-dare p').textContent = counts().at(-1) >= by.n ? `Solve this ${by.n}-piece puzzle in less than ${clock(by.t * 1000)}. The clock starts when you press Start.`
+        : `It has ${by.n} pieces, which is too many for a phone. Open the link on a computer to take the challenge, or play with ${counts().at(-1)} pieces here.`;
+      q('[data-go]').focus({ preventScroll: true });
+      return;
+    }
+    if (game?.key === pic.src && !game.done) { since = Date.now(); bits = []; refit(); } else { dare = null; deal(counts().at(-1)); }
+    tell('start');
     q('[data-peek]').focus({ preventScroll: true });
   }
   const close = () => { if (shown) history.back(); };
@@ -242,8 +272,8 @@ window.PtpPuzzle = { create({ notice }) {
   function onPop() {
     if (!shown) return false;
     shown = false; d.hidden = true; drag = null; moves = []; bits = [];
-    if (!game.done && !document.hidden) game.ms += Date.now() - since;
-    for (const p of game.pieces) p.img = null; // memory
+    if (game && !game.done && !document.hidden) game.ms += Date.now() - since;
+    for (const p of game?.pieces || []) p.img = null; // memory
     base = null; L = null; pic = null; cv.width = cv.height = 1;
     document.getElementById('lightbox').inert = false; back?.focus?.({ preventScroll: true });
     return true;
